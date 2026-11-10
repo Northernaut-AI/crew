@@ -95,7 +95,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const s = setUp({ planner: ["PLAN 2"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { runTests: true, testCommand: "npm test", tested: { sha: "x", exitCode: 1 } });
 		const [refs, head, status] = [s.refs(), gitIn(s.dir, "rev-parse", "HEAD"), gitIn(s.dir, "status", "--porcelain")];
 		const run = await s.bench.run([s.store.load(s.job.id)], 5);
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.deepEqual(s.engine.heads, [s.base], "the worker started at the job's start commit, not main's tip");
 		assert.deepEqual(s.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
 		assert.ok(s.engine.calls.every((c) => c.cwd !== s.dir && c.timeoutMs === 10 * 60_000), "every step in the scratch worktree, with the trial time limit");
@@ -118,7 +118,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const seen: (string | undefined)[] = [];
 		const s = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { engine: "claude" }, DEFAULTS, async (job) => (seen.push(job.engine), job.engine === "claude" ? claude : s.engine));
 		const run = await s.bench.run([s.store.load(s.job.id), { ...s.store.load(s.job.id), id: "j202611080000ab13", engine: undefined }], 5);
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.deepEqual(seen, ["claude", undefined]);
 		assert.deepEqual([claude.calls.map((c) => c.role), s.engine.calls.map((c) => c.role)], [["planner", "worker", "reviewer"], ["planner", "worker", "reviewer"]]);
 		assert.deepEqual(run.jobs.map((j) => j.engine), ["claude", "fake"]);
@@ -188,7 +188,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		gitIn(s.dir, "-c", "user.name=p", "-c", "user.email=p@p", "commit", "-q", "--allow-empty", "-m", "keep me"); // main moves; perf-tuning is the person's
 		const gone = { ...s.job, id: "j202611080009ab12", repo: join(s.home, "no-such-folder") };
 		const run = await s.bench.run([gone, s.job], 5);
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.deepEqual(run.jobs.map((j) => j.status), ["error", "ok"], "a job whose folder is gone is its own error");
 		const branches = gitIn(s.dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/bench/").split("\n").sort();
 		assert.deepEqual(branches, [`bench/${live}-${s.job.id}`, `bench/${moved}-${s.job.id}`, `bench/${unrecorded}-${s.job.id}`, "bench/perf-tuning"].sort(), "only the dead run's recorded trial at its tip went");
@@ -292,7 +292,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		for (const [label, o, proof, want] of cases) {
 			const s = setUp(reply(), { allowedCommands, repoCommands: ["npm run build"], ...o });
 			const run = await (proof ? withSandboxPi(() => s.bench.run([s.job], 5)) : s.bench.run([s.job], 5));
-			assert.equal(run.status, "done", run.note);
+			assert.equal(run.status, "done", run.note ?? "(none)");
 			assert.ok(s.engine.calls.length >= 3, label);
 			for (const c of s.engine.calls) {
 				assert.deepEqual(c.allowedCommands, want ? allowedCommands : undefined, `${label}: allowed list`);
@@ -308,7 +308,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		for (const [label, o, want] of [["opted in", { runTests: true, testCommand: "npm test" }, true], ["did not", {}, false]] as const) {
 			const s = setUp(reply(), { allowedCommands, repoCommands: ["npm run build"], ...o });
 			const run = await s.bench.run([s.job], 5);
-			assert.equal(run.status, "done", run.note);
+			assert.equal(run.status, "done", run.note ?? "(none)");
 			assert.ok(s.engine.calls.length >= 3, label);
 			for (const c of s.engine.calls) {
 				assert.deepEqual(c.allowedCommands, want ? allowedCommands : undefined, `${label}: allowed list`);
@@ -328,7 +328,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 			const s = setUp(reply(), { sandboxCfg: { ...BOX, network } });
 			recordDecisions(s.home, { id: "j0", repo: s.dir, sandboxCfg: BOX }, ["npm run lint"], "granted", "person");
 			const run = await withSandboxPi(() => s.bench.run([s.job], 5));
-			assert.equal(run.status, "done", run.note);
+			assert.equal(run.status, "done", run.note ?? "(none)");
 			assert.ok(s.engine.calls.length && s.engine.calls.every((c) => !!c.sandbox), "every step in a container");
 			assert.equal(s.engine.calls.every((c) => (c.grantedCommands ?? []).includes("npm run lint") === want), true, `network ${network}`);
 			s.clean();
@@ -357,7 +357,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		const other = { ...s.store.load(s.job.id), id: "j202611080000ab13", sandboxCfg: undefined, tested: undefined };
 		s.store.save(other);
 		const run = await withSandboxPi(() => s.bench.run([s.job, other], 5));
-		assert.equal(run.status, "done", run.note);
+		assert.equal(run.status, "done", run.note ?? "(none)");
 		assert.equal(run.jobs[0].notComparable, "not comparable: no sandbox (Docker is not running)");
 		assert.deepEqual([run.jobs[0].bench.cost, run.jobs[0].trial, s.engine.calls.filter((c) => c.sandbox).length], [0, undefined, 0], "no step, no worktree");
 		assert.deepEqual([run.totals?.bench.jobs, run.totals?.original.jobs, run.totals?.original.testsRun], [1, 1, 0], "only the host job is compared, on both sides");

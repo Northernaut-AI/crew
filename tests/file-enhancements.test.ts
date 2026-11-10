@@ -53,7 +53,7 @@ describe("ideas filed while the job runs (#118)", () => {
 		assert.deepEqual(c.actions.filed, [{ title: "Idea number 1", label: "enhancement" }], "filed before any person approved the plan, the bug not yet");
 		assert.equal(job.findings?.find((f) => f.kind === "bug")?.issueUrl, undefined);
 		job = await c.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.deepEqual(c.actions.filed.map((f) => f.label), ["enhancement", "bug"], "the bug at the stop, and the idea not twice");
 	});
 

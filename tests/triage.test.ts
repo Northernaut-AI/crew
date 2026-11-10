@@ -151,7 +151,7 @@ describe("New job with the duplicate check (#114)", () => {
 	test("no duplicate: crew creates the issue, assigns it to you, and runs the job as a board job for it", async () => {
 		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new work" })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle\nIn Settings.", "/repo", { triage: true });
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.deepEqual(c.actions.created, [{ title: "Add a dark mode toggle", body: c.actions.created[0].body }], "no label: a task is no bug or idea");
 		assert.match(c.actions.created[0].body, /^Add a dark mode toggle\nIn Settings\./);
 		assert.deepEqual(c.actions.assigned, [41]);
@@ -180,7 +180,7 @@ describe("New job with the duplicate check (#114)", () => {
 		assert.equal(c.actions.branch, "");
 		assert.deepEqual(c.actions.created, []);
 		job = await c.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.equal(job.issue, 41);
 		assert.deepEqual(c.actions.assigned, [41]);
 		assert.deepEqual(c.engine.calls.map((r) => r.role), ["triager", "planner"], "the triager does not run again");
@@ -306,7 +306,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true, worktree: true, base: "develop" });
 		assert.deepEqual(job.startOptions, { worktree: true, base: "develop" });
 		job = await c.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.match(job.repo, /^\/worktrees\//, "set up in a worktree, as started");
 	});
 
@@ -342,7 +342,7 @@ describe("the PR's repo on approve, and a reject while crew files the issue (#11
 		assert.match(job.note ?? "", /the duplicate check failed \(gh repo view: HTTP 502\)/);
 		assert.equal(job.issueRepo, undefined);
 		job = await c.crew.approve(job.id);
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		assert.equal(job.issueRepo, "github.com/upstream/r");
 		assert.deepEqual(c.actions.slugs, ["github.com/upstream/r", "github.com/upstream/r"], "the create and the assign");
 		assert.match(prBody(job), /^Closes upstream\/r#41$/m);

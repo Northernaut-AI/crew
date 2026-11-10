@@ -311,7 +311,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const calls: StepRequest[] = [];
 		const crew = new Crew(new Store(personHome()), engine(dir, () => {}, calls), new GitActions(), () => DEFAULTS);
 		const started = await crew.start("edit a", dir);
-		assert.equal(started.status, "awaiting_plan_approval", started.note);
+		assert.equal(started.status, "awaiting_plan_approval", started.note ?? "(none)");
 		assert.equal(started.baseRepo, dir);
 		assert.notEqual(started.repo, dir);
 		assert.equal(gitAt(started.repo)("rev-parse", "HEAD"), moved, "origin's latest main");
@@ -319,7 +319,7 @@ describe("a real job keeps up with main (#131)", () => {
 		assert.equal(calls[0].cwd, started.repo, "the planner ran in the worktree");
 		assert.match(started.note ?? "", new RegExp(`^your checkout is on feature, not main: the job starts from origin/main \\(${moved.slice(0, 7)}\\) in its own worktree; your checkout is untouched; \\.crew\\.json sets no worktreeSetup, so no dependencies are installed there, and no worktreeCopy, so no git-ignored file such as \\.env is copied$`));
 		const job = await crew.approve(started.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.doesNotMatch(job.note ?? "", /your checkout/, "only the first stop says it");
 		assert.deepEqual([git("branch", "--show-current"), git("rev-parse", "main"), readFileSync(join(dir, "notes.txt"), "utf8"), readFileSync(join(dir, "a.txt"), "utf8")], ["feature", mine, "my notes\n", "one\ntwo\nthree\n"], "your checkout as you left it");
 		git("switch", "-q", "main");
@@ -334,7 +334,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const calls: StepRequest[] = [];
 		const crew = new Crew(new Store(personHome()), engine(dir, (n) => n === 1 && (moved = onMain("b.txt", "b\n", "add b")), calls), new GitActions(), () => DEFAULTS);
 		const started = await crew.start("edit a", dir);
-		assert.equal(started.status, "awaiting_plan_approval", started.note);
+		assert.equal(started.status, "awaiting_plan_approval", started.note ?? "(none)");
 		const start = git("rev-parse", "main");
 		assert.equal(started.syncedSha, start);
 		const job = await crew.approve(started.id);
@@ -369,7 +369,7 @@ describe("a real job keeps up with main (#131)", () => {
 		git("commit", "-qam", "resolve");
 		const reviews = calls.filter((c) => c.role === "reviewer").length;
 		job = await crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(calls.filter((c) => c.role === "reviewer").length, reviews + 1, "straight to the review");
 		assert.equal(calls.filter((c) => c.role === "worker").length, 1, "no worker round");
 		assert.equal(job.syncedSha, moved);
@@ -383,7 +383,7 @@ describe("a real job keeps up with main (#131)", () => {
 		const started = await crew.start("edit a", dir, { worktree: true });
 		assert.notEqual(started.repo, dir, started.note); // a failed worktree setup says why in the job's note (#257)
 		const job = await crew.approve(started.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		const wt = gitAt(job.repo);
 		assert.equal(wt("log", "-1", "--format=%s"), `Merge origin/main into ${job.branch} (crew)`);
 		assert.equal(wt("rev-parse", "HEAD^2"), moved);
@@ -411,7 +411,7 @@ describe("a real job keeps up with main (#131)", () => {
 		assert.equal(job.status, "needs_human");
 		assert.match(job.note ?? "", new RegExp(`origin/main moved to ${moved.slice(0, 7)} and conflicts with this branch in a\\.txt\\. Commits on main that touched them: ${moved.slice(0, 7)} change a on main\\.`));
 		job = await crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(git("log", "-1", "--format=%s|%an"), `Merge origin/main into ${job.branch} (crew)|${CREW_COMMITTER.name}`);
 		assert.equal(git("rev-parse", "HEAD^2"), moved);
 		assert.equal(git("show", "HEAD:a.txt"), "one\ntwo\nTHREE (job and main)");

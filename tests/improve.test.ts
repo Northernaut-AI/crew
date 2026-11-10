@@ -159,7 +159,7 @@ describe("crew improve v2", () => {
 	test("worker edit that passes more objective checks wins; 3 samples per arm; nothing pushed", async () => {
 		const { engine, env, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
 		const run = await improver.run(finishedJob().id, pi);
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		assert.deepEqual(run.winners, [0]);
 		assert.equal(run.arms.length, 2);
 		assert.ok(run.arms.every((a) => a.samples.length === 3));
@@ -191,7 +191,7 @@ describe("crew improve v2", () => {
 			cwd.includes("-bad") ? (edited ? "Verdict: REQUEST CHANGES\n- [must] setup fails" : "Verdict: APPROVE") : "Verdict: APPROVE";
 		const { engine, improver } = make(reply([reviewerEdit], []), quality);
 		const run = await improver.run(finishedJob().id, pi);
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		assert.match(run.arms[1].why, /catches the real problems clearly more often/);
 		assert.equal(engine.calls.filter((c) => c.role === "worker").length, 0, "reviewer edits need no worker runs");
 	});
@@ -415,7 +415,7 @@ describe("coach parsing and check safety", () => {
 		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
 		const docker = new FakeDocker();
 		const run = await new Improver(store, engine, env, () => DEFAULTS, 3, docker).run(finishedJob({ sandboxCfg: BOX }).id, pi); // today's config has no sandbox: the job's decision rules
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		const steps = engine.calls.filter((c) => c.role !== "coach" && !c.cwd.includes("-replay-"));
 		assert.ok(steps.length > 0);
 		assert.ok(engine.calls.filter((c) => c.cwd.includes("-replay-")).every((c) => !c.sandbox), "a replay on another job, which ran on the host, stays on the host (its own decision)");
@@ -441,7 +441,7 @@ describe("coach parsing and check safety", () => {
 		const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
 		const docker = new FakeDocker();
 		const run = await new Improver(store, engine, env, () => ({ ...DEFAULTS, sandbox: BOX }), 3, docker).run(finishedJob().id, pi);
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		const own = engine.calls.filter((c) => !c.cwd.includes("-replay-")); // the replays run other jobs, each by its own decision
 		assert.ok(own.length > 0 && own.every((c) => !c.sandbox), "no step of the job's own trials in a container");
 		assert.ok(!docker.calls.some((c) => c.some((a) => a.includes(`crew-${run.id}-a`))), "no container for them");
@@ -456,7 +456,7 @@ describe("coach parsing and check safety", () => {
 			const docker = new FakeDocker();
 			const prHead = { ...DEFAULTS, sandbox: evil, sandboxFrom: undefined }; // what configFor reads from the PR worktree
 			const run = await new Improver(store, engine, env, () => prHead, 3, docker).run(finishedJob({ pushTo: "fork", ...extra }).id, pi);
-			assert.equal(run.status, "proposed", run.note);
+			assert.equal(run.status, "proposed", run.note ?? "(none)");
 			const runs = docker.calls.filter((c) => c[0] === "run" && !c.some((a) => a.includes("-replay-"))); // this job's trials
 			assert.ok(runs.length > 0, "the trials ran in containers");
 			for (const c of runs) {
@@ -473,7 +473,7 @@ describe("coach parsing and check safety", () => {
 		for (const [extra, tools] of [[{ pushTo: "fork" }, DEFAULTS.tools], [{}, { ...DEFAULTS.tools, reviewer: ["read"], worker: ["read"] }]] as const) {
 			const { engine, env } = make(reply([writerEdit]), () => "Verdict: APPROVE");
 			const run = await new Improver(store, engine, env, (repo) => loadConfig(repo), 3, new FakeDocker()).run(finishedJob({ repo: prWorktree, ...extra }).id, pi);
-			assert.equal(run.status, "proposed", run.note);
+			assert.equal(run.status, "proposed", run.note ?? "(none)");
 			const roles = engine.calls.filter((c) => !c.cwd.includes("-replay-"));
 			for (const role of ["coach", "planner", "worker", "reviewer"] as const) {
 				const calls = roles.filter((c) => c.role === role);
@@ -595,7 +595,7 @@ describe("a stronger crew improve (#187)", () => {
 		docker.run = async (args) => (args[0] === "exec" ? (docker.calls.push(args), { code: args.some((a) => a.includes("-a1-")) ? 0 : 1, stdout: "", stderr: "" }) : plainRun(args));
 		const run = await new Improver(store, engine, env, () => sandboxed, 3, docker).run(finishedJob({ testCommand: "npm test", runTests: true, sandboxCfg: BOX }).id, pi);
 		assert.match(engine.calls[0].prompt, /"crew-test-command" \(exactly that\)/);
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		assert.equal(run.testCommand, "npm test");
 		assert.match(run.arms[1].why, /passes at least one more check/);
 		const execs = docker.calls.filter((c) => c[0] === "exec");
@@ -607,7 +607,7 @@ describe("a stronger crew improve (#187)", () => {
 	test("rule 3: 5 runs per arm for a small edit, 3 for a larger one, scored on the baseline's first runs; the cap still holds", async () => {
 		const small = make(reply([writerEdit]), () => "Verdict: APPROVE");
 		const s = await new Improver(store, small.engine, small.env, () => DEFAULTS).run(finishedJob().id, pi);
-		assert.equal(s.status, "proposed", s.note);
+		assert.equal(s.status, "proposed", s.note ?? "(none)");
 		assert.ok(s.arms.every((a) => a.samples.length === SMALL_EDIT_SAMPLES), "baseline and edit");
 		assert.equal(s.samplesPerArm, SMALL_EDIT_SAMPLES);
 		assert.match(small.env.committed!.message, /Each arm: 5 runs/);
@@ -650,7 +650,7 @@ describe("a stronger crew improve (#187)", () => {
 		assert.ok(engine.calls[0].prompt.includes(file), "the coach sees the current version");
 		assert.equal(run.compact, "skills/writer/SKILL.md");
 		assert.equal(run.candidates[0].find, file);
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		assert.equal(env.committed!.edits[0].replace, "# writer\n- Rule A for writer.\n");
 		assert.match(env.committed!.edits[0].reason, /^merge and cut: /);
 
@@ -713,7 +713,7 @@ describe("crew improve #187, review round 1", () => {
 		const docker = testDocker(() => ({ code: 0, stdout: "", stderr: "" }));
 		const run = await new Improver(store, engine, env, () => sandboxed, 3, docker).run(finishedJob({ testCommand: "npm test", runTests: true, sandboxCfg: BOX }).id, pi);
 		assert.match(engine.calls[0].prompt, /A change to the test setup .* fails that check/);
-		assert.equal(run.status, "no_winner", run.note);
+		assert.equal(run.status, "no_winner", run.note ?? "(none)");
 		assert.ok(run.arms[1].samples.every((x) => x.checksPassed === 0 && x.setupChanged?.[0] === "package.json"));
 		assert.ok(run.arms[0].samples.every((x) => x.checksPassed === 1 && !x.setupChanged), "the baseline's own tests passed");
 		assert.ok(docker.calls.filter((c) => c[0] === "exec").every((c) => !c.some((a) => a.includes("-a1-"))), "no test run for a changed setup");
@@ -817,7 +817,7 @@ describe("crew improve #187, review round 1", () => {
 
 		const { env, improver } = make(reply([writerEdit, { ...writerEdit, find: "- Rule A for writer.", replace: "- Rule A for writer, twice." }]), () => "Verdict: APPROVE");
 		const run = await improver.run(finishedJob().id, pi);
-		assert.equal(run.status, "proposed", run.note);
+		assert.equal(run.status, "proposed", run.note ?? "(none)");
 		assert.deepEqual(run.winners, [0]);
 		assert.deepEqual(env.committed!.edits, [writerEdit]);
 		assert.match(run.rejected.at(-1)!.why, /edit 2's find text is no longer/);

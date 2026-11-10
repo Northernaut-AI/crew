@@ -229,7 +229,7 @@ describe("crew against real Pi", () => {
 		const cfg = validateConfig({ ...DEFAULTS, models: { ...DEFAULTS.models, planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, fallbacks: { worker: "fauxc/m1" }, tools: { ...DEFAULTS.tools, planner: ["read"], worker: ["read", "bash", "write"], reviewer: ["read", "bash"] } });
 		const crew = new Crew(new Store(join(dir, "home")), new PiEngine(pi), new GitActions(), () => cfg);
 		const job = await crew.approve((await crew.start("add a.txt", repo)).id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		const worker = job.steps.find((s) => s.role === "worker")!;
 		assert.equal(worker.model, "fauxc/m1");
 		assert.deepEqual(worker.fallbackFrom, { model: "fauxa/m1", reason: `credit or billing: ${credit}` });
@@ -262,7 +262,7 @@ describe("crew against real Pi", () => {
 		const store = new Store(join(dir, "home"));
 		const crew = new Crew(store, new PiEngine(pi), new GitActions());
 		let job = await crew.start("add a.txt", repo);
-		assert.equal(job.status, "awaiting_plan_approval", job.note);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "(none)");
 		// The faux planner writes "PLAN" in every Pi process: the plan-shape answer (#231) goes on in the planner's own Pi session, once.
 		assert.match(job.note ?? "", /crew cannot read the plan as the planner template \(no numbered step rows/);
 		const sessions = readdirSync(join(agentDir, "sessions"), { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(join(agentDir, "sessions", f), "utf8"));
@@ -270,13 +270,13 @@ describe("crew against real Pi", () => {
 		assert.equal(planner.length, 1, "one planner session");
 		assert.match(planner[0], /Crew could not read your plan as the planner skill's template/);
 		job = await crew.approve(job.id);
-		assert.equal(job.status, "awaiting_push_approval", job.note);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(job.costTotal, 0);
 		assert.equal(git(repo, "log", "-1", "--format=%s"), "t");
 		assert.ok(existsSync(agentDir));
 		// origin is a folder, no GitHub host (#223): the push, no PR, and done.
 		job = await crew.approve(job.id);
-		assert.equal(job.status, "done", job.note);
+		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(job.note, `pushed \`${job.branch}\` to origin; no PR: origin is not a GitHub host`);
 		assert.equal(git(origin, "rev-parse", `refs/heads/${job.branch}`), job.pushedSha);
 		assert.equal(job.prUrl, undefined);
