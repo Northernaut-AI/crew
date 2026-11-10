@@ -302,10 +302,11 @@ export const inSandboxNoNetwork = (job: Job): boolean => inSandbox(job) && job.s
 
 /**
  * Whether the sandbox widens the gate's list for this step (#69): `inSandboxNoNetwork`. A sandbox crew chose (the default, or
- * settings `on`) widens it for `crew run` jobs only; a board or fix job acts on other people's text and code, so it gets the list only
- * when its repo chose the sandbox in `.crew.json`, as before #186 (review I1). It still runs in the container.
+ * settings `on`) widens it for `crew run` jobs only; a board job acts on other people's text, so it gets the list only when its repo
+ * chose the sandbox in `.crew.json`, as before #186 (review I1). A fix job reads `.crew.json` from the PR's head, which the PR's author
+ * wrote, so only your settings `on` widens it (fix round 2 O1). Either still runs in the container.
  */
-export const sandboxWidens = (job: Job): boolean => inSandboxNoNetwork(job) && (!job.sandboxFrom || (job.issue === undefined && !job.pushTo));
+export const sandboxWidens = (job: Job): boolean => inSandboxNoNetwork(job) && (job.pushTo ? job.sandboxFrom === "settings" : !job.sandboxFrom || job.issue === undefined);
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {

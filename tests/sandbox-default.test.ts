@@ -8,7 +8,7 @@ import { decisionsFile, listPrecedents, precedentsFor, recordDecisions } from ".
 import { Crew } from "../src/flow.ts";
 import { usePrecedents } from "../src/flow-auto.ts";
 import { judgePrompt } from "../src/flow-judge.ts";
-import { allowedFor } from "../src/flow-steps.ts";
+import { allowedFor, stepRequest } from "../src/flow-steps.ts";
 import { gateProven, sandboxBashProven } from "../src/gate-proof.ts";
 import { checkHealth, sandboxCheck, type Exec } from "../src/panel/health.ts";
 import { sandboxText } from "../src/panel/ui/thread.js";
@@ -193,6 +193,22 @@ describe("the default sandbox (#186)", () => {
 		writeFileSync(join(repoChose.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "node:24-bookworm-slim" } }));
 		await prepareSandbox(repoChose, loadConfig(repoChose.repo, undefined, { sandbox: "on" }), docker, engineWith());
 		assert.deepEqual([repoChose.sandboxFrom, allowedFor(repoChose)], [undefined, ["npm test"]], "the repo's .crew.json: as before #186");
+	});
+
+	test("a fix job: a sandbox in the PR head's .crew.json runs it in the container but widens nothing; only settings on widens it (fix round 2 O1)", async () => {
+		const docker = new FakeDocker();
+		const fix = (id: string) => job({ id, pushTo: "feature-x", allowedCommands: ["npm test"], repoCommands: ["npm run lint"] });
+		const pr = fix("j1"); // its folder is the PR's worktree: the PR's author wrote this file
+		writeFileSync(join(pr.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "node:24-bookworm-slim", network: "none" } }));
+		await prepareSandbox(pr, settingsConfigFor(tmp("crew-sbxdef-o1-"))(pr.repo, pr.repo), docker, engineWith());
+		assert.deepEqual([pr.sandboxCfg?.network, pr.sandboxFrom, pr.sandbox], ["none", undefined, "crew-j1"], "in the container");
+		assert.equal(allowedFor(pr), undefined, "no allowed list from the PR author's .crew.json");
+		const step = { role: "worker", round: 1, model: "m", status: "running", cost: 0 } as Step;
+		const req = stepRequest(pr, step, DEFAULTS, "p", false, tmp("crew-sbxdef-o1-"));
+		assert.deepEqual([req.allowedCommands, req.grantedCommands, req.scriptShell], [undefined, undefined, undefined], "nor the repo's scripts");
+		const mine = fix("j2");
+		await prepareSandbox(mine, loadConfig(mine.repo, undefined, { sandbox: "on" }), docker, engineWith());
+		assert.deepEqual([mine.sandboxFrom, allowedFor(mine)], ["settings", ["npm test"]], "your settings on: the list");
 	});
 
 	test("a refusal says where the sandbox was set: .crew.json, settings on, or the default (review M1)", () => {
