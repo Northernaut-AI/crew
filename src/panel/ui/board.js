@@ -83,15 +83,16 @@ function fixConflictsSheet(p) {
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-fix-conflicts="${p.number}" data-sha="${esc(p.sha)}">Start job</button></div>`);
 }
 
-function acceptSheet(p, methods) {
+/** `repo`: the folder of the PR, which the Merge button sends (the Board and a job thread both open this sheet). `method`: the one chosen before. */
+function acceptSheet(p, methods, repo, method = "") {
 	sheet(`<h2 id="sheet-title">Merge #${p.number}?</h2><p>${esc(p.title)}</p>
 		<p>This merges <span class="mono">${esc(p.head)}</span> into <b>${esc(p.base)}</b> and deletes the branch. Crew merges only this commit: <span class="mono">${esc(p.sha.slice(0, 7))}</span>.</p>
 		<p class="meta">By ${esc(p.author)}</p>
 		${p.ci.state === "none" ? `<p class="bad-text">No checks ran on this PR, so nothing has checked this code.</p>` : ""}
 		${p.fork ? `<p class="bad-text">This PR comes from a fork: someone outside this repo wrote it.</p>` : ""}
 		<label for="merge-method">Merge method</label>
-		<select id="merge-method" class="field">${methods.map((m) => `<option>${esc(m)}</option>`).join("")}</select>
-		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn danger" data-do-merge="${p.number}" data-sha="${esc(p.sha)}">Merge</button></div>`);
+		<select id="merge-method" class="field">${methods.map((m) => `<option ${m === method ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn danger" data-do-merge="${p.number}" data-sha="${esc(p.sha)}" data-repo="${esc(repo)}">Merge</button></div>`);
 }
 
 /** The head stays put and only the body scrolls. `data-scroll` keeps your place through a refresh; the id keeps the keyboard focus. */

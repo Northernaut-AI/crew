@@ -7,6 +7,7 @@ import { answersHtml } from "/layers.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { autoMergeHtml } from "/merge.js";
 import { fallbackNotes } from "/models.js";
+import { mergeHtml, prNumber } from "/thread-merge.js";
 import { actionLabel, actionsFor, costPercent, esc, explainStop, findingsHtml, folderName, formatElapsed, jobFolder, jobIssue, nextHint } from "/render.js";
 import { api, skipChip, state, stuckChip, time } from "/core.js";
 import { cardButtons, sandboxText, threadMessages } from "/thread.js";
@@ -55,6 +56,29 @@ async function prBasePicker(j) {
 		<select id="pr-base" class="field"><option value="" ${state.prBase ? "" : "selected"}>${esc(j.prBase ? `${j.prBase} (where it started)` : "the repo's default branch")}</option>${branches.filter((b) => b !== j.prBase).map((b) => `<option ${b === state.prBase ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`;
 }
 
+/**
+ * The PR of a finished job as GitHub shows it now, for the Merge control (#268): the board's read of the job's folder, kept 30 s per job and
+ * shown while it reloads, so a refresh never goes back to "Reading". A merge asks for a fresh one (`fresh`).
+ */
+function livePr(j) {
+	if (!prNumber(j)) return undefined;
+	if (state.threadPr?.jobId !== j.id) state.threadPr = { jobId: j.id, repo: j.baseRepo ?? j.repo };
+	const mine = state.threadPr;
+	if (!mine.loading && (!mine.at || Date.now() - mine.at > 30_000)) {
+		const query = new URLSearchParams({ repo: mine.repo, ...(mine.fresh && { fresh: "1" }) });
+		mine.fresh = false;
+		mine.loading = api(`/api/board?${query}`).then(
+			({ github }) => Object.assign(mine, { board: github }),
+			(e) => Object.assign(mine, { board: { error: e.message } }),
+		).finally(() => {
+			mine.loading = null;
+			mine.at = Date.now();
+			if (state.threadPr === mine) window.dispatchEvent(new Event("crew:render"));
+		});
+	}
+	return mine;
+}
+
 /** A step with its raw output, for the drawer. The newest step and any that did not finish start open; your choice outlives a refresh. */
 function stepBlock(j, s, i) {
 	const key = `${j.id}:${i}`;
@@ -82,12 +106,12 @@ function commandBody(j) {
 		<details class="more"><summary>What each answer does</summary><ul>${why.points.map((t) => `<li>${esc(t)}</li>`).join("")}${why.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`;
 }
 
-function cardBody(m, j, picker) {
+function cardBody(m, j, picker, merge) {
 	const step = j.steps[m.step];
 	if (m.kind === "plan") return `<p>Approve to start the work.</p>${step ? `<div class="doc md" data-scroll="decide">${agentMarkdown(step.output)}</div>` : ""}`;
 	if (m.kind === "review") return `<dl class="card-facts"><div><dt>Review</dt><dd>${esc(j.verdict ?? "no verdict")}</dd></div><div><dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd></div><div><dt>Cost</dt><dd class="num">$${money(j.costTotal, 2)}</dd></div></dl>${step ? `<div class="doc md" data-scroll="decide">${agentMarkdown(step.output)}</div>` : ""}${picker}`;
 	if (m.kind === "command") return commandBody(j);
-	if (m.type === "result") return `<p>${esc(m.detail)}</p>${m.prUrl ? `<p><a href="${esc(m.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>` : ""}${j.status === "done" ? "" : stopBody(j)}`;
+	if (m.type === "result") return `<p>${esc(m.detail)}</p>${m.prUrl ? `<p><a href="${esc(m.prUrl)}" rel="noopener noreferrer">Open the pull request</a></p>${merge}` : ""}${j.status === "done" ? "" : stopBody(j)}`;
 	return `${stopBody(j)}${proposalOf(j) ? `<details class="more"><summary>The proposal</summary><div class="doc md">${agentMarkdown(proposalOf(j))}</div></details>` : ""}`;
 }
 
@@ -95,15 +119,15 @@ function cardBody(m, j, picker) {
  * The last card: what waits, why it stopped, or the result. Its buttons open the same confirm sheets as before (`data-confirm`), and say
  * what the card was drawn from (`data-status`, `data-asks`): a job that moved on since gets no sheet (cardStale).
  */
-function card(m, j, picker) {
+function card(m, j, picker, merge) {
 	const tone = m.type === "failed" ? "bad" : m.type === "result" ? (m.outcome === "done" ? "good" : "muted") : "attn";
 	const buttons = cardButtons(j, m).map((b) => `<button class="btn ${BTN[b.tone]}" data-confirm="${b.action}" data-id="${esc(j.id)}" data-status="${esc(j.status)}" data-asks="${esc(j.asksHash ?? "")}"${b.scope ? ` data-scope="${b.scope}"` : ""}>${esc(b.label)}</button>`).join("");
-	return `<li class="msg from-crew"><section class="dcard ${tone}" aria-labelledby="decide-title"><h3 id="decide-title" tabindex="-1">${esc(m.title)}</h3>${cardBody(m, j, picker)}${buttons ? `<div class="dcard-do" role="group" aria-label="Your answer">${buttons}</div>` : ""}</section></li>`;
+	return `<li class="msg from-crew"><section class="dcard ${tone}" aria-labelledby="decide-title"><h3 id="decide-title" tabindex="-1">${esc(m.title)}</h3>${cardBody(m, j, picker, merge)}${buttons ? `<div class="dcard-do" role="group" aria-label="Your answer">${buttons}</div>` : ""}</section></li>`;
 }
 
 const OUT_LABEL = { planner: "Show plan", reviewer: "Show review" };
 
-function message(m, j, picker, cardStep) {
+function message(m, j, picker, cardStep, merge) {
 	if (m.type === "task") return `<li class="msg from-person"><div class="bubble person"><p class="task-title">${esc(m.title)}</p>${m.body ? `<details class="more" data-step="task:${esc(j.id)}" ${state.openSteps[`task:${j.id}`] ? "open" : ""}><summary>More</summary><div class="doc md">${agentMarkdown(m.body)}</div></details>` : ""}</div><p class="msg-meta">You · ${esc(time(m.time))}</p></li>`;
 	if (m.type === "person") return `<li class="msg from-person"><div class="bubble person">${esc(m.text)}</div><p class="msg-meta">You · ${esc(time(m.time))}</p></li>`;
 	if (m.type === "answered") return `<li class="msg from-crew"><p class="answered">${icon(ICON.answered)}<span>${esc(m.text).replace(/`([^`]+)`/g, "<code>$1</code>")}</span></p></li>`; // after esc: the code holds no markup
@@ -115,7 +139,7 @@ function message(m, j, picker, cardStep) {
 		const out = m.step === cardStep ? "" : s.output ? `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
 		return `<li class="msg from-crew"><div class="bubble crew">${icon(s.status === "done" ? ICON.done : ICON.failed, s.status === "done" ? "good" : "bad")}<div class="grow"><p>${esc(m.text)}</p>${out ? `<details class="out" data-step="${esc(key)}" ${state.openSteps[key] ? "open" : ""}><summary>${OUT_LABEL[s.role] ?? "Show output"}</summary>${out}</details>` : ""}</div></div></li>`;
 	}
-	return card(m, j, picker);
+	return card(m, j, picker, merge);
 }
 
 /** Every action of the job, also the ones no card offers (Delete, Change cost cap), in the drawer; stale ones are refused as a card's are. */
@@ -148,6 +172,7 @@ function drawer(j) {
 export async function threadScreen(id) {
 	const j = await api(`/api/jobs/${id}`);
 	const picker = j.status === "awaiting_push_approval" ? await prBasePicker(j) : "";
+	const merge = j.status === "done" ? mergeHtml(j, livePr(j), state.threadMethod) : "";
 	const msgs = threadMessages(j);
 	const now = msgs.at(-1);
 	announce(j.id, now);
@@ -163,7 +188,7 @@ export async function threadScreen(id) {
 			${open ? `<button type="button" class="pinned" data-jump="decide-title"><span class="dot warn" aria-hidden="true"></span><span class="grow"><b>Waits for you:</b> ${esc(now.text)}</span><span class="pin-open" aria-hidden="true">Open</span></button>` : ""}
 		</header>
 		${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text th-warn">${esc(j.gateWarning)}</p>` : ""}
-		<ol class="msgs" aria-label="Messages">${msgs.map((m) => message(m, j, picker, now.kind === "plan" || now.kind === "review" ? now.step : undefined)).join("")}</ol>
+		<ol class="msgs" aria-label="Messages">${msgs.map((m) => message(m, j, picker, now.kind === "plan" || now.kind === "review" ? now.step : undefined, merge)).join("")}</ol>
 	</div>
 	${note ? `<div class="note-bar"><label class="sr" for="thread-note">Note for crew</label><textarea id="thread-note" class="note-field" rows="1" maxlength="1000" data-id="${esc(j.id)}" placeholder="Add a note with your answer…" aria-describedby="note-help">${esc(state.notes?.[j.id] ?? "")}</textarea>
 		<p id="note-help" class="meta">Goes only with a button: as the reason of Reject or Deny, or as what you did with Go on. Text alone never approves anything.</p></div>` : ""}
@@ -198,4 +223,7 @@ document.addEventListener("keydown", (ev) => {
 });
 document.addEventListener("input", (ev) => {
 	if (ev.target.id === "thread-note") (state.notes ??= {})[ev.target.dataset.id] = ev.target.value;
+});
+document.addEventListener("change", (ev) => {
+	if (ev.target.id === "thread-merge-method") state.threadMethod = ev.target.value; // a refresh keeps the method you chose
 });

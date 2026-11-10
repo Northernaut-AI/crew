@@ -183,7 +183,12 @@ document.addEventListener("click", async (ev) => {
 	}
 	if (d.pr || d.accept) {
 		const p = state.boardData?.prs.find((x) => String(x.number) === (d.pr || d.accept));
-		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods));
+		return p && (d.pr ? prSheet(p) : acceptSheet(p, state.boardData.methods, state.boardData.repo));
+	}
+	if (d.threadMerge) {
+		const { board, repo } = state.threadPr ?? {};
+		const p = board?.prs?.find((x) => String(x.number) === d.threadMerge);
+		return p && acceptSheet(p, board.methods, repo, $("#thread-merge-method")?.value);
 	}
 	if (d.fixPr || d.fixReview || d.fixConflicts) {
 		const p = state.boardData?.prs.find((x) => String(x.number) === (d.fixPr || d.fixReview || d.fixConflicts));
@@ -201,7 +206,8 @@ document.addEventListener("click", async (ev) => {
 	if (d.doMerge) {
 		const method = $("#merge-method").value;
 		closeSheet();
-		const run = await perform({ action: "merge", profile: "crew", repo: state.boardData?.repo, pr: Number(d.doMerge), sha: d.sha, method });
+		const run = await perform({ action: "merge", profile: "crew", repo: d.repo, pr: Number(d.doMerge), sha: d.sha, method });
+		if (state.threadPr) Object.assign(state.threadPr, { at: 0, fresh: true }); // the thread reads the PR again, past the cache
 		return run && followRun(run.id);
 	}
 	if (d.doIssue) {
