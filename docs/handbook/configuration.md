@@ -247,7 +247,7 @@ Arc is these tools: `mcp__arc__search_components`, `mcp__arc__get_component`, `m
 
 ### Model names
 
-A model name is `provider/model`. Add `:level` to set the reasoning level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. With no level, Pi uses `medium`.
+A model name is `provider/model`. Add `:level` to set the reasoning level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. With no level, Pi uses `medium`. crew's defaults set no level, so every role runs at `medium`: a benchmark found no gain from `:high` for the planner and the reviewer (#185, ADR 0027 in `docs/adr/0027-default-reasoning-levels.md`).
 
 ```json
 {
