@@ -81,12 +81,27 @@ describe("northernaut-pi 3d637f0 on both engines", () => {
 		assert.equal(cc("Read", { file_path: join(root, "src", "a.ts") }), undefined);
 	});
 
+	test("Claude Code's Grep: a .env alone refuses it; a gitignored one only with a glob, which rg lets past every ignore rule (fails closed)", () => {
+		const repo = join(tmp, "plain"); // no token URL here: only the .env decides
+		mkdirSync(join(repo, "src"), { recursive: true });
+		writeFileSync(join(repo, "src", "a.ts"), "export const foo = 1;\n");
+		writeFileSync(join(repo, "README.md"), "x\n");
+		writeFileSync(join(repo, ".env"), "FAKE=dummy\n");
+		execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
+		const cc = (input: Record<string, unknown>) => claudeDecision({ tool: "Grep", input: { pattern: "FAKE", ...input }, cwd: repo }, ctx([], repo), gate);
+		assert.match(cc({}) ?? "", /^Credential file .*\.env/, "a .env git does not ignore");
+		writeFileSync(join(repo, ".gitignore"), ".env\n");
+		assert.equal(cc({}), undefined, "a gitignored .env: rg --hidden skips it");
+		assert.equal(cc({ path: "src", glob: "*.ts" }), undefined, "no credential file below src");
+		for (const glob of [".env", "*", "*.md,.env", "*.md"]) assert.match(cc({ glob }) ?? "", /^Credential file .*\.env \(a Grep glob reads ignored files too\)/, glob);
+	});
+
 	test("older rules without the #53 checks give no read-only shortcut, no layers and no read tool (fails closed)", () => {
 		const old = { ...rules, changesFolder: undefined, printsRemoteUrl: undefined, gitConfigReads: undefined, homeCredentialPaths: undefined, toolReadsCredential: undefined } as unknown as GateRules;
 		assert.equal(checksCredentialLeaks(old), false);
 		assert.equal(readOnlyCommand(gate, "git diff -- src", root, true), true);
 		assert.equal(readOnlyCommand(old, "git diff -- src", root, true), false);
 		assert.equal(readsEnvironFiles(old, "git diff -- src", root), true);
-		assert.match(gateDecision({ tool: "read", cwd: root, role: "worker", input: { path: "src/a.ts" } }, old)?.reason ?? "", /^Credential file .*3d637f0 or later/);
+		assert.match(gateDecision({ tool: "read", cwd: root, role: "worker", input: { path: "src/a.ts" } }, old)?.reason ?? "", /^Gate rules too old for read tools \(blocked: no UI to confirm\): read: update northernaut-pi to 3d637f0 or later/);
 	});
 });

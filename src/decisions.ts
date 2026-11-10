@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { redact } from "./ci-pr-body.ts";
-import { grantableAsk, type JevRules, loadGateRules, missingLayerRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
+import { checksCredentialLeaks, grantableAsk, type JevRules, loadGateRules, missingLayerRules, readsEnvironFiles, refusedBeforeGrants } from "./engines/durable-gate.ts";
 import { gateRulesRepo } from "./gate-proof.ts";
 import { readsEnv } from "./engines/env-readers.ts";
 import type { Job } from "./types.ts";
@@ -232,7 +232,8 @@ export async function layersRulesProblem(piRepo = gateRulesRepo()): Promise<stri
 	const rules = await loadGateRules(file).catch(() => undefined);
 	if (!rules) return `crew found no northernaut-pi gate rules at ${file}; crew asks you for every command it cannot check; install northernaut-pi in Pi, or ${update}`;
 	const missing = missingLayerRules(rules as unknown as Record<string, unknown>);
-	return missing.length ? `your northernaut-pi (${piRepo}) is older than crew needs (3d637f0: no ${missing.join(", ")}); crew asks you for every command it cannot check; ${update}` : undefined;
+	const reads = checksCredentialLeaks(rules) ? "" : " and refuses every read, grep, find and ls tool call (Read, Grep and Glob on Claude Code)";
+	return missing.length ? `your northernaut-pi (${piRepo}) is older than crew needs (3d637f0: no ${missing.join(", ")}); crew asks you for every command it cannot check${reads}; ${update}` : undefined;
 }
 
 /**

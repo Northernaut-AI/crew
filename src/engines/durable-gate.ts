@@ -216,10 +216,10 @@ function decide(input: GateInput, rules: GateRules): { block: true; reason: stri
 	// Pi's read, grep, find and ls (and Claude Code's Read, Grep, Glob): a home credential file, a git config file with a token URL, a grep
 	// that reaches a credential file in the project (3d637f0, #53). Rules with no such check refuse these tools (fails closed).
 	if (["read", "grep", "find", "ls"].includes(tool)) {
+		if (typeof rules.toolReadsCredential !== "function") return ask("Gate rules too old for read tools", `${tool}: update northernaut-pi to 3d637f0 or later`);
 		let hit: string | undefined;
 		try {
-			const args = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
-			hit = typeof rules.toolReadsCredential === "function" ? rules.toolReadsCredential(cwd, tool, args, fsr, true) : "your northernaut-pi gate rules cannot check a read tool's path (3d637f0 or later)";
+			hit = rules.toolReadsCredential(cwd, tool, input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {}, fsr, true);
 		} catch (e) {
 			return ask(`Path could not be checked (${message(e)})`, tool);
 		}

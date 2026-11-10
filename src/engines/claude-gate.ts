@@ -332,6 +332,22 @@ function readPaths(tool: string, input: Record<string, unknown>, ctx: ClaudeGate
 }
 
 /**
+ * A Grep `glob` as Claude Code passes it to rg: split at whitespace, and at commas in a part with no `{...}`, each as a `--glob`. rg's
+ * `--glob` overrides every ignore rule, so the Grep is also checked as reading ignored files (`--no-ignore`): a gitignored `.env` the glob
+ * may name is a credential read. Fails closed: rules with no check, or a check that throws, refuse.
+ */
+function grepGlobCredential(glob: string, pattern: unknown, path: string, root: string, rules: GateRules): string | undefined {
+	const globs = glob.split(/\s+/).filter(Boolean).flatMap((g) => (g.includes("{") && g.includes("}") ? [g] : g.split(",").filter(Boolean)));
+	try {
+		if (typeof rules.recursiveCredentialRead !== "function") throw new Error("the gate rules have no recursiveCredentialRead");
+		const hit = rules.recursiveCredentialRead(root, ["rg", "--hidden", "--no-ignore", ...globs.flatMap((g) => ["--glob", g]), "-e", String(pattern ?? ""), path], new rules.RealPaths(rules.FS_BUDGET));
+		return hit === undefined ? undefined : `Credential file (blocked: no UI to confirm): ${hit} (a Grep glob reads ignored files too)`;
+	} catch (e) {
+		return `Path could not be checked (${e instanceof Error ? e.message : String(e)}) (blocked: no UI to confirm): Grep`;
+	}
+}
+
+/**
  * Why crew refuses this Claude Code tool call, or undefined to allow it. `cwd` is the hook's: a step whose working folder moved is
  * refused, since every rule resolves paths from the project root (ClaudeEngine sets CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so a
  * `cd` in one command does not carry to the next). Fails closed: an error in the rules refuses.
@@ -369,7 +385,7 @@ export function claudeDecision(call: { tool: string; input: unknown; cwd: unknow
 			const reason = gateDecision({ ...base, tool: PI_READ_TOOLS[tool], input: { ...input, path } }, rules)?.reason;
 			if (reason) return reason;
 		}
-		return undefined;
+		return tool === "Grep" && typeof input.glob === "string" ? grepGlobCredential(input.glob, input.pattern, paths[0], ctx.root, rules) : undefined;
 	}
 	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
 	return `tool not allowed in a crew step: ${tool}`;
