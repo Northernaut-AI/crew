@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { get, request } from "node:http";
+import { get, type IncomingMessage, request } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -21,9 +21,6 @@ const settingsOf = async (r: Response | Promise<Response>) => (await (await r).j
 const boardOf = async (r: Response | Promise<Response>) => (await (await r).json()) as BoardBody;
 
 const started: { close: () => Promise<void> }[] = [];
-after(async () => {
-	for (const s of started) await s.close();
-});
 
 async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = {}) {
 	const home = tempDir("panel-srv-");
@@ -38,6 +35,11 @@ async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = 
 }
 
 describe("panel server", () => {
+	// In the suite, not the file: the file's own `after` runs after tempDir's removal of the panels' folders, with the watchers still open (#270).
+	after(async () => {
+		for (const s of started) await s.close();
+	});
+
 	test("a panel on this machine answers only to a localhost Host, so a rebinding site gets nothing (#36)", async () => {
 		const { base, auth } = await boot();
 		const status = (host: string) =>
@@ -525,27 +527,61 @@ describe("panel server", () => {
 		assert.equal(r2.status, 400);
 	});
 
+	/**
+	 * Opens the event stream and writes the job file every 250 ms until a `jobs` change arrives that came after a write. Not the first
+	 * change: macOS's FSEvents reports a folder crew made a moment ago (jobs, lists, improve) at once, and the test must not end, and the
+	 * folders go, with a write still to come (#270). The timer is cleared however the wait ends.
+	 */
+	async function jobChange(base: string, home: string, token: string): Promise<void> {
+		let timer: NodeJS.Timeout | undefined;
+		let res: IncomingMessage | undefined;
+		try {
+			await new Promise<void>((resolve, reject) => {
+				const t = setTimeout(() => reject(new Error("no jobs event after a job write")), 8000);
+				let writes = 0;
+				let buf = "";
+				get(`${base}/api/events?token=${token}`, (r) => {
+					res = r;
+					assert.equal(r.statusCode, 200);
+					assert.match(String(r.headers["content-type"]), /text\/event-stream/);
+					r.on("data", (c) => {
+						buf += c;
+						if (writes && /"kind":"jobs"/.test(buf)) (clearTimeout(t), resolve());
+					});
+					// Give the watcher a moment to attach, then change a job.
+					setTimeout(() => {
+						timer = setInterval(() => {
+							buf = writes++ ? buf : "";
+							writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ ...job, status: "working", n: writes }));
+						}, 250);
+					}, 300);
+				}).on("error", () => undefined);
+			});
+		} finally {
+			clearInterval(timer);
+			res?.destroy();
+		}
+	}
+
 	test("SSE sends an event when a job file changes", async () => {
 		const { base, home, auth } = await boot();
-		const got = new Promise<string>((resolve, reject) => {
-			const t = setTimeout(() => reject(new Error("no event")), 5000);
-			get(`${base}/api/events?token=${auth["x-panel-token"]}`, (res) => {
-				assert.equal(res.statusCode, 200);
-				assert.match(String(res.headers["content-type"]), /text\/event-stream/);
-				let buf = "";
-				res.on("data", (c) => {
-					buf += c;
-					if (buf.includes("event: change")) {
-						clearTimeout(t);
-						res.destroy();
-						resolve(buf);
-					}
-				});
-			}).on("error", () => {});
-			// Give the watcher a moment to attach, then change a job.
-			setTimeout(() => writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ ...job, status: "working" })), 300);
-		});
-		assert.match(await got, /"kind":"jobs"/);
+		await jobChange(base, home, auth["x-panel-token"]);
+	});
+
+	test("a job file deleted right after its change event throws nothing and leaves the panel answering (#270)", async () => {
+		const { base, home, auth } = await boot();
+		const thrown: Error[] = [];
+		const onThrow = (e: Error) => thrown.push(e);
+		process.on("uncaughtException", onThrow);
+		try {
+			await jobChange(base, home, auth["x-panel-token"]);
+			rmSync(join(home, "jobs", `${ID}.json`), { force: true });
+			await new Promise((r) => setTimeout(r, 500)); // the debounced change fires with the file gone
+			assert.deepEqual(thrown, []);
+			assert.equal((await fetch(`${base}/api/jobs`, { headers: auth })).status, 200);
+		} finally {
+			process.off("uncaughtException", onThrow);
+		}
 	});
 
 	test("events need the token", async () => {

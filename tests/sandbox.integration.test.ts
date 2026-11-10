@@ -15,7 +15,7 @@ const seenIn = (name: string) => docker(["exec", name, "sh", "-c", "id; ls -lnd 
 test("sandbox container: writes reach the job folder, no network, nothing else of the host", { timeout: 15 * 60_000 }, async (t) => {
 	// Exit code only, with a timeout: a missing or stopped daemon never hangs the suite.
 	const info = docker(["info"]);
-	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`);
+	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`, "docker");
 	const dir = tempDir("crew sbx-");
 	const outside = tempDir("crew-outside-");
 	const marker = `crew-secret-${process.pid}-${Date.now()}`;
@@ -50,7 +50,7 @@ const git = (cwd: string, ...args: string[]) => {
 /** Real Docker: git works in the container, but its git folder is read-only, so no hook or config reaches host git. */
 test("sandbox container: .git is read-only for a checkout and for a worktree (crew board); git still works", { timeout: 15 * 60_000 }, async (t) => {
 	const info = docker(["info"]);
-	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`);
+	if (info.status !== 0) return skipOrFail(t, `Docker is not available (docker info: ${info.error?.message ?? `exit ${info.status}`})`, "docker");
 	const base = realpathSync(tempDir("crew sbxgit-")); // as above: the real path, so host git and the mounts name the same folders
 	const repo = join(base, "repo");
 	const wt = join(base, "wt dir");
