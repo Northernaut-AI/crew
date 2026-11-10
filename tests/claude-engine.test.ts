@@ -914,7 +914,7 @@ describe("the Claude Code engine's arguments and the router (#172)", () => {
 });
 
 describe("flag contract with the installed Claude Code (#172)", () => {
-	/** Flags crew passes that `claude --help` does not list: Claude Code 2.1.321, CI's pin (as 2.1.319 before it), hides it, but has it (and --append-system-prompt). */
+	/** Flags crew passes that `claude --help` does not list: Claude Code 2.1.322, CI's pin (as 2.1.321 before it), hides it, but has it (and --append-system-prompt). */
 	const HIDDEN = ["--append-system-prompt-file"];
 	test("every flag crew passes is in `claude --help`, or on the hidden list", (t) => {
 		const command = process.env.CREW_CLAUDE ?? "claude";
