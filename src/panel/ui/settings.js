@@ -253,6 +253,8 @@ async function saveBoth() {
 		throw e;
 	}
 	// Show the refused paths on their section, in the entry the leave prompt held, not a new one; the redraw puts the carried rows back (#286).
+	const why = $("#rm-error")?.textContent; // the redraw empties the message under Save paths: the toast keeps the reason on screen
+	if (why) notify(why, true);
 	history.replaceState(null, "", "#settings/tier2");
 	dispatchEvent(new HashChangeEvent("hashchange"));
 	return false;

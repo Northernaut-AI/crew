@@ -472,6 +472,7 @@ describe("panel UI files", () => {
 		assert.match(new RegExp("export async function saveSettingsForm\\([^]*?\\n\\}").exec(js)![0], /state\.settingsShown = null;/, "Save changes: drawn again from what it saved, nothing carried");
 		const both = new RegExp("async function saveBoth\\([^]*?\\n\\}").exec(js)![0];
 		assert.match(both, /history\.replaceState\(null, "", "#settings\/tier2"\);\n\tdispatchEvent\(new HashChangeEvent\("hashchange"\)\);/, "#286: a refused path shows its section in the entry the prompt held, and draws the page");
+		assert.match(both, /notify\(why, true\);\n\thistory\.replaceState/, "#286: the reason survives the redraw, as a toast");
 		assert.doesNotMatch(both, /location\.hash/, "#286: no new history entry");
 		assert.match(both, /catch \(e\) \{\n\t\tcarried = null;[^\n]*\n\t\tthrow e;/, "#286: a save that throws leaves no carried rows behind");
 		for (const f of ["saveRiskMapForm", "removePrecedent"]) assert.match(new RegExp(`export async function ${f}\\([^]*?\\n\\}`).exec(js)![0], /redrawKeepingChanges\(\);/, `${f}: drawn again, with the unsaved changes kept`);

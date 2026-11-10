@@ -397,11 +397,13 @@ try {
 					await page.waitForSelector("dialog[open] [data-leave=save]", { timeout: 5000 });
 					const before = await page.evaluate(() => history.length);
 					await page.locator("dialog[open] [data-leave=save]").click();
-					await page.waitForFunction(() => /Tap Add path/.test(document.querySelector("#rm-error")?.textContent ?? ""), null, { timeout: 10_000 });
+					await page.getByText(/Tap Add path/).first().waitFor({ timeout: 10_000 }); // the toast: the redraw empties the message under Save paths
+					await page.waitForFunction(() => location.hash === "#settings/tier2" && document.querySelector("#view")?.dataset.sec === "tier2" && document.querySelector("#rm-add")?.value === "docs/**", null, { timeout: 10_000 }); // the section is drawn, with the typed path back
 					await settle();
 					const after = await page.evaluate(() => ({ hash: location.hash, length: history.length, add: document.querySelector("#rm-add")?.value }));
 					if (after.hash !== "#settings/tier2" || after.add !== "docs/**") throw new Error(`after the refused save: ${JSON.stringify(after)}`);
 					if (after.length !== before) throw new Error(`the refused save added a history entry: ${before} to ${after.length}`);
+					await page.locator("#toast [data-dismiss]").click(); // an error toast stays until dismissed and would cover the next screen's controls
 				} finally {
 					rmSync(settingsFile, { force: true });
 				}
