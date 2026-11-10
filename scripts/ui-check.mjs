@@ -66,7 +66,9 @@ const base = panel.url;
 const redact = (s) => String(s).split(panel.token).join("<token>");
 
 const SIZES = { phone: [390, 844], pc: [1440, 900] };
-const SCREENS = ["jobs", ...Object.keys(JOBS).map((k) => `job/${JOBS[k][0]}`), "board", "logs", "settings", "more", "improve", "system"];
+const { SECTIONS } = await import("../src/panel/ui/settings-sections.js");
+// Settings is a list of sections, each its own page (S6); Tools holds Logs, Improve, System, Board auto-pick and Docs. #more is Tools' old address.
+const SCREENS = ["jobs", ...Object.keys(JOBS).map((k) => `job/${JOBS[k][0]}`), "board", "settings", ...SECTIONS.map((s) => `settings/${s.id}`), "tools", "more", "logs", "improve", "system"];
 /** Words that only an error shows: the error view (Try again), a spawn failure, a server error, no token. */
 const ERROR_WORDS = /\bTry again\b|spawn E[A-Z]+|\bE(INVAL|NOENT|ACCES)\b|Cannot reach the panel|HTTP 5\d\d|Token missing or wrong|token required|is not defined|Cannot read propert/;
 /** The one failed request the page expects: the branch list of a review-ready job whose folder has no origin. The page says so in its own words. */
@@ -123,6 +125,33 @@ try {
 			await page.goto(`${base}/#jobs`);
 			await settle();
 			for (const s of SCREENS) await visit(s.startsWith("job/") ? `job-${Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0]))}` : s, () => go(s));
+			// A section page shows its own title and no other section's; Models fails soft with no model list (#227: this scratch Pi has none).
+			for (const { id } of SECTIONS) {
+				await visit(`settings-${id}-only`, async () => {
+					await go(`settings/${id}`);
+					const shown = await page.evaluate(() => [...document.querySelectorAll("[id^=s-head-]")].filter((h) => h.offsetParent).map((h) => h.id));
+					if (shown.join() !== `s-head-${id}`) throw new Error(`titles on screen: ${shown.join(", ") || "none"}`);
+				});
+			}
+			await visit("settings-models-soft-fail", async () => {
+				await go("settings/models");
+				await page.getByText("Could not read models. Type a model name.").waitFor({ timeout: 5000 });
+				await page.fill("#s-worker-model", "anthropic/claude-sonnet-5-5");
+				if ((await page.inputValue("#s-worker-model")) !== "anthropic/claude-sonnet-5-5") throw new Error("the model field does not take a typed name");
+			});
+			await visit("tools-nav", async () => {
+				await go("logs");
+				const tools = await page.locator('[data-tab="tools"]').isVisible();
+				if (tools !== (size === "pc")) throw new Error(`Tools in the nav: ${tools}, on a ${size}`);
+				const current = await page.locator('.tabs [aria-current="page"]').getAttribute("data-tab");
+				if (current !== (size === "pc" ? "tools" : "settings")) throw new Error(`marked: ${current}`);
+			});
+			await visit("tools-autopick-sheet", async () => {
+				await go("tools");
+				await page.locator("[data-board-auto]").click();
+				await page.waitForSelector("dialog[open] [data-board]", { timeout: 10_000 });
+			});
+			await page.keyboard.press("Escape");
 			// The sheets: New job and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
 			await visit("new-job", async () => {
 				await go("jobs");
