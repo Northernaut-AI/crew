@@ -1,5 +1,6 @@
 /** Every test file gets its own crew home unless it sets one: no test reads or writes your real ~/.crew. */
 import { join } from "node:path";
+import { failingPiFirst } from "./helpers/no-pi.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 process.env.CREW_HOME ??= tempDir("crew-test-home-");
@@ -19,3 +20,5 @@ delete process.env.TYPESAFE_API_KEY;
 // CREW_TEST_NO_PI_GUARD=1: tests/jev.test.ts proves with a logging pi on PATH that no engine test needs this guard.
 if (process.env.CREW_TEST_NO_PI_GUARD === "1") delete process.env.CREW_PI;
 else process.env.CREW_PI = join(process.env.CREW_HOME, "no-such-pi");
+
+if (process.env.CREW_PI) failingPiFirst(join(process.env.CREW_HOME, "no-pi-bin"));
