@@ -73,7 +73,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, composer.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1521,8 +1521,8 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | `layersSection` | Settings, **Answers before asking**: the **Answer before asking me** switch (`autoAnswer`), its two lines and **Learn more**, and **Summary every (minutes)**. |
 | `summaryUpdate`, `DEFAULT_SUMMARY_MINUTES`, `MAX_SUMMARY_MINUTES` | What **Save changes** sends for the interval, or the error. The same limits as `src/settings.ts` and `src/calls.ts`; a test keeps them equal. |
 | `precedentsSection` | Settings, **Your earlier answers**: the precedents per folder, each with **Remove** (`removePrecedent` in `settings.js` posts it). A reverted job's answer says crew does not use it. |
-| `answersHtml` | The job page's **Answered without you**: the answers and the judge's checkpoints. |
-| `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). |
+| `answersHtml` | The thread's details drawer: **Answered without you**, the answers and the judge's checkpoints. |
+| `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). `grantScope(true)` starts on Only this job: the thread's **Allow once**. |
 | `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
 
 ## src/panel/ui/merge.js
@@ -1540,14 +1540,13 @@ Fewer approvals on the page (#188, #116, #189). No DOM access: the tests import 
 
 ## src/panel/ui/inbox.js
 
-The Jobs page as an inbox, the stage bar and the navigation. No DOM access: the tests import it. Job text goes through `esc`.
+The Jobs page as a thread list, the stage bar and the navigation. No DOM access: the tests import it. Job text goes through `esc`.
 
 | Name | Purpose |
 | --- | --- |
-| `inboxGroups` | The groups in order: **Needs you** (shown also when empty), the push approvals held for the summary, **Running**, **Finished today** and **Finished earlier** (folded). |
-| `primaryAction` | The card's one button: **Approve plan**, **Grant for this repo** (a parked job with a grantable command) or **Approve push**, or none. It opens the job page's confirm sheet. |
+| `inboxGroups` | The sections in order: **Needs you** (shown also when empty), the push approvals held for the summary (folded), **Running**, **Done today** and **Earlier** (folded). |
 | `waitReason` | Why a job waits for you, in one line. |
-| `cardStale` | True when a card's button (its `data-status` and `data-asks`) no longer matches the job: the page then says "This job changed. Check it first." and redraws, instead of opening a sheet for something the card did not say. |
+| `cardStale` | True when a thread card's button (its `data-status` and `data-asks`) no longer matches the job: the page then says "This job changed. Check it first." and redraws, instead of opening a sheet for something the card did not say. |
 | `autoSelect` | The job a wide screen opens when the address names none: the one already shown while it exists, else the first in **Needs you**. |
 | `STAGES`, `stageOf`, `stageBar` | The stage bar: Plan, Work, Review, Push. `stageOf` gives the stage and its mark (current, waits, stopped, done); `stageBar` draws it with each stage's state in words for a screen reader. |
 | `NAV`, `RAIL`, `TOOLS`, `navTab`, `toolsScreen` | The navigation (ui-review S6, P12): Threads (`jobs`), Board, Settings, and Tools on the rail only (from `RAIL`, 960 px). **Tools** lists Logs, Improve, System, Board auto-pick (the Board's Auto-pick sheet) and Docs. `navTab(tab, rail)` marks Tools on a tool's screen on the rail, and Settings on a phone, where Tools opens from Settings. A test keeps `index.html` equal to `NAV`. |
@@ -1556,7 +1555,35 @@ The Jobs page as an inbox, the stage bar and the navigation. No DOM access: the 
 
 | Name | Purpose |
 | --- | --- |
-| `jobList` | The inbox: the search, status, group and folder filters (on a phone behind the **Filter** button in the first heading, with a count), then the groups of `inboxGroups`, with the summary row after **Needs you**. A waiting job is a card with its reason, stage bar and action; the others are compact rows. The title is the link and covers the card. |
+| `jobList` | The thread list: the search, status, group and folder filters (on a phone behind the **Filter** button in the first heading, with a count), then the sections of `inboxGroups`, with the summary row after **Needs you**, then the composer. Each row has a status dot (with the status in words for a screen reader), the title, the time and the thread's last message (`threadMessages(job).at(-1)`). The title is the link and covers the row. |
+
+## src/panel/ui/thread.js
+
+A job as one conversation (Job threads), built from the job file alone. No DOM access: the tests import it. Every text is plain: the page escapes it.
+
+| Name | Purpose |
+| --- | --- |
+| `threadMessages` | The thread, oldest first: the task (from the person), each step (`step-done` with its cost and time, or `step-running` with the time so far), what crew answered without you (`answers`), your answers (`events` of kind `person`), then the card of now: a `decision` (`kind` plan, command, review or other), `failed` (failed or over budget) or `result`. Each message has `from`, `time` and a one-line `text`, the thread list's preview. A job saved before `events` shows its steps only. |
+| `cardButtons` | The last card's buttons, each a `data-confirm` action: a parked job's **Allow once** (`scope: "once"`), **Allow for this repo…** and **Deny**, or **Go on without them**; **Approve plan**, **Create PR**, the approve or resume of another stop; **Reject**; a result's **File issues (N)**. |
+| `verdictOf` | The reviewer's verdict line (`VERDICT: APPROVE`) in a step's output. |
+
+## src/panel/ui/thread-view.js
+
+The thread page at `#job/<id>`.
+
+| Name | Purpose |
+| --- | --- |
+| `threadScreen` | The thread: a sticky header (title, folder, branch, cost, stage bar, **Job details**), the pin **Waits for you** in that header, the messages (a `[data-results]` part), the note field (only while the job can be rejected) and the details drawer (folder, branch, job id, engine, models, cost bar, notes, every action, the CLI command to copy, discovered issues, answers without you, auto merge, steps with raw output). The card's and the drawer's buttons carry `data-status` and `data-asks` for `cardStale`; the drawer is a `[data-results]` part too. When the last message changes, its text (without the time so far) goes to the page's `#live` line once. |
+| `STEP_TONE` | A step's chip tone, shared with Logs. |
+
+## src/panel/ui/composer.js
+
+The composer under the thread list and its **Job options** sheet.
+
+| Name | Purpose |
+| --- | --- |
+| `composerHtml` | The task field, the folder chip (the last folder; the picker's `nj` target) and the Options chip, outside the list's `[data-results]` part, so a refresh keeps your typing. A failed start keeps the task and shows why under it. |
+| `updateJobNotice` | The Options sheet's warning (`newJobNotice`), red when a choice removes a safety step; CI mode hides what it does not use, and the **Ask me** switches show the skip boxes that `skipFlags` and `engineSwitched` read and write. |
 
 ## src/panel/ui/budget.js
 
@@ -1631,10 +1658,8 @@ Settings as short sections (ui-review S6, P3). No DOM access: the tests import i
 
 | Name | Purpose |
 | --- | --- |
-| `confirm` | The sheet that asks before an action. |
-| `prBasePicker` | The branch choice for a reviewed job. |
-| `newJobSheet`, `updateJobNotice` | The New job dialog. |
-| `jobsScreen`, `jobDetail`, `stepBlock` | The Jobs tab: one pane on a phone, the inbox beside the job from 768 px. The job page puts its decision box after the plan, the review, or a parked job's commands. |
+| `confirm` | The sheet that asks before an action. A note typed in the thread fills its reason (Reject, Deny) or its result (Go on); `scope` starts the park sheet on that grant scope. |
+| `jobsScreen` | The Jobs tab: one pane on a phone (the thread list, or one thread), the list beside the thread from 768 px. |
 | `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs (Tools is `toolsScreen` in `inbox.js`), and the list of all screens. |
 
 ## src/panel/ui/app.js

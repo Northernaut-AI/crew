@@ -272,7 +272,7 @@ Then it runs plain `git push origin <headSha>:refs/heads/<branch>` and `gh pr cr
 
 ## From the panel
 
-The **Run in CI mode** box in New job starts `crew run --ci`. It can use a GitHub issue in place of the task, and it has boxes for `--confirm-pr`, `--run-hooks`, `--file-issues` and `--cost-cap`. It adds no `--handoff` or `--result`. It runs in your own checkout, which must be clean. See [New job](panel.md#new-job).
+The **Run in CI mode** box under **More options** of the composer's **Job options** starts `crew run --ci`. It can use a GitHub issue in place of the task, and it has boxes for `--confirm-pr`, `--run-hooks`, `--file-issues` and `--cost-cap`. It adds no `--handoff` or `--result`. It runs in your own checkout, which must be clean. See [Composer](panel.md#composer).
 
 ## The CI part of the job file
 
