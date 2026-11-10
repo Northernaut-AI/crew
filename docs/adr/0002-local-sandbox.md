@@ -57,3 +57,31 @@ matters when `network` is `bridge`. The host `edit` and `write` tools can still 
 the container at the end of the job does. Off Windows the container runs as your user id, so the
 image must work without a named user (`HOME` is set to `/tmp`). Jobs need Docker running for their
 whole life, including `crew resume`.
+
+## Update (2026-11-10, #186: on by default when Docker runs)
+The sandbox is no longer opt-in. A local job whose `.crew.json` has no `sandbox` runs in the default sandbox
+(`node:24-bookworm-slim`, `network: none`) when `docker info` answers within 5 seconds (asked once per crew
+process). Why: in a container with no network many commands are safe without a Jev check, so jobs park less, and a
+wrong command's blast radius is the container.
+
+- The person's choice is `sandbox` in crew's `settings.json`, never `.crew.json` (a worker can write that): not set,
+  the default; `"off"`, no default (a repo's `.crew.json` `sandbox` still turns it on, so `.crew.json` can turn the
+  sandbox on, never off); `"on"`, as a `.crew.json` `sandbox` with the default image. The panel cannot set it:
+  `"off"` lowers a guard, and a step can read the panel token. Only `settingsConfigFor` (the CLI and the panel's
+  commands) passes it into the config (`sandboxDefault`); a config read without settings keeps the opt-in.
+- An explicit sandbox (`.crew.json`, or settings `"on"`) still fails the job when Docker is missing, as above. The
+  default never fails a job: with Docker missing or stopped, an engine that cannot use the sandbox (Claude Code,
+  durable), the `crew-plain` profile, or a container that cannot start (an image that cannot be pulled, a job in a
+  subfolder of a repo), the job runs on the host as before, with the reason in `sandboxOff` and in its first stop's
+  note. Settings `"off"` sets `sandboxOff` with no note.
+- Crew decides once, at the job's first step (a triager step does not count: it has no bash), and keeps the
+  decision on the job (`sandboxCfg` or `sandboxOff`). A job never moves into or out of the container later, and a
+  job saved before #186 (it has steps) never gets the default.
+- `crew improve` trials and `crew bench` replays still use an explicit sandbox only. CI jobs ignore all of it.
+- The panel's System tab has a Sandbox row, and a job's details say whether it ran in the sandbox.
+
+Consequences: with Docker running, a person who upgrades gets the sandbox's behaviour on every local job (crew
+commits each worker round; a nested `.git` stops the job; no network for commands; the allowed list applies,
+#69). As before, crew cannot tell when Pi lacks `sandbox-bash` (bash then runs on the host while crew treats the
+job as sandboxed, allowed list included); `sandbox-bash` ships in the northernaut-pi package with the gate. On
+macOS the container's writes to `/work` are not yet verified (#60).

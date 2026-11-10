@@ -40,6 +40,8 @@ The `note` line says why the job stopped. The `next` line says what to do.
 
 | Note | Cause | Fix |
 | --- | --- | --- |
+| `Docker is not running, so this job runs without the sandbox` | Docker Desktop is not started, or Docker is not installed (#186). The job runs on your machine, as before. | Start Docker Desktop for the next job (this job keeps its choice). To stop the note, set `"sandbox": "off"` in crew's `settings.json`. |
+| `the sandbox could not start (...)` | Docker answered, but the container did not start at the job's first step: the image could not be pulled (no network, a proxy), or the job is in a subfolder of a repo. The job runs on your machine. | Fix the cause (`docker pull node:24-bookworm-slim`), or set `"sandbox": "off"`, or give the repo its own `sandbox` image in `.crew.json`. |
 | `worker made no new commits in round <n>` | The worker changed nothing. | `crew approve <job>` runs the worker again. Or fix by hand and approve, or reject. |
 | `worker left branch ...` | The worker changed the branch. | Return to the job branch, then `crew approve <job>`. |
 | `reviewer gave no verdict` | No `Verdict:` line. | `crew log <job> reviewer`, then `crew approve <job>` to review again. |
@@ -150,4 +152,4 @@ All tests and the typecheck must pass before you push. They do not call a model.
 
 `npm run test:ui` loads every panel screen in Chromium (Playwright) against a scratch crew home with fake jobs, at phone and PC size, light and dark, and fails on a console error, an error on screen, sideways scroll, or text cut off in a control, a card or a sheet (#228). It does not see text that an inner box cuts off on purpose (a clamped title). It never shows the panel token, and it reads none of your logins or settings: crew, Pi, gh and Claude Code get scratch folders, and your `CREW_*` variables are dropped. CI runs it as its own job; on your machine it skips when Playwright is not installed.
 
-The Docker sandbox tests (`tests/sandbox.integration.test.ts`) pass on Linux. On macOS they are not verified yet (#60 stays open until a Mac run passes). The first test had a test bug; in the worktree case crew now resolves the shared git folder as it resolves the job folder. A failure there shows the container's user and its mounts: add that to #60.
+The Docker sandbox tests (`tests/sandbox.integration.test.ts`) pass on Linux. On macOS they are not verified yet (#60 stays open until a Mac run passes). Since #186 a local job uses the sandbox whenever Docker runs, so on a Mac where a step cannot write its folder ("Permission denied" under `/work`), set `"sandbox": "off"` in crew's `settings.json` until #60 is fixed. The first test had a test bug; in the worktree case crew now resolves the shared git folder as it resolves the job folder. A failure there shows the container's user and its mounts: add that to #60.

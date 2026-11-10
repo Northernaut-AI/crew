@@ -57,15 +57,42 @@ Checks never execute repository code (file tests, grep, read-only git, sh -n onl
 
 ## Sandbox (local jobs)
 
-Off by default. Turn it on per repo in `.crew.json`:
+On by default for local jobs when Docker runs (#186). With Docker up, a `crew run`, `crew board` or fix job whose
+repo has no `sandbox` in `.crew.json` runs its bash in the default sandbox: image `node:24-bookworm-slim`, no network.
+A repo picks its own image and network in `.crew.json`:
 
     { "sandbox": { "image": "node:24-bookworm-slim", "network": "none" } }
 
 - `image`: any image with `bash` and your project's tools (letters, digits and `. _ - / :`). `network`: `"none"`
   (default) or `"bridge"` (needed if commands must download packages).
+- Your choice for this machine is `"sandbox"` in crew's own `settings.json` (`~/.crew/settings.json`), set by hand
+  (the panel cannot change it): not set, the default above; `"off"`, no default sandbox (a repo's `.crew.json`
+  `sandbox` still turns it on there); `"on"`, every local job needs the sandbox, as with a `.crew.json` `sandbox`.
+- Docker missing or stopped, with nothing set: the job runs without the sandbox, as before, and its first stop says
+  why ("Docker is not running, so this job runs without the sandbox. Start Docker Desktop, or set "sandbox": "off"
+  in crew's settings.json to hide this note"). The same for a job on the Claude Code or durable engine, on the
+  `crew-plain` profile, in a subfolder of a repo, or when the container cannot start at the job's first step (for
+  example, the image cannot be pulled). Crew decides once, at the job's first step: a job never moves in or out of
+  the sandbox after that. The panel's System tab has a **Sandbox** row, and a job's details say whether it ran in
+  the sandbox.
+- **Upgrading:** with Docker up, your local jobs now run in a container. That changes what they do: crew commits
+  each worker round (the worker cannot commit there), a checkout with submodules or vendored repos always stops
+  for you, commands have no network (`npm install` fails in a step), and the allowed list of
+  `product-pack.yml` commands applies (#69). Jobs that were running keep running as before. To keep the old way,
+  set `"sandbox": "off"` in crew's `settings.json`.
+- **Windows:** install Docker Desktop with the WSL 2 backend (Settings, General, "Use the WSL 2 based engine"),
+  start it, and check that `docker info` works in the terminal you start crew from. Your checkout can stay on the
+  Windows drive.
+- **macOS:** install Docker Desktop, start it, and check `docker info`. Keep your checkouts under a folder Docker
+  Desktop shares (`/Users` is shared by default; Settings, Resources, File sharing). Use VirtioFS file sharing
+  (Settings, General). Not yet verified on a Mac: two sandbox integration tests fail there with "Permission denied
+  on /work" (#60). If a step cannot write its folder, set `"sandbox": "off"` and add what you see to #60.
 - Needs Docker (Docker Desktop on Windows) and northernaut-pi's `sandbox-bash` extension installed in Pi. Without
   that extension Pi ignores `CREW_SANDBOX` and bash runs on the host; crew cannot detect that. The one case crew
-  knows: the panel's `crew-plain` profile turns extensions off, so crew refuses its steps on a repo with a sandbox.
+  knows: the panel's `crew-plain` profile turns extensions off, so crew refuses its steps on a repo with a `.crew.json`
+  sandbox (the default sandbox steps aside there, with a note).
+- `crew improve` trials and `crew bench` replays use a `.crew.json` sandbox (or settings `"on"`) only, not the
+  default one.
 - For `crew run`, `crew board` and `crew improve` trials, crew starts one container per job (`crew-<job>`, one per
   trial worktree for improve) before a step: the job's checkout (or worktree) mounted at `/work`, no network,
   all capabilities dropped, `no-new-privileges`, and on Linux or macOS your own user id. Each step gets
@@ -86,8 +113,8 @@ Off by default. Turn it on per repo in `.crew.json`:
 - The scan is best effort: it runs while the container is still alive, so a background command could race it. The
   real defence for crew is that all of its own git calls, and `gh`'s, run with `core.fsmonitor=false`; the warning
   below stands for your own git.
-- Docker missing or stopped: the job fails before any step (`sandbox is configured but Docker is not available`);
-  it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
+- With a `.crew.json` `sandbox` or settings `"on"`, Docker missing or stopped fails the job before any step
+  (`sandbox is configured but Docker is not available`); it never runs unsandboxed. `crew resume` once Docker is up. The job keeps the sandbox settings it started with:
   a worker that edits `.crew.json` cannot turn the sandbox off or give a later container a network or image.
 - A leftover container from a crash is reused if it is running and replaced if it is stopped.
 - The container is removed every time the job stops, also while it waits for your approval (a background command a
