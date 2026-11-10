@@ -9,7 +9,6 @@
 /* A phone: the filters wait behind the Filter button, so the first card is above the fold. */
 .filter-body:not(.open) { display: none; }
 .filter-body > * + * { margin-top: 0.75rem; }
-.filter-body:not(.open) + .fab + .jobs-list { margin-top: 0; }
 .jobs-list > .group-sec + * { margin-top: 1.25rem; }
 .group-sec > .card + .card, .group-body > .card + .card { margin-top: 0.5rem; }
 .group-toggle { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: var(--tap); padding: 0; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
@@ -67,6 +66,12 @@
 .more-list { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
 .more-list .meta { display: block; }
 
+/* A parked job's commands, each in a block of its own (#228): the one thing to decide on is not inside a sentence. */
+.park-cmds { margin: 0; padding: 0; list-style: none; }
+.park-cmds li + li { margin-top: 0.6rem; }
+.park-cmds .cmd-block { margin: 0; max-height: 10rem; background: var(--surface); }
+.park-cmds .meta { margin-top: 0.2rem; font-size: 0.85rem; }
+
 .decision > * + * { margin-top: 0.75rem; }
 .decision h2 { margin-top: 0; scroll-margin-top: calc(var(--top) + 1rem); }
 
@@ -78,9 +83,6 @@
 	#view:has(.split) { max-width: none; }
 	.filter-body:not(.open) { display: block; }
 	.filter-toggle, .jobs-list > .group-head:has(> .filter-toggle:only-child) { display: none; }
-	.filter-body:not(.open) + .fab + .jobs-list { margin-top: 0.75rem; }
-	.split .fab { position: static; width: 100%; min-height: var(--tap); border-radius: 12px; box-shadow: none; }
-	.split .jobs-list { padding-bottom: 0; }
 }
 /* The decision box stays beside the plan or the review while you read it. */
 @media (min-width: 1100px) {

@@ -357,9 +357,18 @@ describe("panel UI files", () => {
 		assert.match(jobs, /const HEALTH_EVERY_MS = 5 \* 60_000;/);
 		assert.match(jobs, /api\("\/api\/health"\)\.then\(\(\{ checks \}\) => \(mine\.failed = checks\.filter\(\(c\) => c\.status === "fail"\)/);
 		assert.match(jobs, /\.finally\(\(\) => window\.dispatchEvent\(new Event\("crew:render"\)\)\)/, "the list shows first; the line comes with the answer");
-		assert.match(jobs, /esc\(state\.health\.failed\.join\(", "\)\)/, "check names go through esc");
+		assert.match(jobs, /const names = n > 3 \? `\$\{failed\.slice\(0, 2\)\.join\(", "\)\} and \$\{n - 2\} more` : failed\.join\(", "\);/, "a long list is cut: the line stays short on a phone");
+		assert.match(jobs, /: \$\{esc\(names\)\}\./, "check names go through esc");
 		assert.match(jobs, /<a class="btn small" href="#system">Open System<\/a>/);
 		assert.match(jobs, /<div class="stack">\n\t\t\$\{healthLine\(\)\}/, "first on the page");
+	});
+
+	test("#228: Logs rows name the job by its title, with the id after it; a deleted job by its id", () => {
+		const js = ui("screens.js");
+		assert.match(js, /const jobLink = \(id, titles\) => `<a href="\$\{esc\(routeFor\(\{ tab: "jobs", jobId: id \}\)\)\}">\$\{esc\(titles\.get\(id\) \?\? id\)\}<\/a>/);
+		assert.match(js, /const titles = new Map\(jobs\.map\(\(j\) => \[j\.id, taskParts\(j\.task\)\.title\]\)\);/);
+		assert.match(js, /\$\{jobLink\(e\.jobId, titles\)\}/, "a step row");
+		assert.match(js, /\$\{jobLink\(r\.jobId, titles\)\}/, "a running row");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
@@ -368,13 +377,20 @@ describe("panel UI files", () => {
 		assert.match(css, /--bg: light-dark\(/);
 		assert.match(css, /:root\[data-theme="dark"\] \{ color-scheme: dark; \}/);
 		assert.match(css, /--tap: 44px/);
-		assert.match(css, /\.fab \{[^}]*min-height: var\(--fab\)/);
-		assert.match(css, /\n\.jobs-list \{ padding-bottom: calc\(var\(--fab\) \+ 1\.5rem \+ env\(safe-area-inset-bottom\)\); \}/, "the last card scrolls clear of the floating New job button");
+		assert.match(css, /\n\.fab \{ width: 100%; min-height: var\(--tap\);/);
+		assert.doesNotMatch(css, /\.fab \{[^}]*position: fixed/, "#228: New job is in the page's flow, so it never covers a card's buttons");
+		assert.match(css, /@media \(max-width: 639px\) \{ \.action-bar \{ position: static; box-shadow: none; \} \}/, "#228: on a phone the decision box is under its text, not over it");
+		assert.match(css, /\nmain:focus, \[tabindex="-1"\]:focus \{ outline: none; \}/, "#228: no ring on a heading only code focuses; :focus-visible keeps it for every control");
+		assert.match(css, /\n:focus-visible \{ outline: 3px solid var\(--active\);/);
+		assert.match(css, /\.form-2 \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/, "#228: a long menu option does not widen the New job form");
+		assert.match(css, /\.sheet-body:has\(> \.sheet-foot\) \{ padding-bottom: 0; \}/, "#228: no text under the sticky footer");
 		const fixed = [...css.matchAll(/(?<=[\s;{])(?:min-)?width:\s*(\d+)px/g)].map((m) => Number(m[1]));
 		assert.ok(fixed.every((w) => w <= 320), `fixed widths: ${fixed}`);
 		assert.doesNotMatch(css, /width:\s*\d+vw/);
 		assert.match(css, /\n\.theme-seg \.seg-btn \{[^}]*min-width: var\(--tap\)/, "the theme buttons are 44 px wide");
 		assert.doesNotMatch(css, /theme-seg \.seg-btn[^{]*\{[^}]*min-height: 2\.25rem/, "and 44 px high, also with a mouse");
+		assert.doesNotMatch(css, /min-height: 2\.25rem|button\.bcard-title \{ min-height: 0/, "#228: no control below 44 px high, with a mouse either");
+		assert.match(css, /\.role-suggest button\.link \{ min-height: var\(--tap\);/, "#228: the models' Use buttons");
 	});
 
 	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {

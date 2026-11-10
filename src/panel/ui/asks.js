@@ -24,7 +24,10 @@ const commands = (n) => `${n} command${n === 1 ? "" : "s"}`;
 /** A command as a list line: no grant can allow it (`why`), or the gate's reason. */
 const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason}${ask.secrets ? "; may print secrets: it reads the environment" : ""}${ask.rejectedBefore ? "; you rejected it before in this repo: Approve replaces that answer" : ""})`);
 
-/** What happened and what to do, in place of explainStop for a parked job. */
+/** Why a command waits, without the command: no grant can allow it (`why`), or the gate's reason. */
+const askNote = (ask) => (ask.why ? `Cannot be granted: ${ask.why}` : [ask.reason, ...(ask.secrets ? ["may print secrets: it reads the environment"] : []), ...(ask.rejectedBefore ? ["you rejected it before in this repo: Approve replaces that answer"] : [])].join("; "));
+
+/** What happened and what to do, in place of explainStop for a parked job. `commands`: each one apart, so the page shows it in a code block, not inside a sentence (#228). */
 export function parkedWhy(job) {
 	const p = parkedOn(job);
 	if (!p) return null;
@@ -32,7 +35,8 @@ export function parkedWhy(job) {
 	const grantable = p.filter((c) => !c.why).length;
 	const readers = p.filter((c) => c.why === "environment reader").length;
 	return {
-		points: [`The permission gate could not check ${commands(p.length)} of the ${role} (round ${round}), and nobody can answer it during a run, so it refused them ${ESCAPES}:`, ...p.map(line)],
+		points: [`The permission gate could not check ${commands(p.length)} of the ${role} (round ${round}), and nobody can answer it during a run, so it refused them ${ESCAPES}:`],
+		commands: p.map((ask) => ({ command: shownCommand(ask.command), note: askNote(ask) })),
 		todo: [
 			...(p.some((c) => !c.why && c.secrets) ? ["A command marked may print secrets reads the environment: Approve lets it print what the step's environment holds (keys and tokens crew did not remove)."] : []),
 			...(grantable ? [`Approve allows exactly the commands that can be granted for one more ${role} step, which starts at once, and in later jobs of this folder too unless you choose Only this job.`, ...risks(job)] : []),

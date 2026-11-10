@@ -66,8 +66,10 @@ function healthLine() {
 		const mine = (state.health = { at: Date.now(), failed: h?.failed ?? [] });
 		api("/api/health").then(({ checks }) => (mine.failed = checks.filter((c) => c.status === "fail").map((c) => c.name)), () => (mine.failed = [])).finally(() => window.dispatchEvent(new Event("crew:render")));
 	}
-	const n = state.health.failed.length;
-	return n ? `<p class="health-line" role="status"><span class="dot fail" aria-hidden="true"></span><span class="grow">${n === 1 ? "A setup check failed" : `${n} setup checks failed`}: ${esc(state.health.failed.join(", "))}. A job can stop at its first step.</span><a class="btn small" href="#system">Open System</a></p>` : "";
+	const { failed } = state.health;
+	const n = failed.length;
+	const names = n > 3 ? `${failed.slice(0, 2).join(", ")} and ${n - 2} more` : failed.join(", ");
+	return n ? `<p class="health-line" role="status"><span class="dot fail" aria-hidden="true"></span><span class="grow">${n === 1 ? "A setup check failed" : `${n} setup checks failed`}: ${esc(names)}. A job can stop at its first step.</span><a class="btn small" href="#system">Open System</a></p>` : "";
 }
 
 export async function jobList() {
