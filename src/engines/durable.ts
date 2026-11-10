@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { piRepoDir, sandboxSetBy } from "../config.ts";
 import { stepEnv } from "../engine.ts";
 import { gateRulesRepo } from "../gate-proof.ts";
-// shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
+// shortcut: chord is a transitive dependency of pi-durable 1.5.2, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
@@ -43,7 +43,7 @@ const Sessions = defineDoc<{ ids: Record<string, number> }>({
 });
 
 /**
- * Experimental engine on Pi Durable 1.5.0 (opt-in: CREW_ENGINE=durable, local jobs only).
+ * Experimental engine on Pi Durable 1.5.2 (opt-in: CREW_ENGINE=durable, local jobs only).
  *
  * - One SQLite file per job, `<home>/durable/<job>.sqlite`: Pi Durable has no cross-process locking, and
  *   `crew board` runs jobs in parallel. One conversation per step session. Each step opens and closes the file.
