@@ -29,6 +29,8 @@ export interface CrewConfig {
 	sandboxDefault?: "auto" | "off";
 	/** `settings`: `sandbox` is DEFAULT_SANDBOX because crew's settings say `on` (#186), not the repo's `.crew.json`. From the settings only. */
 	sandboxFrom?: "settings";
+	/** The user's house rules for this job's steps (#272, ADR 0030). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
+	houseRules?: string;
 }
 
 /** A model per role, for the roles it names. */
@@ -211,6 +213,7 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 	// A worker can write .crew.json: only crew's settings choose the default, and say where a sandbox came from (#186).
 	delete cfg.sandboxDefault;
 	delete cfg.sandboxFrom;
+	delete cfg.houseRules; // a worker's `.crew.json` cannot give the steps rules (#272)
 	if (layers.sandbox === "on" && !cfg.sandbox) Object.assign(cfg, { sandbox: { ...DEFAULT_SANDBOX }, sandboxFrom: "settings" }); // as a `.crew.json` sandbox: Docker missing fails the job
 	else if (layers.sandbox && layers.sandbox !== "on") cfg.sandboxDefault = layers.sandbox;
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);

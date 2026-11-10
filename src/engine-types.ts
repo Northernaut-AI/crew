@@ -33,6 +33,8 @@ export interface StepRequest {
 	budgetUsd?: number;
 	/** The judge's one call (#208): no AGENTS.md, CLAUDE.md or other context file of a folder (Pi's --no-context-files; the other engines leave theirs out). */
 	noContext?: true;
+	/** The user's house rules (#272, ADR 0030): from the settings only, never for the judge. Each engine puts them after the repo's AGENTS.md. */
+	houseRules?: string;
 	/** With `resume`: the step's whole prompt, for an engine that has no session to resume and starts it again (ClaudeEngine, #172). */
 	startPrompt?: string;
 	/** With `resume`: `prompt` is a new message in the step's finished session (the plan-shape answer, #231), not the end of a cut-off attempt. */

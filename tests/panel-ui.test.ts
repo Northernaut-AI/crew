@@ -431,11 +431,11 @@ describe("panel UI files", () => {
 	});
 
 	test("Settings as short sections (S6, P3): a list of rows with values, each opening a page; unknown names show the list", () => {
-		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "tier2", "earlier"]);
+		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "tier2", "rules", "earlier"]);
 		assert.equal(sectionOf("models"), "models");
 		for (const odd of ["", undefined, "home", "constructor", "nope"]) assert.equal(sectionOf(odd), "home", String(odd));
-		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, answers: 0 });
-		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", earlier: "None yet" });
+		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, rulesLine: "No rules", answers: 0 });
+		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", rules: "No rules", earlier: "None yet" });
 		const home = settingsHome({ ...values, approvals: `<img src=x>` });
 		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b> <span class="chip attention" data-unsaved="${x.id}" hidden>Not saved</span>`), "each section row has its Not saved mark (I1)");
 		assert.doesNotMatch(home, /Applies to/, "all folders: no folder note");
@@ -479,7 +479,7 @@ describe("panel UI files", () => {
 		assert.match(ui("riskmap-edit.js"), /redrawKeepingChanges\(\);[^\n]*\n\twindow\.dispatchEvent\(new Event\("crew:render"\)\);\n\}\nlet saving/, "Remove and Put back draw again too, with them kept");
 		assert.match(new RegExp("export async function leaveChoice\\([^]*?\\n\\}").exec(js)![0], /if \(target === null\) return;[^\n]*\n\tleaveTo = null;/, "#238 review: a second tap on Save or Discard does nothing, so the next leave still asks");
 		assert.match(js, /if \(spend\.error\) return failOn\(spend\.error, "#s-spend-cap"\);/, "a failed save goes to its field's section and field");
-		assert.match(js, /part\("approvals answers models", `<label for="s-scope">Applies to<\/label>/, "Applies to on the pages it scopes");
+		assert.match(js, /part\("approvals answers models rules", `<label for="s-scope">Applies to<\/label>/, "Applies to on the pages it scopes");
 	});
 
 	test("Settings help: at most 2 short lines per control, the rest behind Learn more, and every Learn more opens a real heading", () => {
@@ -1346,6 +1346,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v40/);
+		assert.match(sw, /crew-panel-v41/);
 	});
 });

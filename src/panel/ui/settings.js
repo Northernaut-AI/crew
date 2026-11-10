@@ -4,6 +4,8 @@ import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { ownGlobs, pathRow, riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
+import { houseRulesSection, rulesRowValue } from "/house-rules.js";
+import "/house-rules-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
 import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
 import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet, state, view } from "/core.js";
@@ -52,7 +54,7 @@ export async function settingsScreen() {
 	// A redraw that needs fresh data (a Save paths, a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
 	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key.split("\n")[0] !== scope, shown.key.split("\n")[1] !== riskScope);
 	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
-	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions")]);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }, rules] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions"), api(`/api/house-rules${scope ? `?repo=${encodeURIComponent(scope)}` : ""}`)]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
@@ -62,7 +64,7 @@ export async function settingsScreen() {
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
-	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length }), scope && folderName(scope));
+	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, rulesLine: rulesRowValue(rules, scope), answers: precedents.length }), scope && folderName(scope));
 	const html = `<div class="settings">${home}${sectionHeads()}
 		${part("approvals", `<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
@@ -83,7 +85,7 @@ export async function settingsScreen() {
 		<div class="group">
 			${switchRow("s-scripts", "Allow the repo's own scripts", "Only product-pack.yml commands and the test command skip the check.", "Some build, lint and test scripts of package.json skip the check too.", settings.repoScriptCommands !== false)}
 		</div>`)}
-		${part("approvals answers models", `<label for="s-scope">Applies to</label>
+		${part("approvals answers models rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
 		${part("approvals", autoMergeSection(settings, scope, modelsEntry))}
 		${part("answers", layersSection(settings, scope, modelsEntry))}
@@ -107,6 +109,7 @@ export async function settingsScreen() {
 		</div>`)}
 		${part("approvals answers issues models spend tier2", `<p id="s-error" class="bad-text" role="alert"></p>
 		<div class="row save-row"><button class="btn primary" data-save-settings>Save changes</button><p id="s-also" class="muted" aria-live="polite" hidden></p></div>`)}
+		${part("rules", houseRulesSection(rules, scope))}
 		${part("earlier", precedentsSection(precedents))}
 		${part("tier2", riskMapSection(settings, riskMap, riskScope, riskFolders))}
 	</div>`;

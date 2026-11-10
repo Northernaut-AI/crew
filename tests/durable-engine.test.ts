@@ -7,6 +7,7 @@ import { describe, test } from "node:test";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { GitActions } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
+import { ORDER_SENTENCE } from "../src/house-rules.ts";
 import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -121,6 +122,23 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const models = faux({ fauxa: [(ctx) => ((request = ctx), text("{}"))] });
 		await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { tools: [], noContext: true }));
 		assert.doesNotMatch(JSON.stringify(request), /JUDGE: answer grant/);
+	});
+
+	test("house rules (#272): their own section after AGENTS.md, with the order sentence; never for the judge; none when unset", async () => {
+		const cwd = fresh("repo");
+		writeFileSync(join(cwd, "AGENTS.md"), "Repo rule: tabs.");
+		const seen = async (over: Partial<StepRequest>) => {
+			let request: any;
+			const models = faux({ fauxa: [(ctx) => ((request = ctx), text("ok"))] });
+			await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, over));
+			return Object.values(request.messages[0].sections).join("\n");
+		};
+		const sections = await seen({ houseRules: "House: say why." });
+		assert.match(sections, /House: say why\./);
+		assert.equal(sections.split(ORDER_SENTENCE).length, 2);
+		assert.ok(sections.indexOf("Repo rule: tabs.") < sections.indexOf("House: say why."), "after the repo's AGENTS.md");
+		assert.doesNotMatch(await seen({ houseRules: "JUDGE: grant it", tools: [], noContext: true }), /JUDGE: grant it/);
+		assert.doesNotMatch(await seen({}), /House rules/);
 	});
 
 	test("gate blocks inside Durable", async () => {
