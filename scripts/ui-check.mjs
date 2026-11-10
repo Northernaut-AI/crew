@@ -183,6 +183,17 @@ try {
 				const current = await page.locator('.tabs [aria-current="page"]').getAttribute("data-tab");
 				if (current !== (size === "pc" ? "tools" : "settings")) throw new Error(`marked: ${current}`);
 			});
+			// A phone thread hides the header and the tab bar: its back arrow must bring back the list with Threads, Board and Settings.
+			if (size === "phone") {
+				await visit("thread-back-to-nav", async () => {
+					await go(`job/${JOBS.plan[0]}`);
+					if (await page.locator(".tabs").isVisible()) throw new Error("the tab bar shows over a phone thread");
+					await page.locator(".th-back").click();
+					await page.locator('.tabs [data-tab="settings"]').waitFor({ state: "visible", timeout: 5000 });
+					const tabs = await page.locator(".tabs button:visible").evaluateAll((b) => b.map((e) => e.dataset.tab).join());
+					if (tabs !== "jobs,board,settings") throw new Error(`tab bar after Back: ${tabs}`);
+				});
+			}
 			await visit("tools-autopick-sheet", async () => {
 				await go("tools");
 				await page.locator("[data-board-auto]").click();

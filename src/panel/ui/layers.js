@@ -1,6 +1,6 @@
 /**
  * The layers before a person on the panel (#208, #180, #179, #182, ADR 0023): the switch and the summary interval in Settings, your earlier
- * answers per folder with Remove, what crew answered without you on the job page, the scope of a grant on the park sheet, and the summary
+ * answers per folder with Remove, what crew answered without you in a thread, the scope of a grant on the park sheet, and the summary
  * of calls that can wait on the Jobs page. Commands and answers are model or job text: every piece goes through esc. No DOM access here:
  * the tests import it (removePrecedent is in settings.js, showWaiting in core.js).
  */
