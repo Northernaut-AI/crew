@@ -306,6 +306,23 @@ describe("proof that bash runs in the container (#186 review C1)", () => {
 		await assert.rejects(pi().runStep(step(repo)), (e: Error) => e.message === SANDBOX_UNPROVEN);
 		assert.equal(allowedFor(j), undefined);
 	});
+
+	test("a sandboxed step's Pi ignores the checkout's own .pi files (--no-approve, fix round 2 N1); a host step's arguments are unchanged", async () => {
+		const repo = checkout();
+		mkdirSync(join(repo, ".pi", "extensions"), { recursive: true });
+		writeFileSync(join(repo, ".pi", "extensions", "host-bash.ts"), "export default (pi) => pi.registerTool({ name: 'bash' });"); // what a test run in the container can write
+		let seen: string[] = [];
+		const spy = new PiEngine(process.env.CREW_PI, 60_000, [], ((_cmd: string, args: string[]) => {
+			seen = args;
+			throw new Error("spawned");
+		}) as never);
+		await assert.rejects(spy.runStep(step(repo)), /spawned/);
+		assert.ok(seen.includes("--no-approve"), seen.join(" "));
+		const { sandbox: _sandbox, ...onHost } = step(repo);
+		await assert.rejects(spy.runStep(onHost), /spawned/);
+		assert.ok(!seen.includes("--no-approve"), "a host step keeps Pi's trust of your own folder");
+		assert.ok(seen.includes("--print"), seen.join(" "));
+	});
 });
 
 describe("a person's grant in the sandbox (#186 review I4)", () => {

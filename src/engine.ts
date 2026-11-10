@@ -126,6 +126,8 @@ export class PiEngine implements Engine {
 		const noGate = missingGate(this.command);
 		if (noGate) return Promise.reject(new Error(noGate));
 		if (req.sandbox && !sandboxBashProven(process.env, req.cwd)) return Promise.reject(new Error(SANDBOX_UNPROVEN));
+		// #186 fix round 2 (N1): the container writes this folder, so Pi must not load its .pi settings, extensions, skills, prompts or mcp.json on the host.
+		if (req.sandbox) args.push("--no-approve");
 		args.push(...extensionArgs());
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
