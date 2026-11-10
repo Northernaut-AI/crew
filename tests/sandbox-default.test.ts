@@ -7,6 +7,7 @@ import { PiEngine, SANDBOX_UNPROVEN } from "../src/engine.ts";
 import { decisionsFile, listPrecedents, precedentsFor, recordDecisions } from "../src/decisions.ts";
 import { Crew } from "../src/flow.ts";
 import { usePrecedents } from "../src/flow-auto.ts";
+import { judgePrompt } from "../src/flow-judge.ts";
 import { allowedFor } from "../src/flow-steps.ts";
 import { gateProven, sandboxBashProven } from "../src/gate-proof.ts";
 import { checkHealth, sandboxCheck, type Exec } from "../src/panel/health.ts";
@@ -15,7 +16,7 @@ import { newJob } from "../src/flow-new-job.ts";
 import { assertSandboxEngine, type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
 import { checkSettings, settingsConfigFor, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
-import type { Engine, Job, Step, StepResult } from "../src/types.ts";
+import type { CommandAsk, Engine, Job, Step, StepResult } from "../src/types.ts";
 import { FakeDocker, sandboxPi, withSandboxPi } from "./fake-docker.ts";
 import { tempDir } from "./helpers/temp.ts";
 import { PLAN6, ScriptEngine, TinyActions } from "./fake-crew.ts";
@@ -364,6 +365,20 @@ describe("a person's grant in the sandbox (#186 review I4)", () => {
 		assert.ok(inClosed.precedents?.includes("npm run lint"), "no network: replayed");
 		assert.equal(inOpen.precedents?.includes("npm run lint") ?? false, false, "a network: through the gate's checks");
 		assert.deepEqual([allowedFor(closed), allowedFor(open)], [["npm test"], undefined], "the allowed list widens only with no network too");
+	});
+
+	test("the judge sees a sandbox grant only for a step in a sandbox with no network (fix round 2 N2)", () => {
+		const home = tmp("crew-sbxdef-judge-");
+		const repo = checkout();
+		recordDecisions(home, job({ id: "j1", repo, sandboxCfg: { ...DEFAULT_SANDBOX } }), ["npm run lint"], "granted", "person");
+		recordDecisions(home, job({ id: "j2", repo }), ["npm run build"], "granted", "person");
+		const ask = [{ command: "make x" }] as CommandAsk[];
+		const step = { role: "worker", round: 1 } as Step;
+		const onHost = judgePrompt(job({ repo }), step, ask, "", home);
+		assert.match(onHost, /granted: npm run build/);
+		assert.doesNotMatch(onHost, /npm run lint/, "a host step: the sandbox's grant is no analogy");
+		assert.doesNotMatch(judgePrompt(job({ repo, sandboxCfg: { ...DEFAULT_SANDBOX, network: "bridge" }, sandbox: "crew-j3" }), step, ask, "", home), /npm run lint/, "nor in a sandbox with a network");
+		assert.match(judgePrompt(job({ repo, sandboxCfg: { ...DEFAULT_SANDBOX }, sandbox: "crew-j4" }), step, ask, "", home), /granted: npm run lint/);
 	});
 });
 
