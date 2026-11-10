@@ -17,6 +17,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { gateDecision, jevDecision, loadGateRules, needsJev, Refusals } from "./durable-gate.ts";
 import { askJev, type JevAccess, jevAccess, withJevNote } from "./jev.ts";
+import { houseRulesBlock } from "../house-rules.ts";
 import { withoutSecrets } from "./secrets.ts";
 
 const ctx = BACKGROUND_CONTEXT;
@@ -94,6 +95,7 @@ export class DurableEngine implements Engine {
 			name: "crew",
 			sections: [
 				section("agents_md", () => (req.noContext ? undefined : readIf(join(req.cwd, "AGENTS.md")))), // never for the judge (#208)
+				section("house_rules", () => (req.noContext ? undefined : houseRulesBlock(req.houseRules))), // after the repo's rules, never for the judge (#272)
 				section("skills", () => skillsList(req.skillsDir ?? join(this.piRepo, "skills"))),
 			],
 			hooks: [

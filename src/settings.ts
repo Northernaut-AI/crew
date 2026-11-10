@@ -2,6 +2,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
+import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
 import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
@@ -83,6 +84,8 @@ export interface CrewSettings {
 	autoMerge?: boolean;
 	/** Which coding engine new local and board jobs start on (#195, ADR 0021): `pi` (absent) or `claude`. `crew run --engine` and `CREW_ENGINE` beat it. */
 	engine?: SettingsEngine;
+	/** The user's house rules for every step, after the repo's AGENTS.md (#272, ADR 0029, src/house-rules.ts). At most MAX_HOUSE_RULES characters. Only here, never in `.crew.json`. */
+	houseRules?: string;
 	/** Your own Claude Code plugins and skills for `claude` steps (#195, ADR 0021). Set by hand in `settings.json`; never from `.crew.json` or the panel. */
 	claude?: ClaudeSettings;
 }
@@ -97,6 +100,8 @@ export interface RepoSettings {
 	autoAnswer?: boolean;
 	/** This folder's `autoMerge`, over the global one. */
 	autoMerge?: boolean;
+	/** This folder's house rules, replacing the global ones here; an empty text means none (#272). */
+	houseRules?: string;
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -127,6 +132,8 @@ export interface SettingsUpdate {
 	/** The global value, or the folder's with `repo` (#116). */
 	autoMerge?: boolean;
 	engine?: SettingsEngine;
+	/** The global house rules, or the folder's with `repo`. Empty removes the global text; for a folder it means no rules, and null removes the override (#272). */
+	houseRules?: string | null;
 }
 
 const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
@@ -178,13 +185,14 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox"].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules"].includes(key)) throw new Error(`unknown setting: ${key}`);
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
 	checkTier2(v.tier2);
 	checkEngine(v.engine);
 	checkSpend(v);
 	checkSummary(v.summaryMinutes);
+	if (v.houseRules !== undefined) checkHouseRules(v.houseRules);
 	const claude = v.claude === undefined ? undefined : checkClaudeSettings(v.claude, platform);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
@@ -199,8 +207,9 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of Object.keys(entry)) if (!["models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge", "houseRules"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
 			for (const key of ["autoAnswer", "autoMerge"]) if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error(`repos: ${repo}: ${key} must be true or false`);
+			if (entry.houseRules !== undefined) checkHouseRules(entry.houseRules, `repos: ${repo}: houseRules`);
 			if (entry.models !== undefined) checkModels(entry.models, `repos: ${repo}`);
 			if (entry.tier2Paths !== undefined) checkGlobs(entry.tier2Paths, `repos: ${repo}: tier2Paths`);
 			if (entry.tier2Exclude !== undefined) cleanExclude(entry.tier2Exclude, `repos: ${repo}: tier2Exclude`, true);
@@ -232,6 +241,9 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
 export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
 
+/** The house rules for a job's main checkout: the folder's own text (even an empty one), else the global one, else none (#272). */
+export const houseRulesFor = (settings: CrewSettings, folder: string): string => resolveHouseRules(settings.houseRules, repoEntry(settings, folder)?.houseRules);
+
 /** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else on (#116, owner's ruling; it still needs proof of the gate). */
 export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? true;
 
@@ -261,7 +273,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine"].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules"].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
@@ -294,13 +306,14 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	}
 	if (update.repo !== undefined) {
 		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer or autoMerge");
+		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined && update.houseRules === undefined) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer, autoMerge or houseRules");
 		const repo = resolve(update.repo);
 		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
 		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
 		const entry: RepoSettings = { ...old };
 		if (update.autoAnswer !== undefined) entry.autoAnswer = update.autoAnswer; // the folder's own value (#208)
 		if (update.autoMerge !== undefined) entry.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
+		applyHouseRules(entry, update.houseRules, true);
 		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
 		if (models) {
 			if (Object.keys(models).length) entry.models = models;
@@ -322,6 +335,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	} else {
 		if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant
 		if (update.autoMerge !== undefined) next.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
+		applyHouseRules(next, update.houseRules, false);
 		if (update.models !== undefined) {
 			const models = checkModels(update.models, "models");
 			if (Object.keys(models).length) next.models = models;
@@ -354,6 +368,8 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 export function settingsConfigFor(home: string, operator?: Record<Role, string>): (repo: string, base?: string) => CrewConfig {
 	return (repo, base = repo) => {
 		const s = readSettings(home);
-		return loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
+		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
+		const houseRules = houseRulesFor(s, base);
+		return houseRules ? { ...cfg, houseRules } : cfg;
 	};
 }

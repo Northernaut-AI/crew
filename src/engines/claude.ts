@@ -13,6 +13,7 @@ import { type AllowedSkill, allowedSkills, checkSkills, copyAllowedSkills, descr
 import { loadGateRules } from "./durable-gate.ts";
 import { type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 import { brokerNote, stepBroker } from "./jev-broker.ts";
+import { houseRulesBlock } from "../house-rules.ts";
 import { withoutSecrets } from "./secrets.ts";
 
 export { allowedSkills, checkSkills, unreadYaml };
@@ -290,6 +291,7 @@ export class ClaudeEngine implements Engine {
 			`You run as the ${req.role} step of a crew job, inside crew's permission gate. Your tools: ${claudeTools(req.tools).join(", ")}.`,
 			"The gate refuses other tools, commands that send work outside, crew's own files, Tier 2 files and paths outside the project. If it refuses a call, do not try variants of it: say so in your report.",
 			...(req.noContext ? [] : ["Read the project's AGENTS.md first when it has one: its house rules apply."]), // never for the judge (#208)
+			...(req.noContext ? [] : [houseRulesBlock(req.houseRules)].flatMap((block) => block ?? [])), // after AGENTS.md, never for the judge (#272)
 			`When the task says to use a skill (\"read its SKILL.md\"), load it with the Skill tool by its full name: ${skills.join(", ") || "none"}.`,
 			...names.map((n) => `- ${PLUGIN}:${n}: ${describeSkill(join(source, n, "SKILL.md"))}`),
 			...mine.lines,
