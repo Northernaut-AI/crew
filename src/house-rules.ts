@@ -1,5 +1,5 @@
 /**
- * The user's house rules (#272, ADR 0029): one text for all folders and one per folder, from `settings.json` only (never `.crew.json`,
+ * The user's house rules (#272, ADR 0030): one text for all folders and one per folder, from `settings.json` only (never `.crew.json`,
  * which a worker can write). The rules are prompt text: they go after the repo's AGENTS.md and cannot widen the gate.
  */
 

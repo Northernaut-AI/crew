@@ -848,7 +848,7 @@ The base branch (#131), for `src/actions.ts`.
 
 ## src/house-rules.ts
 
-The user's house rules (#272, ADR 0029). Prompt text only: they cannot widen the gate.
+The user's house rules (#272, ADR 0030). Prompt text only: they cannot widen the gate.
 
 | Name | Purpose |
 | --- | --- |

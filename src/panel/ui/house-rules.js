@@ -1,4 +1,4 @@
-// Pure markup and decisions for the "House rules" section of Settings (#272, ADR 0029). No DOM access here: the tests import it.
+// Pure markup and decisions for the "House rules" section of Settings (#272, ADR 0030). No DOM access here: the tests import it.
 import { esc } from "./render.js";
 
 /** "412 of 8000 characters", and whether the text is over the limit. */

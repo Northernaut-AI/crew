@@ -10,7 +10,7 @@ import { checkSettings, houseRulesFor, settingsConfigFor, updateSettings } from 
 import type { Job, StepRequest } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
 
-/** House rules (#272, ADR 0029): one global text, a folder's own over it, prompt text only, from settings.json only. */
+/** House rules (#272, ADR 0030): one global text, a folder's own over it, prompt text only, from settings.json only. */
 const FOLDER = join(tempDir("crew-rules-folder-"), "repo");
 const OTHER = join(tempDir("crew-rules-other-"), "repo");
 
@@ -137,7 +137,7 @@ describe("the planner prompt (#272)", () => {
 	});
 });
 
-describe("Pi (default): the rules go in a system prompt file (#272, ADR 0029)", () => {
+describe("Pi (default): the rules go in a system prompt file (#272, ADR 0030)", () => {
 	/** Runs one step against a spy that reads the file Pi would read, then stops the step. */
 	async function run(over: Partial<StepRequest>) {
 		const seen: { args: string[]; file?: string; dir?: string } = { args: [] };

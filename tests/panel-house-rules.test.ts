@@ -12,7 +12,7 @@ import { countLine, effectiveRulesView, houseRulesSection, overrideRemoval, rule
 import { SECTIONS, settingsHome } from "../src/panel/ui/settings-sections.js";
 import { tempDir } from "./helpers/temp.ts";
 
-/** The panel's two reads for house rules (#272, ADR 0029): the Import button and the effective rules view. A fake HOME: no test reads a real ~/.claude. */
+/** The panel's two reads for house rules (#272, ADR 0030): the Import button and the effective rules view. A fake HOME: no test reads a real ~/.claude. */
 const fakeHome = () => {
 	const home = tempDir("crew-hr-userhome-");
 	mkdirSync(join(home, ".claude"));

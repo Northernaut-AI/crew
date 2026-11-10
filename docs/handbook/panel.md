@@ -524,7 +524,7 @@ With no `risk-map.yml`, the paths you save add to the built-in list, and a path 
 
 ### House rules
 
-Your own rules, added to every step after the repo's `AGENTS.md` (#272, ADR 0029; the setting is [`houseRules`](configuration.md#house-rules)). **Applies to** chooses the scope: **All folders**, or one folder, whose own set replaces the global one there.
+Your own rules, added to every step after the repo's `AGENTS.md` (#272, ADR 0030; the setting is [`houseRules`](configuration.md#house-rules)). **Applies to** chooses the scope: **All folders**, or one folder, whose own set replaces the global one there.
 
 | Part | What it does |
 | --- | --- |

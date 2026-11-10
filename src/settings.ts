@@ -84,7 +84,7 @@ export interface CrewSettings {
 	autoMerge?: boolean;
 	/** Which coding engine new local and board jobs start on (#195, ADR 0021): `pi` (absent) or `claude`. `crew run --engine` and `CREW_ENGINE` beat it. */
 	engine?: SettingsEngine;
-	/** The user's house rules for every step, after the repo's AGENTS.md (#272, ADR 0029, src/house-rules.ts). At most MAX_HOUSE_RULES characters. Only here, never in `.crew.json`. */
+	/** The user's house rules for every step, after the repo's AGENTS.md (#272, ADR 0030, src/house-rules.ts). At most MAX_HOUSE_RULES characters. Only here, never in `.crew.json`. */
 	houseRules?: string;
 	/** Your own Claude Code plugins and skills for `claude` steps (#195, ADR 0021). Set by hand in `settings.json`; never from `.crew.json` or the panel. */
 	claude?: ClaudeSettings;

@@ -29,7 +29,7 @@ export interface CrewConfig {
 	sandboxDefault?: "auto" | "off";
 	/** `settings`: `sandbox` is DEFAULT_SANDBOX because crew's settings say `on` (#186), not the repo's `.crew.json`. From the settings only. */
 	sandboxFrom?: "settings";
-	/** The user's house rules for this job's steps (#272, ADR 0029). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
+	/** The user's house rules for this job's steps (#272, ADR 0030). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
 	houseRules?: string;
 }
 

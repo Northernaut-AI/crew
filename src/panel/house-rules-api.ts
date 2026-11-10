@@ -5,7 +5,7 @@ import { MAX_HOUSE_RULES, ORDER_SENTENCE } from "../house-rules.ts";
 import { folderKey, isLocalPath, readSettings, repoEntry, type CrewSettings } from "../settings.ts";
 import { listJobs } from "./data.ts";
 
-/** The panel's two reads for house rules (#272, ADR 0029). Both read a fixed file, never a path from the request. */
+/** The panel's two reads for house rules (#272, ADR 0030). Both read a fixed file, never a path from the request. */
 export interface RulesAnswer {
 	status: number;
 	body: unknown;
