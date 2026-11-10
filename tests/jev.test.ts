@@ -9,10 +9,13 @@ import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
 import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
 import { MAX_READ_CHARS, readsEnv } from "../src/engines/env-readers.ts";
-import { askJev, type Classify, hasJevKey, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
+import { askJev, type Classify, hasJevKey, hasWrapper, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
 import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import { defaultPiCommand } from "../src/engine.ts";
+import { warnUnchecked } from "../src/flow-asks.ts";
+import type { Job } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** #205: Jev for the Claude Code and durable engines: the Pi gate's decision, the key, the broker and the hook's client. No network, no real Jev. */
@@ -122,7 +125,9 @@ describe("Jev's key (#205)", () => {
 		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-empty" }, async () => ({ code: 0, out: "\n" }))), /printed no key/);
 		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-two" }, async () => ({ code: 0, out: `${KEY} ${KEY}\n` }))), /printed no key/);
 		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-gone" }, async () => ({ error: "ENOENT" }))), /no TYPESAFE_API_KEY, and `pi-gone auth print-api-key --provider typesafe` did not run \(ENOENT\)/);
-		assert.match(JSON.stringify(await jevKey({ CREW_PI: 'pi"&calc' }, ok)), /unsafe CREW_PI path/);
+		const unsafe = JSON.stringify(await jevKey({ CREW_PI: 'pi"&calc' }, async () => ({ code: 1, out: "" })));
+		assert.match(unsafe, /unsafe CREW_PI path/);
+		assert.deepEqual(await jevKey({ CREW_PI: 'pi"&calc2' }, ok), { key: KEY, from: "Pi's login" }, "an unsafe command is never run, plain pi is");
 	});
 
 	test("from a fake CREW_PI script, as crew runs Pi", async () => {
@@ -136,6 +141,91 @@ describe("Jev's key (#205)", () => {
 		assert.deepEqual(await jevKey({ CREW_PI: pi }), { key: KEY, from: "Pi's login" });
 		assert.equal(readFileSync(counter, "utf8"), "x", "Pi ran once");
 		assert.match(JSON.stringify(await jevKey({ CREW_PI: join(dir, "no-such-pi") })), /did not run \(ENOENT\)/);
+	});
+});
+
+describe("a CREW_PI wrapper that prepends flags (#253)", () => {
+	const KEY = "ts-test-KNOWN-KEY-253";
+	const bareJob = (): Job => ({ id: "j", task: "t", repo: "/repo", branch: "b", status: "planning", round: 1, steps: [], costTotal: 0, costCap: 1, createdAt: "", updatedAt: "" });
+	/** A script in its own folder that logs its arguments and runs `body` (node); a `.cmd` on Windows. */
+	const fakeScript = (dir: string, name: string, body: string) => {
+		const log = join(dir, `${name}.log`);
+		const js = `require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "\\n"); ${body}\n`;
+		writeFileSync(join(dir, `${name}.cjs`), js);
+		const file = join(dir, process.platform === "win32" ? `${name}.cmd` : name);
+		writeFileSync(file, process.platform === "win32" ? `@"${process.execPath}" "${join(dir, `${name}.cjs`)}" %*\r\n` : `#!${process.execPath}\n${js}`, { mode: 0o755 });
+		return { file, calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []) };
+	};
+	/** The wrapper of the issue: Pi's flags first, so `auth` is no subcommand and the run fails. */
+	const wrapper = () => fakeScript(tempDir("wrap-", tmp), "wrap", `process.stderr.write("Error: --provider requires --model"); process.exit(2);`);
+	/** A `pi` first on PATH that answers `auth` as Pi does (or not at all); PATH is restored after `fn`. */
+	const withPlainPi = async <T>(ready: boolean, fn: (calls: () => string[]) => Promise<T> | T): Promise<T> => {
+		const dir = tempDir("plain-pi-", tmp);
+		const pi = fakeScript(dir, "pi", ready
+			? `if (process.argv[2] === "auth" && process.argv[3] === "check") console.log(JSON.stringify({ status: "ready" })); else if (process.argv[2] === "auth") console.log(${JSON.stringify(KEY)}); else process.exit(3);`
+			: "process.exit(1);");
+		const name = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+		const before = process.env[name];
+		process.env[name] = `${dir}${process.platform === "win32" ? ";" : ":"}${before ?? ""}`;
+		try {
+			return await fn(pi.calls);
+		} finally {
+			process.env[name] = before;
+		}
+	};
+
+	test("the wrapper fails on auth: crew asks plain pi and finds the key (jevKey and hasJevKey)", async () => {
+		const w = wrapper();
+		await withPlainPi(true, async (plain) => {
+			assert.deepEqual(await jevKey({ CREW_PI: w.file }), { key: KEY, from: "Pi's login" });
+			assert.deepEqual(w.calls(), ["auth print-api-key --provider typesafe"], "the wrapper first, with the same fixed arguments");
+			assert.deepEqual(plain(), ["auth print-api-key --provider typesafe"]);
+			assert.equal(knownJevKey({ CREW_PI: w.file }), true, "the #69 warning sees the fallback's key");
+			const w2 = wrapper();
+			assert.equal(hasJevKey({ ...process.env, CREW_PI: w2.file }), true);
+			assert.deepEqual(w2.calls(), ["auth check --provider typesafe --json --no-refresh"]);
+			assert.equal(plain().at(-1), "auth check --provider typesafe --json --no-refresh");
+		});
+	});
+
+	test("both fail: the reason and the #69 warning say plain pi was tried; the key is never in a reason", async () => {
+		const w = wrapper();
+		await withPlainPi(false, async (plain) => {
+			const r = await jevKey({ CREW_PI: w.file });
+			assert.ok("reason" in r && /exited 2/.test(r.reason) && /plain `\S+` failed too: .*exited 1/.test(r.reason), JSON.stringify(r));
+			assert.equal(plain().length, 1);
+			assert.equal(hasJevKey({ ...process.env, CREW_PI: w.file }), false);
+			const was = process.env.CREW_PI;
+			process.env.CREW_PI = w.file;
+			try {
+				const job = bareJob();
+				warnUnchecked(job, undefined, true);
+				assert.match(job.gateWarning ?? "", /no Jev key .* every command it cannot check will park the job at needs_human .*crew also tried plain `\S+`, so the login itself is missing\)/);
+			} finally {
+				process.env.CREW_PI = was;
+			}
+		});
+	});
+
+	test("CREW_PI unset or equal to the default: no second call, no 'also tried' in the warning", async () => {
+		assert.equal(hasWrapper({}), false);
+		assert.equal(hasWrapper({ CREW_PI: defaultPiCommand() }), false);
+		assert.equal(hasWrapper({ CREW_PI: "my-pi" }), true);
+		let runs = 0;
+		const failing: RunPi = async () => (runs++, { code: 1, out: "" });
+		await jevKey({ CREW_PI: defaultPiCommand() }, failing);
+		assert.equal(runs, 1, "CREW_PI equal to the default");
+		await jevKey({ CREW_PI: "pi-253-wrapper" }, failing);
+		assert.equal(runs, 3, "a wrapper: itself, then plain pi");
+		const was = process.env.CREW_PI;
+		delete process.env.CREW_PI;
+		try {
+			const job = bareJob();
+			warnUnchecked(job, undefined, true, false);
+			assert.doesNotMatch(job.gateWarning ?? "", /also tried/);
+		} finally {
+			process.env.CREW_PI = was;
+		}
 	});
 });
 
@@ -487,14 +577,14 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 		assert.equal(knownJevKey(env), false);
 		ok = true;
 		assert.ok("reason" in (await jevKey(env, run)), "within the minute: the failure stands");
-		assert.equal(runs, 1);
+		assert.equal(runs, 2, "the command and plain pi, once");
 		const now = Date.now();
 		t.mock.method(Date, "now", () => now + PI_RETRY_MS);
 		assert.deepEqual(await jevKey(env, run), { key: "ts-K", from: "Pi's login" });
-		assert.equal(runs, 2);
+		assert.equal(runs, 3);
 		t.mock.method(Date, "now", () => now + 10 * PI_RETRY_MS);
 		await jevKey(env, run);
-		assert.equal(runs, 2, "a key found is kept");
+		assert.equal(runs, 3, "a key found is kept");
 		assert.equal(knownJevKey(env), true);
 		assert.equal(knownJevKey({ TYPESAFE_API_KEY: "x" }), true);
 	});

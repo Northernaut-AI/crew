@@ -99,13 +99,20 @@ async function piKey(command: string, run: RunPi): Promise<{ key: string } | { r
 	return key && !/\s/.test(key) ? { key } : { reason: `${what} printed no key` };
 }
 
-/** The key for Jev: TYPESAFE_API_KEY in crew's environment, else Pi's login (CREW_PI, else `pi`, `pi.cmd` on Windows). */
+/** Whether CREW_PI is a command of the person's own, so plain `pi` is a second place to ask: the login is in Pi's auth store either way (#253). */
+export const hasWrapper = (env: NodeJS.ProcessEnv): boolean => !!env.CREW_PI && env.CREW_PI !== defaultPiCommand();
+
+/** The key for Jev: TYPESAFE_API_KEY in crew's environment, else Pi's login (CREW_PI, else `pi`, `pi.cmd` on Windows; plain `pi` again when a CREW_PI wrapper fails, #253). */
 export async function jevKey(env: NodeJS.ProcessEnv, run: RunPi = runPi): Promise<{ key: string; from: "TYPESAFE_API_KEY" | "Pi's login" } | { reason: string }> {
 	if (env.TYPESAFE_API_KEY) return { key: env.TYPESAFE_API_KEY, from: "TYPESAFE_API_KEY" };
 	const command = env.CREW_PI ?? defaultPiCommand();
 	let entry = piKeys.get(command);
 	if (!entry || (entry.done && "reason" in entry.done && Date.now() - entry.at >= PI_RETRY_MS)) {
-		const found = piKey(command, run);
+		const found = piKey(command, run).then(async (k) => {
+			if ("key" in k || !hasWrapper(env)) return k;
+			const plain = await piKey(defaultPiCommand(), run);
+			return "key" in plain ? plain : { reason: `${k.reason}; plain \`${defaultPiCommand()}\` failed too: ${plain.reason}` };
+		});
 		const fresh: NonNullable<typeof entry> = { at: Date.now(), found };
 		void found.then((k) => (fresh.done = k));
 		piKeys.set(command, (entry = fresh));
@@ -144,18 +151,21 @@ export function hasJevKey(env: NodeJS.ProcessEnv = process.env, timeoutMs = JEV_
 	const command = env.CREW_PI ?? defaultPiCommand();
 	const seen = jevChecks.get(command);
 	if (seen && (seen.ready || Date.now() - seen.at < PI_RETRY_MS)) return seen.ready;
-	let ready = false;
-	if (!/["%!^&|<>]/.test(command)) {
-		const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json", "--no-refresh"]);
-		const r = spawnSync(cmd, args, { ...opts, env, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
-		try {
-			ready = r.status === 0 && JSON.parse(r.stdout).status === "ready";
-		} catch {
-			// no JSON (no Pi, cut off, an older Pi): no key
-		}
-	}
+	const ready = piReady(command, env, timeoutMs) || (hasWrapper(env) && piReady(defaultPiCommand(), env, timeoutMs));
 	jevChecks.set(command, { at: Date.now(), ready });
 	return ready;
+}
+
+/** One `pi auth check` through `command`: ready, or not (no Pi, cut off, an older Pi, no JSON). */
+function piReady(command: string, env: NodeJS.ProcessEnv, timeoutMs: number): boolean {
+	if (/["%!^&|<>]/.test(command)) return false;
+	const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json", "--no-refresh"]);
+	const r = spawnSync(cmd, args, { ...opts, env, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
+	try {
+		return r.status === 0 && JSON.parse(r.stdout).status === "ready";
+	} catch {
+		return false;
+	}
 }
 
 /** The step's text with one line on why Jev was not there, when that is why a command was refused (#205), and `extra` (the broker's note). */

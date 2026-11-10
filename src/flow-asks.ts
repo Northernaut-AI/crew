@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { afterSyncStop, conflictFixMerge, mergeRoundMessage, unfinishedMerge } from "./base-sync.ts";
-import { hasJevKey, knownJevKey } from "./engines/jev.ts";
+import { defaultPiCommand } from "./engine.ts";
+import { hasJevKey, hasWrapper, knownJevKey } from "./engines/jev.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { recordDecisions } from "./decisions.ts";
 import { personAnswered } from "./flow-auto.ts";
@@ -238,7 +239,7 @@ export function warnUnchecked(job: Job, allowed: string[] | undefined, asksJev =
 	const warning = job.ci || job.plain ? undefined
 		: !asksJev ? "this engine's permission gate never asks Jev: every command it cannot check and that is not on this job's allowed list will park the job at needs_human for you to approve or reject"
 		// The key last, and only here: `hasJevKey` can block up to 5 s (#212).
-		: !allowed?.length && !(jevKey ?? knownJevKey(process.env) ?? hasJevKey()) ? "the permission gate has no Jev key (TYPESAFE_API_KEY, or a Typesafe login in Pi) and no allowed list applies to this job: every command it cannot check will park the job at needs_human for you to approve or reject"
+		: !allowed?.length && !(jevKey ?? knownJevKey(process.env) ?? hasJevKey()) ? `the permission gate has no Jev key (TYPESAFE_API_KEY, or a Typesafe login in Pi) and no allowed list applies to this job: every command it cannot check will park the job at needs_human for you to approve or reject${hasWrapper(process.env) ? ` (crew also tried plain \`${defaultPiCommand()}\`, so the login itself is missing)` : ""}`
 		: undefined;
 	if (warning) job.gateWarning = warning;
 	else delete job.gateWarning; // a key added since clears it

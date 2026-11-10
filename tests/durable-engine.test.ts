@@ -12,6 +12,7 @@ import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import type { StepRequest } from "../src/types.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { failingPiFirst } from "./helpers/no-pi.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 // The pinned packages come from `npm ci`; a plain checkout skips these tests (CI, with CREW_E2E_REQUIRED=1, fails instead).
@@ -81,7 +82,12 @@ const NO_JEV = async () => ({ unavailable: "none in this test" });
 const noPi = (t: { after: (fn: () => void) => void }) => {
 	const was = process.env.CREW_PI;
 	process.env.CREW_PI = join(tmp, "no-such-pi");
-	t.after(() => (was === undefined ? delete process.env.CREW_PI : (process.env.CREW_PI = was)));
+	const restorePath = failingPiFirst(join(tmp, "no-pi-bin"));
+	t.after(() => {
+		restorePath();
+		if (was === undefined) delete process.env.CREW_PI;
+		else process.env.CREW_PI = was;
+	});
 };
 
 const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
