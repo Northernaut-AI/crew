@@ -5,6 +5,15 @@ import { FULL_SHA, type MergeMethod } from "./pr.ts";
 
 /** Argument parsers of the commands that act on one job: moved here from src/cli.ts for its file limit. */
 
+/** GitHub's text (a file name, a title) as a terminal may show it: no escape sequence, no other control character but tab and newline (#279). */
+export function printable(text: string): string {
+	return text
+		.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, "") // an OSC sequence, to its end
+		.replace(/\u001b\[[0-?]*[ -/]*[@-~]?/g, "") // a CSI sequence
+		.replace(/\u001b[\s\S]?/g, "") // any other ESC and the byte after it
+		.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+}
+
 /** Throws if the job id is missing. */
 export function need(id: string | undefined): string {
 	if (!id) throw new Error("job id required (see crew status)");

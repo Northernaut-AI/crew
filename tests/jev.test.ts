@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
@@ -301,6 +301,20 @@ describe("the broker (#205)", () => {
 		assert.equal(jevChannelPath(far, "darwin", "ab", "/var/folders/xx/T"), "/var/folders/xx/T/crew-jev-ab.sock", "the temp folder when it fits");
 		// A temp folder too long as well (#269): the socket goes to /tmp.
 		assert.equal(jevChannelPath(far, "darwin", "ab", `/${"t".repeat(90)}`), "/tmp/crew-jev-ab.sock");
+	});
+
+	test("a socket that falls back to the temp folder sits in a private folder, mode 0700, removed when the broker closes (#279)", { skip: process.platform === "win32" && "Windows uses a named pipe, not a socket in a folder" }, async () => {
+		const far = join(tmp, "a".repeat(100));
+		const b = await startJevBroker(far, fakeJev(0.3).classify);
+		const folder = dirname(b.channel);
+		assert.match(basename(folder), /^crew-jev-[A-Za-z0-9]{6}$/);
+		assert.equal(statSync(folder).mode & 0o777, 0o700, "owner only");
+		assert.equal(await askJevBroker(b, "npm test"), 0.3, "it still answers there");
+		await b.close();
+		assert.ok(!existsSync(folder), "the folder is gone with the socket");
+		const near = await startJevBroker(dir, fakeJev(0.3).classify);
+		assert.equal(dirname(near.channel), dir, "a socket in the step's own folder needs no extra folder");
+		await near.close();
 	});
 
 	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {
