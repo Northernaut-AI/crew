@@ -23,8 +23,8 @@ jobs:
       - name: Install crew's pinned packages (DurableEngine)
         run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
-      - name: Install Pi 1.5.0 for the end-to-end tests
-        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.0
+      - name: Install Pi 1.5.2 for the end-to-end tests
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" @earendil-works/pi-coding-agent@1.5.2
       - name: The northernaut-pi commit CI pins
         id: pin
         run: |

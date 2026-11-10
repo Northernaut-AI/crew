@@ -31,7 +31,7 @@ test("upstream watch: reads our pins from CI and package.json", () => {
 	const pins: Record<string, string> = ourPins(read(".github/workflows/ci.yml"), read("package.json"));
 	assert.match(pins["@earendil-works/pi-coding-agent"], /^\d+\.\d+\.\d+$/);
 	assert.equal(pins["@earendil-works/pi-durable"], JSON.parse(read("package.json")).dependencies["@earendil-works/pi-durable"]);
-	assert.equal(pins["@anthropic-ai/claude-code"], "2.1.321", "#202: Claude Code's pin, from ci.yml's install line");
+	assert.equal(pins["@anthropic-ai/claude-code"], "2.1.322", "#202: Claude Code's pin, from ci.yml's install line");
 	assert.throws(() => ourPins("run: npm install pi", read("package.json")), /no pi-coding-agent/);
 	assert.throws(() => ourPins("npm install @earendil-works/pi-coding-agent@1.5.0", read("package.json")), /no claude-code@<version> in \.github\/workflows\/ci\.yml/);
 	assert.throws(() => ourPins(read(".github/workflows/ci.yml"), '{"dependencies":{"@earendil-works/pi-durable":"^1.5.0"}}'), /not pinned exactly/);
