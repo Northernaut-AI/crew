@@ -23,7 +23,7 @@ export function plannerPrompt(job: Job): string {
 		`You are the PLANNER in a crew job (${job.id}). Use the planner skill: read its SKILL.md and follow it.`,
 		`Repository: ${job.repo}. Read its AGENTS.md, risk-map.yml and product-pack.yml if they exist; otherwise use the global house rules.`,
 		"You are read-only: do not edit files or run commands that change anything.",
-		"End with the planner skill's plan template. Do not ask questions unless the task is truly ambiguous; then list at most 3 and still give your best plan.",
+		"End with the planner skill's plan template.",
 		"In the plan table's Files cell, write (deleted) right after a path when that step deletes the file, for example `src/old.ts` (deleted). Write it for no other file: crew reads only this marker to know what a step deletes.",
 		...(testsLocally(job) && job.testsBefore !== undefined ? [testsBeforeNote(job)] : []), // #184
 		ISSUES_NOTE,
@@ -31,7 +31,7 @@ export function plannerPrompt(job: Job): string {
 			? [
 					CI_NOTE,
 					"If any step is Tier 2, write the plan as a proposal: cause, change, risk.",
-					'Nobody approves the plan here: leave out the template\'s "Waiting for go" line. Assumptions are about the product and the report, not about your own process.',
+					"Nobody approves the plan here. Assumptions are about the product and the report, not about your own process.",
 					...CI_SCENARIOS,
 				]
 			: []),
@@ -129,7 +129,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string, crewComm
 		`Work only on git branch ${job.branch} in ${job.repo} (it is already checked out).${crewCommits ? "" : " Commit your changes there with clear messages."}`,
 		...(crewCommits ? [CI_COMMIT_NOTE] : []),
 		"Never push, merge, deploy or delete branches: the crew does that after a human approves.",
-		"Use the matching skill for the work (fixer, writer, researcher...). Tests first where code changes. Run the tests before you finish. If the permission gate blocks a command, do not try variants of it: say so in your report.",
+		"Use the implementer skill for a feature or any other code change, and the fixer skill for a bug: it writes the failing test itself when there is none. For other work use the matching skill (writer, researcher...). Tests first where code changes. Run the tests before you finish. If the permission gate blocks a command, do not try variants of it: say so in your report.",
 		"Do every required step of the plan. The reviewer blocks on a required step you skip; if you skip one, say why.",
 		...mergeRoundNote(job),
 		...commandsNote(job, "worker"),
@@ -138,7 +138,7 @@ export function workerPrompt(job: Job, plan: string, feedback?: string, crewComm
 		"Then the last line of your report: `Task: done` when the task is complete on this branch (also when it was before this round), else `Task: not done`.",
 		ISSUES_NOTE,
 		...(job.ci
-			? [`A failing test that reproduces the bug is already committed on this branch. Make it pass by fixing the code; never change, skip or delete that test. You may add new tests, also in the same file. Every scenario-<n> test must pass when you finish. Stay on ${job.branch} (no fix/<ticket> branch).`]
+			? [`A failing test that reproduces the bug is already committed on this branch. Make it pass by fixing the code; never change, skip or delete that test. You may add new tests, also in the same file. Every scenario-<n> test must pass when you finish.`]
 			: ["If you change behaviour that an existing test checks, update that test in this round."]),
 		"",
 		"Approved plan:",
@@ -208,12 +208,14 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 	].join("\n");
 }
 
-/** What may block a change. Without these, each reviewer reads the task again and finds a new reason to send the work back. */
+/**
+ * What only crew adds to the reviewer skill (#183): its steps 9 to 11 and "In a crew job" carry the [must] rule, the plan-scope
+ * rule and where other points go. Without these, each reviewer reads the task again and finds a new reason to send the work back.
+ */
 const REVIEW_RULES = [
-	"Check the change against the approved plan below. Every required step must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped. What the plan leaves out of scope stays out, even if the task text names it.",
-	"A [must] item is only one of these: a defect this diff causes, a test that fails because of this diff, a required plan step not done, or a security problem in this diff. With no [must] item the verdict is APPROVE: crew counts the review as APPROVE whatever you write.",
-	"Any other point (an improvement, a style point) goes in the crew-issues block. Never report one problem both ways.",
-	"A problem outside this change (code the diff does not touch, which the report is not about) is a [note] that says to open its own ticket, and goes in the crew-issues block: never a [must] item, never a reason for REQUEST CHANGES or NEEDS HUMAN. NEEDS HUMAN is for a change that itself touches Tier 2.",
+	"Every required step of the approved plan below must be done; a required step skipped without a good reason is a [must] item. An optional step may be skipped.",
+	"With no [must] item, crew counts a REQUEST CHANGES verdict as APPROVE.",
+	"Never report one problem both as an item and in the crew-issues block.",
 ];
 
 /** The lines under a label that belong to it: list items, indented lines and fenced blocks (review M3). */
