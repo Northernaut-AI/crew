@@ -1,20 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { claudeDecision, type ClaudeGateContext } from "../src/engines/claude-gate.ts";
 import { checksCredentialLeaks, gateDecision, type GateRules, missingLayerRules, needsJev, readOnlyCommand, readsEnvironFiles } from "../src/engines/durable-gate.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /**
  * The northernaut-pi pin at 3d637f0 (#57, #53: a token in a remote URL, home credential files, a tracked .env in git's output), on both
  * engines. A made-up home folder: nothing here reads a real one, and every value below is fake.
  */
-const tmp = mkdtempSync(join(tmpdir(), "crew-pin-3d637f0-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tempDir("crew-pin-gate-rules-");
 const home = join(tmp, "home");
 process.env.HOME = home;
 process.env.USERPROFILE = home;
@@ -37,7 +36,7 @@ const ctx = (granted: string[] = [], at = root): ClaudeGateContext => ({ role: "
 const claude = (command: string, granted: string[] = []) => claudeDecision({ tool: "Bash", input: { command }, cwd: root }, ctx(granted), gate);
 const engines = { durable, "Claude Code": claude };
 
-describe("northernaut-pi 3d637f0 on both engines", () => {
+describe("the northernaut-pi pin on both engines", () => {
 	test("the rules have the #53 checks crew calls", () => {
 		assert.deepEqual(missingLayerRules(rules as unknown as Record<string, unknown>), []);
 		assert.equal(checksCredentialLeaks(gate), true);
