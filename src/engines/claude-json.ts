@@ -46,16 +46,15 @@ function refusalText(content: unknown): string | undefined {
 }
 
 /**
- * Whether a tool_result is Claude Code's refusal of a call before any tool code or hook ran, so the call never ran (#266): the whole content is
- * one `<tool_use_error>` wrapper, and its text is an unknown skill (`Skill` only), an input that failed the schema (`InputValidationError: `),
- * or an unknown tool. Every other tool_use_error stops the step: Edit, Write, Read and NotebookEdit check the host file system in
- * `validateInput`, before crew's hook, so their refusals (file not found, "Did you mean", old_string not found) are a probe of files outside the
- * project. This reads Claude Code's own wording (2.1.322): the CI pin (flag contract test) is what notices a change.
+ * Whether a tool_result is Claude Code's refusal of an unknown skill, so the call never ran (#266): the call is to the `Skill` tool, and the
+ * whole content is one `<tool_use_error>` wrapper around `Unknown skill: ...`. Nothing else is exempt. Other refusals start with text the model
+ * can write (Write's validation message starts with its raw `file_path`, so `InputValidationError: ` could be faked), and Edit, Write, Read
+ * and NotebookEdit check the host file system in `validateInput`, before crew's hook: their refusals are a probe outside the project. This
+ * reads Claude Code's own wording (2.1.322): the CI pin (flag contract test) is what notices a change.
  */
 function neverRan(tool: unknown, content: unknown): boolean {
 	const body = /^<tool_use_error>((?:(?!<\/?tool_use_error>)[\s\S])*)<\/tool_use_error>$/.exec(refusalText(content) ?? "")?.[1];
-	if (body === undefined) return false;
-	return body.startsWith("InputValidationError: ") || body.startsWith("Error: No such tool available: ") || (tool === "Skill" && body.startsWith("Unknown skill: "));
+	return tool === "Skill" && body !== undefined && body.startsWith("Unknown skill: ");
 }
 
 export class ClaudeJsonCollector {

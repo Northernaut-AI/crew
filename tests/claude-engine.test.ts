@@ -744,7 +744,7 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(markedId(JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: "no mark" } })), undefined);
 	});
 
-	test("only a refusal before any tool code ran (unknown skill, bad input, unknown tool) is a call that never ran; every other unanswered result stops the step (#266)", () => {
+	test("only the Skill tool's unknown-skill refusal is a call that never ran; every other unanswered result stops the step (#266)", () => {
 		const j = (o: object) => `${JSON.stringify(o)}\n`;
 		const use = (id: string, name = "Skill") => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input: { skill: "crew-roles:planner" } }] } });
 		const res = (id: string, content: unknown, isError = true) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
@@ -757,13 +757,15 @@ describe("Claude Code's stream and its errors (#172)", () => {
 			c.push(stream);
 			return { c, stops };
 		};
+		const stops = (id: string, stream: string) => assert.match(stopsOf(stream).stops[0] ?? "", new RegExp(`did not answer tool call ${id}`));
 		const refused = stopsOf(use("t1") + res("t1", unknownSkill));
 		assert.deepEqual(refused.stops, [], "Skill: unknown skill");
 		assert.equal(refused.c.toolUses.size, 0, "the call never ran, so it is no tool call");
 		assert.deepEqual(stopsOf(use("t2") + res("t2", [{ type: "text", text: unknownSkill }])).stops, [], "one text block");
-		assert.deepEqual(stopsOf(use("t3", "Edit") + res("t3", wrap("InputValidationError: The required parameter `file_path` is missing"))).stops, [], "a schema failure, any tool");
-		assert.deepEqual(stopsOf(use("t4", "Nope") + res("t4", wrap("Error: No such tool available: Nope"))).stops, [], "an unknown tool");
-		const stops = (id: string, stream: string) => assert.match(stopsOf(stream).stops[0] ?? "", new RegExp(`did not answer tool call ${id}`));
+		stops("t3", use("t3", "Edit") + res("t3", wrap("InputValidationError: The required parameter `file_path` is missing")));
+		stops("t4", use("t4", "Nope") + res("t4", wrap("Error: No such tool available: Nope")));
+		stops("t19", use("t19", "Write") + res("t19", wrap("InputValidationError: x/../../../home/u/.ssh")));
+		stops("t20", use("t20", "Write") + res("t20", wrap("InputValidationError: x")));
 		stops("t5", use("t5", "Edit") + res("t5", wrap("File does not exist. Note: your current working directory is /p. Did you mean x.ts?")));
 		stops("t6", use("t6", "Edit") + res("t6", wrap("String to replace not found in file.")));
 		stops("t7", use("t7", "Write") + res("t7", wrap("File has not been read yet.")));

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- A Claude Code `tool_use_error` is a call that never ran only when it answers a `Skill` call and is one wrapper around `Unknown skill: ...` (#266, second review of #274). The `InputValidationError: ` and unknown-tool exemptions are gone: Write's validation message starts with the model's own `file_path`, so the model could fake the prefix. Every other unanswered result stops the step.
 - `jevChannelPath` takes the temp folder as an argument (default `tmpdir()`), so its test gives the same result on a Windows host that simulates a POSIX platform (#269, found on Windows).
 - `realOf` (#271) resolves a link's relative text from the link's real folder, as the kernel does, so `a -> outside/dir` with `outside/dir/L -> ../x` leads to `outside/x` and is refused, not to `x` beside `a`. When the walk after a followed link reaches a root that does not resolve (a Windows missing drive or UNC host), it returns the followed path, not the original in-project one.
 - A Claude Code `tool_use_error` result stops the step again unless it is a refusal before any tool code ran (#266, review of #274): an unknown skill (`Skill` only), `InputValidationError: ` or an unknown tool. Edit, Write, Read and NotebookEdit refusals (file not found, "Did you mean", old_string not found) read the host file system before crew's hook, so they still stop the step. The content must be one string or exactly one text block, with no padding. This reads Claude Code's wording; the CI pin is the check.
