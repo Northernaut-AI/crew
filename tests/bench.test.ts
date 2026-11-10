@@ -6,12 +6,14 @@ import { describe, test } from "node:test";
 import { Bench, formatBench, pickBenchJobs } from "../src/bench.ts";
 import { refusedInStep } from "../src/cli.ts";
 import { type CrewConfig, DEFAULTS } from "../src/config.ts";
+import { recordDecisions } from "../src/decisions.ts";
 import { GitTrialEnv } from "../src/improve/env.ts";
 import { benchMain } from "../src/stats-cli.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker, withSandboxPi } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
+import { fakePiRepo } from "./fake-job.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const tmp = () => tempDir("crew-bench-");
@@ -277,6 +279,22 @@ describe("crew bench (#178, ADR 0025)", () => {
 		lines.length = 0;
 		await benchMain([], boxed.store, { out: (l) => lines.push(l), err: (l) => lines.push(l) }, { bench: async () => boxed.bench });
 		assert.doesNotMatch(lines.join("\n"), /WARNING/, "in the container: nothing on the host");
+	});
+
+	test("a grant given in the sandbox replays only in a trial whose sandbox has no network (#186 fix round 2 N3)", async (t) => {
+		const reply = () => ({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const was = process.env.CREW_PI_REPO;
+		process.env.CREW_PI_REPO = fakePiRepo(); // gate rules, so the environment readers can clear a grant (with none, envReaderFor clears nothing)
+		t.after(() => (process.env.CREW_PI_REPO = was));
+		for (const [network, want] of [["none", true], ["bridge", false]] as const) {
+			const s = setUp(reply(), { sandboxCfg: { ...BOX, network } });
+			recordDecisions(s.home, { id: "j0", repo: s.dir, sandboxCfg: BOX }, ["npm run lint"], "granted", "person");
+			const run = await withSandboxPi(() => s.bench.run([s.job], 5));
+			assert.equal(run.status, "done", run.note);
+			assert.ok(s.engine.calls.length && s.engine.calls.every((c) => !!c.sandbox), "every step in a container");
+			assert.equal(s.engine.calls.every((c) => (c.grantedCommands ?? []).includes("npm run lint") === want), true, `network ${network}`);
+			s.clean();
+		}
 	});
 
 	test("--json: stdout has only JSON, the plan or the run; the lines for a person go to stderr (review B)", async () => {

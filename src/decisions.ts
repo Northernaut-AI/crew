@@ -30,8 +30,8 @@ export interface DecisionRow {
 	job: string;
 	time: string;
 	/**
-	 * Given in a job that ran in the sandbox (#186 review I4): replayed as a grant only in a step that runs in the sandbox (`inSandbox`); on
-	 * the host the command goes through the gate's checks. Absent (every line written before): anywhere, as before.
+	 * Given in a job that ran in the sandbox (#186 review I4): replayed as a grant only in a step that runs in the sandbox with no network
+	 * (`inSandboxNoNetwork`, fix round 2 N3); on the host or with a network the command goes through the gate's checks. Absent (every line written before): anywhere, as before.
 	 */
 	sandboxed?: true;
 }
@@ -261,13 +261,13 @@ export async function beforeGrantsFor(cwd: string, piRepo = gateRulesRepo()): Pr
  * What a new step of `job` may use: the commands the person granted in this repo (exact grants), and the ones they rejected (refused
  * without asking). Not from a reverted job, nor a command that is not keepable now. A granted command that reads the environment
  * (`readsEnvironment`, #217: also the gate's readers, `envReaderFor`) is never reused unattended (ADR 0022: Jev would rate printing a secret as safe),
- * and the granted list stays within MAX_PRECEDENTS. A grant given in the sandbox only when this step runs in one (`inSandbox`, #186 review I4).
+ * and the granted list stays within MAX_PRECEDENTS. A grant given in the sandbox only when this step runs in one with no network (`inSandboxNoNetwork`, #186 review I4, N3).
  */
 export function precedentsFor(home: string, job: Pick<Job, "repo" | "baseRepo">, readsEnvironment: EnvReader, inSandbox = false): { granted: string[]; rejected: string[] } {
 	const usable = listPrecedents(home, jobRepo(job)).filter((p) => p.outcome !== "reverted" && keepable(p.command));
 	const granted: string[] = [];
 	let chars = 0;
-	for (const p of usable.filter((r) => r.decision === "granted" && (inSandbox || !r.sandboxed)).reverse()) { // newest first; a sandbox-only grant only in the sandbox (I4)
+	for (const p of usable.filter((r) => r.decision === "granted" && (inSandbox || !r.sandboxed)).reverse()) { // newest first; a sandbox-only grant only in the sandbox with no network (I4, N3)
 		if (readsEnvironment(p.command) || granted.length >= MAX_PRECEDENTS || chars + p.command.length > MAX_PRECEDENT_CHARS) continue;
 		granted.push(p.command);
 		chars += p.command.length;

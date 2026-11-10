@@ -349,6 +349,22 @@ describe("a person's grant in the sandbox (#186 review I4)", () => {
 		await withSandboxPi(() => usePrecedents({ ...later }, unproven, home, none), sandboxPi({ source: "git:github.com/Northernaut-AI/northernaut-pi", extensions: ["extensions/permission-gate.ts"] }));
 		assert.equal(unproven.precedents?.includes("npm run lint"), false, "nor a container whose bash crew cannot prove");
 	});
+
+	test("a sandbox grant replays with no Jev only in a sandbox with no network; with a network it goes through the checks, and the list does not widen (fix round 2 N3)", () => {
+		const home = tmp("crew-sbxdef-grants-");
+		const repo = checkout();
+		recordDecisions(home, job({ id: "j1", repo, sandboxCfg: { ...DEFAULT_SANDBOX } }), ["npm run lint"], "granted", "person");
+		const step = (): Step => ({ role: "worker", round: 1, sessionId: "s", model: "m", status: "running", startedAt: "", cost: 0 });
+		const none = () => false;
+		const closed = job({ id: "j2", repo, sandboxCfg: { ...DEFAULT_SANDBOX }, sandbox: "crew-j2", allowedCommands: ["npm test"] });
+		const open = job({ id: "j3", repo, sandboxCfg: { ...DEFAULT_SANDBOX, network: "bridge" }, sandbox: "crew-j3", allowedCommands: ["npm test"] });
+		const [inClosed, inOpen] = [step(), step()];
+		usePrecedents(closed, inClosed, home, none);
+		usePrecedents(open, inOpen, home, none);
+		assert.ok(inClosed.precedents?.includes("npm run lint"), "no network: replayed");
+		assert.equal(inOpen.precedents?.includes("npm run lint") ?? false, false, "a network: through the gate's checks");
+		assert.deepEqual([allowedFor(closed), allowedFor(open)], [["npm test"], undefined], "the allowed list widens only with no network too");
+	});
 });
 
 describe("where the person sees it (#186)", () => {

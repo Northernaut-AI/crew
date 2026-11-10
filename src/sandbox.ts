@@ -295,12 +295,15 @@ function runsOnHost(job: Job, why: string, fix: string): void {
  */
 export const inSandbox = (job: Job, env: NodeJS.ProcessEnv = process.env): boolean => !!job.sandbox && !!job.sandboxCfg && sandboxBashProven(env, job.repo);
 
+/** `inSandbox` with no network: where a grant given in the sandbox replays with no Jev (fix round 2 N3; with a network a copied .env can leave). */
+export const inSandboxNoNetwork = (job: Job): boolean => inSandbox(job) && job.sandboxCfg?.network === "none";
+
 /**
- * Whether the sandbox widens the gate's list for this step (#69): `inSandbox`, with no network. A sandbox crew chose (the default, or
+ * Whether the sandbox widens the gate's list for this step (#69): `inSandboxNoNetwork`. A sandbox crew chose (the default, or
  * settings `on`) widens it for `crew run` jobs only; a board or fix job acts on other people's text and code, so it gets the list only
  * when its repo chose the sandbox in `.crew.json`, as before #186 (review I1). It still runs in the container.
  */
-export const sandboxWidens = (job: Job): boolean => inSandbox(job) && job.sandboxCfg?.network === "none" && (!job.sandboxFrom || (job.issue === undefined && !job.pushTo));
+export const sandboxWidens = (job: Job): boolean => inSandboxNoNetwork(job) && (!job.sandboxFrom || (job.issue === undefined && !job.pushTo));
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {

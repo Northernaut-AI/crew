@@ -241,7 +241,7 @@ export class Bench {
 			const box: Job = { ...t, id: name }; // the tests' own container, `crew-<trial>`, removed after each run
 			const runner = testRunnerFor(box, this.runTests, this.docker);
 			const home = dirname(this.store.dir);
-			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job, await envReaderFor(cwd), !!sandbox).granted]; // what a job of this repo gets today
+			const granted = [...(job.repoCommands ?? []), ...precedentsFor(home, job, await envReaderFor(cwd), sandbox?.network === "none").granted]; // what a job of this repo gets today; sandbox grants with no network only (N3)
 			const tier2 = settingsTier2Globs(repo, home);
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {
