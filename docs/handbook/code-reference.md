@@ -805,7 +805,7 @@ The base branch (#131), for `src/actions.ts`.
 | `parseVerdict` | Reads the verdict from a report. |
 | `reviewVerdict` | The verdict under crew's rule: only a `[must]` item can send work back. |
 | `CI_SCENARIOS`, `CI_NOTE`, `CI_COMMIT_NOTE`, `CI_REVIEW` | Text that CI adds to the prompts. |
-| `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What may block a change, what crew measured, and what earlier reviews said. Every reviewer gets these. |
+| `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What crew adds to the reviewer skill's rules on what may block (#183), what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
 ## src/settings.ts

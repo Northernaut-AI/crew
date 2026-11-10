@@ -458,7 +458,9 @@ describe("crew run --ci: the flow", () => {
 		// An unrelated open bug must not block a low-risk fix (Telloop sandbox, 2026-10-26).
 		assert.match(ok.engine.calls[0].prompt, /no scenario expects something another part of the app owns/);
 		const review = ok.engine.calls.find((c) => /You are the REVIEWER/.test(c.prompt))?.prompt ?? "";
-		assert.match(review, /A problem outside this change[\s\S]*never a reason for REQUEST CHANGES or NEEDS HUMAN/);
+		// The reviewer skill's steps 10 and 11 now say code the diff does not touch never blocks (#183); crew keeps the scenario case.
+		assert.match(review, /Use the reviewer skill/);
+		assert.match(review, /A scenario test that can only pass once a problem outside this change is fixed is a \[must\] item to narrow it/);
 	});
 
 	test("planScenarios and scenarioProblems", () => {
