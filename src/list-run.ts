@@ -12,8 +12,7 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { type BoardJobOptions, changedSince, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue } from "./board.ts";
-import type { Seen } from "./board.ts";
+import { type BoardIssue, type BoardJobOptions, changedSince, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue, type Seen } from "./board.ts";
 import { storeCapReached } from "./budget.ts";
 import { jobTier2Sources } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
@@ -23,6 +22,7 @@ import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
 import { askToStop, cancelRequested, clearCancel, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { behindBy, changesRequested, defaultBranch, prFiles, readListPr } from "./list-pr.ts";
+import { claimAll, releaseClaims, takenNote } from "./list-claims.ts";
 import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
 import { type FileChange, LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
 import { diffChanges, fetchOrigin } from "./git-base.ts";
@@ -70,6 +70,7 @@ export async function createList(d: ListDeps, repo: string, numbers: number[], s
 	if (busy) throw new Error(`list run ${busy.id} is ${busy.status} in this folder: one list run at a time; cancel it or wait for it to end`);
 	const reasons: string[] = [];
 	const entries: ListEntry[] = [];
+	const read: BoardIssue[] = [];
 	for (const [i, n] of numbers.entries()) {
 		const issue = await d.github.issue(repo, n);
 		if (!issue) {
@@ -82,11 +83,14 @@ export async function createList(d: ListDeps, repo: string, numbers: number[], s
 		if (changed) reasons.push(changed);
 		const outside = issue.blockers.filter((b) => b.open && !numbers.slice(0, i).includes(b.number)).map((b) => `#${b.number}`);
 		if (outside.length) reasons.push(`#${n} is blocked by ${outside.join(", ")}, which ${outside.length === 1 ? "is" : "are"} not earlier in the list`);
+		read.push(issue);
 		entries.push({ number: n, title: issue.title, body: issue.body, fixes: 0 }); // the text the person read
 	}
 	if (reasons.length) throw new Error(`cannot start the list: ${reasons.join("; ")}`);
 	const now = new Date();
 	const run: ListRun = { id: `l${now.toISOString().replace(/[-:T]/g, "").slice(0, 12)}${Math.random().toString(36).slice(2, 6).padEnd(4, "0")}`, repo, status: "running", index: 0, issues: entries, createdAt: now.toISOString(), updatedAt: now.toISOString() };
+	saveList(d.home, run);
+	await claimAll(d.github, run, read); // #275: every picked issue is the user's from the start
 	saveList(d.home, run);
 	return run;
 }
@@ -132,6 +136,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 				if (run.errors >= LIST_MAX_ERRORS) next = pause(run, `${run.errors} errors in a row, the last: ${message}`);
 				else [run.note, next] = [`error (${run.errors} of ${LIST_MAX_ERRORS}, trying again): ${message}`, "wait"];
 			}
+			await releaseClaims(d.github, run);
 			saveList(d.home, run);
 			if (run.status !== "running") return run;
 			if (next === "wait") await nap(d, dir, id);
@@ -165,6 +170,7 @@ async function finishCancel(d: ListDeps, run: ListRun): Promise<ListRun> {
 	const job = currentJob(d.store, run);
 	if (job && job.status !== "done" && job.status !== "cancelled") await d.crew.reject(job.id, `list run ${run.id} cancelled`);
 	if (run.status !== "done" && run.status !== "cancelled") Object.assign(run, { status: "cancelled", note: "cancelled by a person: the current job was stopped, the issues not started stay as they were" });
+	await releaseClaims(d.github, run);
 	saveList(d.home, run);
 	await dropSkips(d, currentJob(d.store, run), true);
 	clearCancel(listsDir(d.home), run.id);
@@ -191,11 +197,6 @@ async function dropSkips(d: ListDeps, job: Job | undefined, cancelled = false): 
 		if (!(cancelled && /is being run by another crew process/.test(e.message))) throw e;
 	});
 }
-
-/**
- * When the person last looked at each issue: GitHub's `updatedAt` as the panel showed it. A list run refuses an issue that GitHub
- * changed after that, so the text crew keeps is the text the person read. The CLI may leave it out: then the person read it now.
- */
 
 /** A person resumed after an edit: the issue's text now is what the run works from, if it is what they saw. A closed issue is skipped by the next step. */
 async function takeText(d: ListDeps, run: ListRun, entry: ListEntry, seen: string | undefined): Promise<void> {
@@ -239,6 +240,7 @@ async function tick(d: ListDeps, run: ListRun): Promise<"again" | "wait"> {
 		Object.assign(run, { status: "done", note: `${count("merged")} merged, ${count("rejected")} rejected, ${count("skipped")} skipped` });
 		return "again";
 	}
+	if (entry.outcome === "skipped") return skip(run, entry, entry.note ?? "skipped"); // skipped when the run claimed its issues
 	const job = currentJob(d.store, run, entry);
 	if (job && job.status !== "done") {
 		// A fix job that stopped does not hold the run once its PR is merged or closed.
@@ -278,6 +280,8 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	if (issue.title !== entry.title || issue.body !== entry.body) return (entry.edited = true), pause(run, `#${n} was edited since you picked it: read it again, then Resume takes the new text, or Skip`);
 	const other = issueJob(d.store, run.repo, n);
 	if (other) return skip(run, entry, `#${n} got job ${other.id} outside this run: skipped`);
+	const taken = await takenNote(d.github, run.repo, issue);
+	if (taken) return skip(run, entry, taken);
 	const open = issue.blockers.filter((b) => b.open).map((b) => b.number);
 	if (open.length) {
 		const merged = new Set(run.issues.slice(0, run.index).filter((e) => e.outcome === "merged").map((e) => e.number));

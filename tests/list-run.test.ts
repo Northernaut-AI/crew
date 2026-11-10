@@ -107,7 +107,9 @@ function harness(o: Options) {
 			return j;
 		},
 	};
-	const github = { issue: async (_r: string, n: number) => o.issues.find((i) => i.number === n), assign: async () => true, setStatus: async () => {}, unassign: async () => {} } as unknown as GhBoard;
+	const assigns: number[] = [];
+	const unassigns: number[] = [];
+	const github = { issue: async (_r: string, n: number) => o.issues.find((i) => i.number === n), login: async () => "me", assign: async (_r: string, n: number) => (assigns.push(n), true), setStatus: async () => {}, unassign: async (_r: string, n: number) => void unassigns.push(n) } as unknown as GhBoard;
 	const access = o.access ?? { alice: "write", me: "write" };
 	const view = (n: number, p: Pr) => ({
 		number: n, title: `pr ${n}`, author: { login: "me" }, state: p.state, isDraft: !!p.isDraft, mergeable: p.mergeable ?? "MERGEABLE", mergeStateStatus: p.mergeStateStatus ?? "CLEAN", reviewDecision: p.reviewDecision ?? "",
@@ -132,7 +134,7 @@ function harness(o: Options) {
 		throw new Error(`unexpected: ${cmd} ${args.join(" ")}`);
 	};
 	const h = {
-		home, store, prs, starts, tasks, merges, resumed, rejected, clock,
+		home, store, prs, starts, tasks, merges, resumed, rejected, clock, assigns, unassigns,
 		deps: {
 			crew: crew as unknown as Crew, store, github, exec, cwd: home, home, jobOptions: {}, now: () => clock.t,
 			diff: async (_r: string, _b: string, head: string) => {
@@ -766,5 +768,94 @@ describe("list run: commands (#96)", () => {
 		saveList(h.home, { ...saved, note: "x" });
 		assert.equal(loadList(h.home, run.id).note, "x");
 		assert.throws(() => loadList(h.home, "../x"), /No list run/);
+	});
+});
+
+describe("list run: claims (#275)", () => {
+	test("every picked issue is assigned to the user when the run is created, before any job starts", async () => {
+		const h = harness({ issues: [issue(1), issue(2), issue(3)] });
+		const run = await createList(h.deps, "/repo", [1, 2, 3]);
+		assert.deepEqual(h.assigns, [1, 2, 3]);
+		assert.equal(h.starts.length, 0);
+		assert.deepEqual(run.issues.map((e) => e.assignedByCrew), [true, true, true]);
+		assert.deepEqual(loadList(h.home, run.id).issues.map((e) => e.assignedByCrew), [true, true, true], "saved with the run");
+	});
+
+	test("an issue another login holds is skipped at the claim, and never assigned or started", async () => {
+		const h = harness({ issues: [issue(1), issue(2, { assignees: ["alice"] }), issue(3, { assignees: ["me", "bob"] })] });
+		const done = await h.run([1, 2, 3]);
+		assert.ok(h.assigns.length && h.assigns.every((n) => n === 1), "only #1 is ever assigned");
+		assert.deepEqual(h.starts.map((s) => s.issue), [1]);
+		assert.deepEqual(done.issues.map((e) => e.outcome), ["merged", "skipped", "skipped"]);
+		assert.equal(done.issues[1].note, "#2 is taken by @alice: skipped");
+		assert.equal(done.issues[2].note, "#3 is taken by @bob: skipped", "the user next to another person is still taken");
+		assert.deepEqual(h.unassigns, [], "an issue crew never assigned is left alone");
+	});
+
+	test("an issue taken after the claim is skipped at its start, and crew removes its own assignment", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		const taken = issue(2, { assignees: ["me", "alice"] });
+		h.deps.github.issue = async (_r, n) => (n === 2 ? taken : issue(1));
+		const done = await driveList(h.deps, run.id);
+		assert.deepEqual(h.starts.map((s) => s.issue), [1]);
+		assert.equal(done.issues[1].note, "#2 is taken by @alice: skipped");
+		assert.deepEqual(h.unassigns, [2], "crew's own assignment goes, and only that");
+		assert.equal(done.issues[1].assignedByCrew, undefined);
+	});
+
+	test("a failed assign skips that issue with the error, and the others go on", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		h.deps.github.assign = async (_r, n) => {
+			if (n === 1) throw new Error("gh issue edit -> 1: boom");
+			return true;
+		};
+		const done = await h.run([1, 2]);
+		assert.deepEqual(h.starts.map((s) => s.issue), [2], "no job without a claim");
+		assert.deepEqual(done.issues.map((e) => e.outcome), ["skipped", "merged"]);
+		assert.match(done.issues[0].note ?? "", /#1 could not be assigned to you: gh issue edit -> 1: boom: skipped/);
+	});
+
+	test("an issue assigned to the user already stays assigned: skipped or cancelled, it is not removed", async () => {
+		const h = harness({ issues: [issue(1, { assignees: ["me"] }), issue(2)] });
+		h.deps.github.assign = async (_r, n) => n !== 1;
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		assert.deepEqual(run.issues.map((e) => e.assignedByCrew), [undefined, true]);
+		const first = await driveList(h.deps, run.id, "resume");
+		assert.equal(first.status, "done");
+		const h2 = harness({ issues: [issue(1, { assignees: ["me"] }), issue(2)] });
+		h2.deps.github.assign = async (_r, n) => n !== 1;
+		const run2 = await createList(h2.deps, "/repo", [1, 2]);
+		await cancelList(h2.deps, run2.id);
+		assert.deepEqual(h2.unassigns, [2]);
+	});
+
+	test("a cancel removes crew's assignment from every issue not merged, and keeps a merged one's", async () => {
+		const h = harness({ issues: [issue(1), issue(2), issue(3)], onJob: (_j, o) => (o.issue === 2 ? { status: "needs_human" } : undefined) });
+		const run = await h.run([1, 2, 3]);
+		assert.equal(run.status, "paused");
+		assert.deepEqual(h.unassigns, [], "a paused run keeps its claims");
+		const cancelled = await cancelList(h.deps, run.id);
+		assert.equal(cancelled.status, "cancelled");
+		assert.deepEqual(h.unassigns.sort(), [2, 3], "#1 merged and keeps the assignment");
+		assert.deepEqual(loadList(h.home, run.id).issues.map((e) => e.assignedByCrew), [true, undefined, undefined]);
+	});
+
+	test("a skip by a person, and a PR closed without a merge, release that issue; a failed release says so", async () => {
+		const h = harness({ issues: [issue(1), issue(2), issue(3)], onJob: (_j, o) => (o.issue === 1 ? { status: "needs_human" } : undefined), pr: (n) => (n === 41 ? { state: "CLOSED" } : {}) });
+		const run = await h.run([1, 2, 3]);
+		assert.equal(run.status, "paused");
+		const done = await driveList(h.deps, run.id, "skip");
+		assert.deepEqual(done.issues.map((e) => e.outcome), ["skipped", "rejected", "merged"]);
+		assert.deepEqual(h.unassigns.sort(), [1, 2]);
+		const g = harness({ issues: [issue(1), issue(2)], onJob: () => ({ status: "needs_human" }) });
+		g.deps.github.unassign = async () => {
+			throw new Error("offline");
+		};
+		const p = await g.run([1, 2]);
+		await driveList(g.deps, p.id, "skip");
+		const saved = loadList(g.home, p.id);
+		assert.match(saved.issues[0].note ?? "", /#1 is still assigned to you \(offline\)/);
+		assert.equal(saved.issues[0].assignedByCrew, true, "kept, so a later release can try again");
 	});
 });
