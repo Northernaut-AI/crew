@@ -5,6 +5,7 @@ import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from ".
 import { jobConfig, loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
+import { skillsRulesNote } from "./skills-age.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, measureTestsBefore, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
@@ -99,6 +100,7 @@ export class Crew {
 		if (!opts.ci && (job.pushUrl = await this.actions.pushUrl?.(repo).catch(() => undefined))) { job.pushUrlWas = pushUrlChange(this.store.dir, repo, job.pushUrl); this.store.save(job); } // before any step; CI pushes with its checkout's credentials (#80)
 		const cancel = await prepareTree(this.actions, job, repo, opts, dirname(this.store.dir), () => this.store.save(job), (note) => this.stop(job, "cancelled", note));
 		if (cancel) return this.stop(job, "cancelled", cancel); // cancelled, not failed: a resume must never fall back to your checkout
+		job.startNote = [job.startNote, skillsRulesNote()].filter(Boolean).join("; ") || undefined; // #246: a warning for the first stop, not a stop
 		const ciStop = await afterBranch(this.actions, job, dirname(this.store.dir), configModels(jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), job))); // the start commit's scripts (#176), a conflict fix's merge (#94), CI's base
 		return ciStop ? this.stop(job, "needs_human", ciStop) : this.advance(job);
 	}
