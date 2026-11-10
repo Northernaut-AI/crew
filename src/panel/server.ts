@@ -9,7 +9,7 @@ import { redact } from "../ci-pr-body.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
-import { type Exec, HealthCache, defaultPiDir, realExec } from "./health.ts";
+import { type Exec, HealthCache, defaultPiDir, firstLine, piCommandArgs, realExec } from "./health.ts";
 import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { defaultGateProven, gateProofs, parseModelList, proofEngine, systemData } from "./pi.ts";
@@ -19,6 +19,8 @@ import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
+import { benchEstimate } from "./bench-command.ts";
+import { ARCHIVE_BODY_MAX, archiveChecks, markArchived, setArchived } from "./archive.ts";
 
 export { riskMap };
 export { loadToken } from "./token.ts";
@@ -135,9 +137,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	let modelChoices: string[] | undefined;
 	const listModels = async (): Promise<{ modelChoices: string[]; modelsError?: string }> => {
 		if (modelChoices) return { modelChoices };
-		const r = await exec(piCommand("pi"), ["--list-models"]);
+		// Through cmd.exe for a .cmd, as the health checks: Node refuses to start a .cmd with no shell (#227). Any failure leaves Settings usable.
+		const r = await exec(...piCommandArgs(process.env.CREW_PI ?? piCommand("pi"), ["--list-models"])).catch((e: unknown) => ({ code: -1, out: e instanceof Error ? e.message : String(e) }));
 		const found = r.code === 0 ? parseModelList(r.out) : [];
-		if (!found.length) return { modelChoices: [], modelsError: `pi --list-models gave no models (exit ${r.code})` };
+		if (!found.length) return { modelChoices: [], modelsError: `pi --list-models gave no models (exit ${r.code}): ${firstLine(redact(r.out))}` }; // the cause (EINVAL, "not recognized") reaches the page
 		modelChoices = found;
 		return { modelChoices };
 	};
@@ -197,10 +200,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		} else return sendJson(res, 405, { error: "method not allowed" });
 
 		if (req.method === "POST") {
-			if (path !== "/api/actions" && path !== "/api/settings" && path !== "/api/globs" && path !== "/api/decisions") return sendJson(res, 404, { error: "not found" });
+			if (!["/api/actions", "/api/settings", "/api/globs", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
-				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : undefined));
+				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
 				if (!body || typeof body !== "object") throw new Error("not an object");
 			} catch {
 				return sendJson(res, 400, { error: "invalid JSON body" });
@@ -214,6 +217,13 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const { repo, command } = body;
 				if (typeof repo !== "string" || !isLocalPath(repo) || typeof command !== "string" || !command || command.length > 2000) return sendJson(res, 400, { error: "repo must be an absolute local path, and command the precedent's command" });
 				return removePrecedent(home, repo, command) ? sendJson(res, 200, { removed: true }) : sendJson(res, 404, { error: "no such precedent in this folder" });
+			}
+			if (path === "/api/archive") { // Clear finished and Put back (#228): the panel's own list, never a job file
+				try {
+					return sendJson(res, 200, setArchived(home, body));
+				} catch (e) {
+					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
+				}
 			}
 			if (path === "/api/settings") {
 				try {
@@ -255,10 +265,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");
-				return sendJson(res, 200, listJobs(home, {
+				return sendJson(res, 200, markArchived(home, listJobs(home, {
 					status: s.get("status") || undefined, repo: s.get("repo") || undefined, q: s.get("q") || undefined,
 					issue: issue ? Number(issue) : undefined, profile: (s.get("profile") as "crew" | "crew-plain") || undefined,
-				}));
+				})));
 			}
 			case "/api/log":
 				return sendJson(res, 200, timeline(home, {
@@ -291,8 +301,12 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 					return sendJson(res, 200, { ...state, jobs, github: { error: redact(e instanceof Error ? e.message : "error") } });
 				}
 			}
+			case "/api/bench": // the Run benchmark sheet's estimate (#228)
+				return sendJson(res, 200, benchEstimate(home));
+			case "/api/health": // the System checks alone, for the Jobs page's banner (#228): no skills, sessions or metrics
+				return sendJson(res, 200, { checks: [...(await health.get()), ...archiveChecks(home)] });
 			case "/api/system": // and the outcome metrics (#177)
-				return sendJson(res, 200, await systemData({ checks: health.get(), piDir, piRepo, exec, home, jobs: listJobs(home) }));
+				return sendJson(res, 200, await systemData({ checks: health.get().then((c) => [...c, ...archiveChecks(home)]), piDir, piRepo, exec, home, jobs: listJobs(home) }));
 			case "/api/runs":
 				return sendJson(res, 200, runner.list());
 			case "/api/folders":

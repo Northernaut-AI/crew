@@ -79,7 +79,7 @@ describe("item (b): an environment reader gets no Approve offer", () => {
 		assert.deepEqual(step.asks?.map((a) => a.secrets), [true, undefined]);
 		const parked = { ...job, pendingCommands: step.asks!.map((a) => ({ ...a, role: "worker" as const, round: 1 })) };
 		const why = parkedWhy(parked)!;
-		assert.ok(why.points.some((t: string) => /bash -c env  \(Unchecked command; may print secrets: it reads the environment\)/.test(t)));
+		assert.deepEqual(why.commands[0], { command: "bash -c env", note: "Unchecked command; may print secrets: it reads the environment" });
 		assert.ok(why.todo.some((t: string) => /may print secrets reads the environment: Approve lets it print/.test(t)));
 		assert.ok(parkedConfirm("approve", parked)!.list.some((l: string) => /may print secrets/.test(l)));
 	});

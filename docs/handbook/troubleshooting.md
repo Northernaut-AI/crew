@@ -133,6 +133,10 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | `repo must be an absolute path without ..` | Type the full path. |
 | A job shows **Stuck?** | See [Stuck jobs](panel.md#stuck-jobs). |
 | A New job option does nothing, or `costCap is only allowed for resume` | The panel runs older server code. Restart `crew panel`. See [After you update crew](panel.md#after-you-update-crew). |
+| Settings shows only `spawn EINVAL` and **Try again** (Windows) | Crew before #227 started `pi.cmd` with no shell, which Node refuses. Update crew and restart `crew panel`: Settings then loads, and the model fields take a typed name if Pi lists no models. |
+| A red line on Jobs: **N setup checks failed** | Open **System** (the line's button): the failed checks come first, each with its fix. |
+| System or the Jobs line: **Cleared jobs list** failed, `archived.json is not a list of job ids: fix or remove it` | `<CREW_HOME>/panel/archived.json` was edited by hand or cut short. Until then no job is hidden. Remove it, or tap **Put all back** (Show archived): only Clear finished uses it. |
+| `npm run test:ui` says Playwright is not installed | The browser check skips without it. Install it outside the repo: `npm install --prefix <dir>` the `playwright` package at version 1.63.0 (the one CI uses), `<dir>/node_modules/.bin/playwright install chromium`, then set `NODE_PATH=<dir>/node_modules` (on Windows too). |
 | "Running now" shows a step of a failed job | The step stays `running` in the job file after an error. Ignore it, or resume the job. |
 
 ## Tests
@@ -143,5 +147,7 @@ npm run typecheck
 ```
 
 All tests and the typecheck must pass before you push. They do not call a model.
+
+`npm run test:ui` loads every panel screen in Chromium (Playwright) against a scratch crew home with fake jobs, at phone and PC size, light and dark, and fails on a console error, an error on screen, sideways scroll, or text cut off in a control, a card or a sheet (#228). It does not see text that an inner box cuts off on purpose (a clamped title). It never shows the panel token, and it reads none of your logins or settings: crew, Pi, gh and Claude Code get scratch folders, and your `CREW_*` variables are dropped. CI runs it as its own job; on your machine it skips when Playwright is not installed.
 
 The Docker sandbox tests (`tests/sandbox.integration.test.ts`) pass on Linux. On macOS they are not verified yet (#60 stays open until a Mac run passes). The first test had a test bug; in the worktree case crew now resolves the shared git folder as it resolves the job folder. A failure there shows the container's user and its mounts: add that to #60.

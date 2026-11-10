@@ -290,7 +290,8 @@ test("the New job form has every control, with a label; the question is on by de
 	for (const id of ["nj-issue", "nj-confirm", "nj-hooks", "nj-issues", "nj-cap", "nj-engine", "s-engine"]) assert.match(js, new RegExp(`<label for="${id}">`), id);
 	assert.match(js, /id="nj-confirm"[^>]* checked/);
 	// #195: the engine starts at Default, which sends no engine, so CREW_ENGINE still beats settings.json for a panel-started job.
-	assert.match(js, /<select id="nj-engine"[^>]*><option value="" selected>Default \(crew's CREW_ENGINE, else Settings: /);
+	assert.match(js, /<select id="nj-engine"[^>]*><option value="" selected>Default \(Settings: /);
+	assert.match(js, /<p id="nj-engine-help" class="muted">Default sends no engine: the crew process decides as for crew run, so its CREW_ENGINE beats Settings\./, "the option stays short enough for a phone (#228); the help says CREW_ENGINE");
 	assert.doesNotMatch(js, /id="nj-engine"[\s\S]{0,400}\$\{\(defaults\.engine \?\? "pi"\) === v \? "selected"/, "no engine is preselected");
 	assert.match(js, /\.\.\.\(!ci && \$\("#nj-engine"\)\?\.value \? \{ engine: \$\("#nj-engine"\)\.value \} : \{\}\)/, "an empty value sends no engine");
 	assert.match(js, /id="nj-issues"[^>]*\$\{defaults\.fileIssues \? "checked" : ""\}/, "filing starts from the settings");

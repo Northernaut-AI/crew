@@ -12,7 +12,8 @@
   },
   "scripts": {
     "test": "node --import ./tests/setup.ts --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:ui": "node scripts/ui-check.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.5.0",

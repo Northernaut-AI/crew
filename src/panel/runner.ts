@@ -11,15 +11,16 @@ import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
 import { prCommand } from "./pr-command.ts";
+import { benchCommand } from "./bench-command.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"];
-const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list"];
+const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs"];
 
 export interface ActionRequest {
 	action: string;
@@ -65,6 +66,8 @@ export interface ActionRequest {
 	method?: string;
 	/** fix-pr: fix the PR's open review comments (#132), or (`conflicts`) merge its base in and resolve the conflicts (#94), not its failing checks. */
 	reviews?: boolean; conflicts?: boolean;
+	/** bench (#228): the jobs to replay, as the Run benchmark sheet showed them. */
+	jobs?: string[];
 	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
@@ -137,6 +140,8 @@ export function buildCommand(r: ActionRequest): Command {
 	// crew = what the CLI runs by default, and the gate comes with the northernaut-pi package. crew-plain = pi with no package at all.
 	if (profile === "crew-plain" && (r.action === "board" || r.action === "list")) throw new Error("the board reads issues that other people write, so it needs the permission gate");
 	for (const k of ["issues", "listRun", "listDo", "seen"] as const) if (r[k] !== undefined && r.action !== "list" && !(k === "seen" && r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for list${k === "seen" ? ", and for board with issueNumber" : ""}`);
+	if (r.jobs !== undefined && r.action !== "bench") throw new Error("jobs is only allowed for bench");
+	if (profile === "crew-plain" && r.action === "bench") throw new Error("a bench replays jobs with today's agents, so it needs the permission gate");
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
@@ -189,6 +194,7 @@ export function buildCommand(r: ActionRequest): Command {
 		case "fix-pr":
 			return cmd(prCommand(r, repoPath(r.repo)));
 		case "list": return cmd(listCommand(r, repoPath));
+		case "bench": return cmd(benchCommand(r, jobId));
 		case "issues": {
 			const id = jobId(r.jobId);
 			return cmd(["issues", id, "--file"], id);
@@ -228,7 +234,7 @@ export function buildCommand(r: ActionRequest): Command {
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
 /** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "list" ? listBusyKey(r) : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "bench" ? "bench" : r.action === "list" ? listBusyKey(r) : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 const KEEP_RUNS = 200;
 const KEEP_DAYS = 30;

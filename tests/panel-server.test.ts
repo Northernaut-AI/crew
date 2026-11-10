@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
 import { loadToken, riskMap, startPanel } from "../src/panel/server.ts";
+import { ARCHIVE_BODY_MAX } from "../src/panel/archive.ts";
 import { readSettings } from "../src/settings.ts";
 
 const ID = "j202611021906ab12";
@@ -55,7 +56,7 @@ describe("panel server", () => {
 	const post = (base: string, body: unknown, headers: Record<string, string>) => fetch(`${base}/api/settings`, { method: "POST", headers, body: JSON.stringify(body) });
 
 	test("settings: read and saved through the API, with the models Pi lists", async () => {
-		const exec: Exec = async (_cmd, args) => (args[0] === "--list-models" ? { code: 0, out: "provider  model  context\nzai  glm-5.3  1M\nanthropic  claude-opus-5-5  1M\n" } : { code: 1, out: "" });
+		const exec: Exec = async (_cmd, args) => (args.join(" ").endsWith("--list-models") ? { code: 0, out: "provider  model  context\nzai  glm-5.3  1M\nanthropic  claude-opus-5-5  1M\n" } : { code: 1, out: "" });
 		const { home, base, auth } = await boot({ exec });
 		const first = await settingsOf(fetch(`${base}/api/settings`, { headers: auth }));
 		assert.deepEqual(first.settings, {});
@@ -233,6 +234,120 @@ describe("panel server", () => {
 		const r = await settingsOf(fetch(`${base}/api/settings`, { headers: auth }));
 		assert.deepEqual(r.modelChoices, []);
 		assert.match(r.modelsError ?? "", /list-models/);
+	});
+
+	test("#227: a .cmd Pi is listed through cmd.exe, and a spawn that throws still gives a 200 with modelsError, so Settings loads on Windows", async () => {
+		const seen: string[] = [];
+		// A spawn that throws at once, as Node's refusal of a .cmd with no shell (CVE-2024-27980) did; then cmd.exe that cannot find pi.cmd.
+		let mode: "throw" | "missing" = "throw";
+		const exec: Exec = async (cmd, args) => {
+			seen.push([cmd, ...args].join(" "));
+			if (mode === "throw") throw Object.assign(new Error("spawn EINVAL"), { code: "EINVAL", syscall: "spawn" });
+			return { code: 1, out: "'C:\\npm\\pi.cmd' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n" };
+		};
+		const was = process.env.CREW_PI;
+		process.env.CREW_PI = "C:\\npm\\pi.cmd";
+		try {
+			const { base, auth } = await boot({ exec });
+			const res = await fetch(`${base}/api/settings`, { headers: auth });
+			assert.equal(res.status, 200);
+			const r = (await res.json()) as SettingsBody;
+			assert.deepEqual(r.modelChoices, []);
+			assert.match(r.modelsError ?? "", /^pi --list-models gave no models \(exit -1\): spawn EINVAL$/, "fix round 1 (I2): the cause reaches the page");
+			assert.deepEqual(seen, ["cmd.exe /d /s /c C:\\npm\\pi.cmd --list-models"]);
+			mode = "missing";
+			const again = (await (await fetch(`${base}/api/settings`, { headers: auth })).json()) as SettingsBody;
+			assert.equal(again.modelsError, "pi --list-models gave no models (exit 1): 'C:\\npm\\pi.cmd' is not recognized as an internal or external command,", "its first line, redacted");
+		} finally {
+			if (was === undefined) delete process.env.CREW_PI;
+			else process.env.CREW_PI = was;
+		}
+	});
+
+	test("#228: /api/health gives the System checks alone (for the Jobs page's banner), with the token only", async () => {
+		const { base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/health`)).status, 401);
+		const { checks } = (await (await fetch(`${base}/api/health`, { headers: auth })).json()) as { checks: { id: string; status: string }[] };
+		assert.ok(checks.some((c) => c.id === "pi" && c.status === "fail"), "the fake Pi fails its check");
+	});
+
+	test("#228: /api/bench gives the Run benchmark sheet what crew bench would replay and its estimate; a job that is not finished is not in it", async () => {
+		const { home, base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/bench`)).status, 401);
+		assert.deepEqual(await (await fetch(`${base}/api/bench`, { headers: auth })).json(), { jobs: [], estimateUsd: 0, capUsd: 5, testsOnHost: [] });
+		const done = { ...job, id: "j202611021907cd34", status: "done", verdict: "APPROVE", costTotal: 1.25, steps: [{ role: "planner", round: 1, status: "done", output: "plan", cost: 0.25 }, { role: "worker", round: 1, status: "done", headBefore: "abc1234", cost: 1 }] };
+		writeFileSync(join(home, "jobs", `${done.id}.json`), JSON.stringify(done));
+		assert.deepEqual(await (await fetch(`${base}/api/bench`, { headers: auth })).json(), { jobs: [done.id], estimateUsd: 1.25, capUsd: 5, testsOnHost: [] });
+	});
+
+	test("#228: Clear finished archives finished, failed and over-budget jobs, in the panel's own list; never one that waits on a decision; the job file never changes, and Put back undoes it", async () => {
+		const { home, base, auth } = await boot();
+		const archive = (body: unknown) => fetch(`${base}/api/archive`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) });
+		const done = { ...job, id: "j202611021907cd34", status: "done" };
+		const file = join(home, "jobs", `${done.id}.json`);
+		writeFileSync(file, JSON.stringify(done));
+		const before = readFileSync(file, "utf8");
+		assert.equal((await fetch(`${base}/api/archive`, { method: "POST", body: JSON.stringify({ ids: [done.id], archived: true }) })).status, 401);
+		const refused = await archive({ ids: [ID], archived: true });
+		assert.equal(refused.status, 400);
+		assert.match(((await refused.json()) as { error: string }).error, /awaiting_plan_approval: it waits for your decision, so it cannot be cleared/);
+		const failed = { ...job, id: "j202611021908ef56", status: "failed" };
+		const parked = { ...job, id: "j202611021909ab78", status: "needs_human", pendingCommands: [{ command: "npm x", reason: "r", role: "worker", round: 1 }] };
+		const review = { ...job, id: "j202611021910cd90", status: "awaiting_push_approval" };
+		for (const j of [failed, parked, review]) writeFileSync(join(home, "jobs", `${j.id}.json`), JSON.stringify(j));
+		for (const j of [parked, review]) assert.equal((await archive({ ids: [j.id], archived: true })).status, 400, `fix round 1 (I3): ${j.status} is never archived`);
+		for (const bad of [{ ids: ["../x"], archived: true }, { ids: [], archived: true }, { ids: [done.id] }, { ids: ["j202611021999zz99"], archived: true }]) assert.equal((await archive(bad)).status, 400, JSON.stringify(bad));
+		assert.deepEqual(await (await archive({ ids: [done.id, failed.id], archived: true })).json(), { archived: [done.id, failed.id] }, "a failed job too (I3)");
+		const jobs = (await (await fetch(`${base}/api/jobs`, { headers: auth })).json()) as { id: string; archived?: boolean }[];
+		assert.deepEqual(jobs.map((j) => [j.id, j.archived ?? false]).sort(), [[ID, false], [done.id, true], [failed.id, true], [parked.id, false], [review.id, false]]);
+		assert.equal(readFileSync(file, "utf8"), before, "the job file is untouched");
+		assert.deepEqual(await (await archive({ ids: [done.id], archived: false })).json(), { archived: [failed.id] });
+		assert.deepEqual(await (await archive({ all: true, archived: false })).json(), { archived: [] }, "Put all back: one small body");
+		for (const bad of [{ all: true, archived: true }, { all: true, archived: false, ids: [done.id] }, { all: 1, archived: false }]) assert.equal((await archive(bad)).status, 400, JSON.stringify(bad));
+		// A job deleted since leaves the list at the next write (M2).
+		writeFileSync(join(home, "panel", "archived.json"), JSON.stringify([done.id, "j202611021999aa11"]));
+		assert.deepEqual(await (await archive({ ids: [failed.id], archived: true })).json(), { archived: [done.id, failed.id] });
+		// A broken file hides nothing and breaks no page (M1); System and the Jobs line say what to do.
+		for (const broken of ["{}", "[\"j2026", ""]) {
+			writeFileSync(join(home, "panel", "archived.json"), broken);
+			const listed = await fetch(`${base}/api/jobs`, { headers: auth });
+			assert.equal(listed.status, 200, JSON.stringify(broken));
+			assert.ok(((await listed.json()) as { archived?: boolean }[]).every((j) => !j.archived));
+			const { checks } = (await (await fetch(`${base}/api/health`, { headers: auth })).json()) as { checks: { id: string; status: string; detail: string }[] };
+			assert.match(checks.find((c) => c.id === "archive")?.detail ?? "", /archived\.json is not a list of job ids: fix or remove it/);
+		}
+		assert.deepEqual(await (await archive({ all: true, archived: false })).json(), { archived: [] }, "Put all back repairs it");
+	});
+
+	test("fix round 2 (N1): an archived failed job that waits for a decision again shows again and counts in Needs you", async () => {
+		const { home, base, auth } = await boot();
+		const failed = { ...job, id: "j202611021908ef56", status: "failed" };
+		const file = join(home, "jobs", `${failed.id}.json`);
+		writeFileSync(file, JSON.stringify(failed));
+		await fetch(`${base}/api/archive`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ ids: [failed.id], archived: true }) });
+		const list = async () => ((await (await fetch(`${base}/api/jobs`, { headers: auth })).json()) as { id: string; archived?: boolean; next: string }[]).find((j) => j.id === failed.id);
+		assert.equal((await list())?.archived, true);
+		writeFileSync(file, JSON.stringify({ ...failed, status: "awaiting_push_approval", verdict: "APPROVE" }));
+		const back = await list();
+		assert.equal(back?.archived, undefined);
+		assert.equal(back?.next, "approve");
+	});
+
+	test("fix round 1 (I1): Clear finished takes 900 jobs and Put back takes MAX_IDS ids in one body; one more is refused", async () => {
+		const { home, base, auth } = await boot();
+		const archive = (body: unknown) => fetch(`${base}/api/archive`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) });
+		const id = (n: number) => `j20261102${String(n).padStart(4, "0")}aa${String(n % 100).padStart(2, "0")}`;
+		const ids = Array.from({ length: 900 }, (_, n) => id(n));
+		for (const i of ids) writeFileSync(join(home, "jobs", `${i}.json`), JSON.stringify({ ...job, id: i, status: "done" }));
+		const cleared = await archive({ ids, archived: true });
+		assert.equal(cleared.status, 200, "900 ids are over the default 16 KB body");
+		assert.equal(((await cleared.json()) as { archived: string[] }).archived.length, 900);
+		const max = Array.from({ length: 2000 }, (_, n) => id(n));
+		assert.ok(JSON.stringify({ ids: max, archived: false }).length <= ARCHIVE_BODY_MAX);
+		const back = await archive({ ids: max, archived: false });
+		assert.equal(back.status, 200);
+		assert.deepEqual(await back.json(), { archived: [] });
+		assert.equal((await archive({ ids: [...max, id(2000)], archived: false })).status, 400, "MAX_IDS + 1");
 	});
 
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
