@@ -13,7 +13,7 @@ import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
 import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
-import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
+import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, sandboxCfgOf, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
 import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
@@ -145,15 +145,16 @@ function originalSide(j: Job): BenchSide {
  */
 export function testsWhere(job: Job): "host" | "sandbox" | undefined {
 	if (!testsLocally(job)) return undefined;
-	return job.sandboxCfg ? "sandbox" : "host";
+	return sandboxCfgOf(job) ? "sandbox" : "host";
 }
 
 /** A new job record for the replay's prompts: the task and what crew read at the job's start, none of the person's later answers. */
 function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, tests: boolean): Job {
+	const box = sandboxCfgOf(j);
 	return {
 		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base,
 		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
-		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(j.sandboxCfg ? { sandboxCfg: j.sandboxCfg } : {}), ...(j.sandboxFrom ? { sandboxFrom: j.sandboxFrom } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
+		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(box ? { sandboxCfg: box } : {}), ...(j.sandboxFrom ? { sandboxFrom: j.sandboxFrom } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
 	};
 }
 
@@ -218,7 +219,7 @@ export class Bench {
 		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, engine: job.engine ?? this.engineName, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
 		run.jobs.push(r);
 		const engine = await this.engineFor(job);
-		const sandbox = job.sandboxCfg; // the job's own decision: in its container, or on the host
+		const sandbox = sandboxCfgOf(job); // the job's own decision: in its container, or on the host
 		const noBox = sandbox ? await whyNoSandbox(engine, jobRepo(job), this.docker) : undefined;
 		if (noBox) return void (r.notComparable = `not comparable: no sandbox (${noBox})`); // before any step: nothing spent
 		const name = `${run.id}-${job.id}`;
@@ -243,12 +244,13 @@ export class Bench {
 			// The step's lists as the job flow builds them (#245): the replay's own sandbox state decides, so a host replay, or a sandbox with a network, gets no allowed list.
 			const view: Job = { ...t, ...(sandbox ? { sandbox: box.id } : {}) };
 			const allowed = allowedFor(view);
-			const granted = [...(allowed ? (job.repoCommands ?? []) : []), ...precedentsFor(home, job, await envReaderFor(cwd), inSandboxNoNetwork(view)).granted]; // sandbox grants with no network only (N3)
+			const repoScripts = allowed ? (job.repoCommands ?? []) : [];
+			const granted = [...repoScripts, ...precedentsFor(home, job, await envReaderFor(cwd), inSandboxNoNetwork(view)).granted]; // sandbox grants with no network only (N3)
 			const tier2 = settingsTier2Globs(repo, home);
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {
 					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
-					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
+					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(repoScripts.length ? { scriptShell: true } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
 				}, sandbox);
 				r.bench.cost += res.cost;
 				run.costTotal = spent(run);
