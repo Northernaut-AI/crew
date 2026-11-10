@@ -223,6 +223,7 @@ try {
 				refusedSave = true;
 				await page.click("[data-save-settings]");
 				await page.getByText("variable", { exact: false }).first().waitFor({ timeout: 10_000 });
+				await page.evaluate(() => new Promise((r) => setTimeout(r, 100))); // one more round trip: the 400's console event can arrive after the error text is drawn
 				refusedSave = false;
 				await page.fill("#s-allowed", "");
 			});
