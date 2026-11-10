@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import type { ClassifierOptions } from "@earendil-works/pi-ai";
 import { defaultPiCommand } from "../engine.ts";
 import type { StepResult } from "../types.ts";
@@ -65,11 +67,20 @@ export async function askJev(classify: Classify, command: string, timeoutMs = JE
 /** Pi's output for `pi auth print-api-key`, or why there is none. Runs Pi with no shell (a `.cmd` through cmd.exe, as PiEngine runs it). */
 export type RunPi = (command: string, args: string[]) => Promise<{ code: number | null; out: string } | { error: string }>;
 
-/** Pi's command line with no shell: a `.cmd` through cmd.exe, every argument quoted, as PiEngine runs it. */
-const piSpawn = (command: string, args: string[]): [string, string[], { windowsHide: true; windowsVerbatimArguments: boolean; stdio: ["ignore", "pipe", "ignore"] }] => {
+/** Where the key lookups run (#253): never crew's working folder or a job checkout, where a `pi.cmd` or `pi` could have been planted. */
+export const trustedCwd = (env: NodeJS.ProcessEnv = process.env): string => (env.CREW_HOME && existsSync(env.CREW_HOME) ? env.CREW_HOME : homedir());
+
+type PiSpawnOptions = { windowsHide: true; windowsVerbatimArguments: boolean; stdio: ["ignore", "pipe", "ignore"]; cwd: string; env: NodeJS.ProcessEnv };
+
+/**
+ * Pi's command line with no shell: a `.cmd` through cmd.exe, every argument quoted, as PiEngine runs it. Runs in `trustedCwd`, and on
+ * Windows cmd.exe does not look for the program in that folder first (NoDefaultCurrentDirectoryInExePath). PATH is crew's own `env`.
+ */
+export const piSpawn = (command: string, args: string[], env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): [string, string[], PiSpawnOptions] => {
 	const isCmd = command.toLowerCase().endsWith(".cmd");
 	const line = [command, ...args].map((a) => `"${a}"`).join(" ");
-	return [isCmd ? "cmd.exe" : command, isCmd ? ["/d", "/s", "/c", `"${line}"`] : args, { windowsHide: true, windowsVerbatimArguments: isCmd, stdio: ["ignore", "pipe", "ignore"] }];
+	const spawnEnv = platform === "win32" ? { ...env, NoDefaultCurrentDirectoryInExePath: "1" } : env;
+	return [isCmd ? "cmd.exe" : command, isCmd ? ["/d", "/s", "/c", `"${line}"`] : args, { windowsHide: true, windowsVerbatimArguments: isCmd, stdio: ["ignore", "pipe", "ignore"], cwd: trustedCwd(env), env: spawnEnv }];
 };
 
 const runPi: RunPi = (command, args) => new Promise((resolve) => {
@@ -159,8 +170,8 @@ export function hasJevKey(env: NodeJS.ProcessEnv = process.env, timeoutMs = JEV_
 /** One `pi auth check` through `command`: ready, or not (no Pi, cut off, an older Pi, no JSON). */
 function piReady(command: string, env: NodeJS.ProcessEnv, timeoutMs: number): boolean {
 	if (/["%!^&|<>]/.test(command)) return false;
-	const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json", "--no-refresh"]);
-	const r = spawnSync(cmd, args, { ...opts, env, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
+	const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json", "--no-refresh"], env);
+	const r = spawnSync(cmd, args, { ...opts, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
 	try {
 		return r.status === 0 && JSON.parse(r.stdout).status === "ready";
 	} catch {

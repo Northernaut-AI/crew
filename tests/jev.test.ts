@@ -9,7 +9,7 @@ import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
 import { gateDecision, grantableAsk, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, needsJev } from "../src/engines/durable-gate.ts";
 import { MAX_READ_CHARS, readsEnv } from "../src/engines/env-readers.ts";
-import { askJev, type Classify, hasJevKey, hasWrapper, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, type RunPi, withJevNote } from "../src/engines/jev.ts";
+import { askJev, type Classify, hasJevKey, hasWrapper, jevAccess, jevClassifier, jevKey, jevQuestion, knownJevKey, PI_RETRY_MS, piSpawn, type RunPi, trustedCwd, withJevNote } from "../src/engines/jev.ts";
 import { brokerNote, JEV_ACCEPT_MS, JEV_CONNECTIONS, JEV_IN_FLIGHT, JEV_MAX_REQUESTS, jevChannelPath, MAX_JEV_REQUEST, startJevBroker, stepBroker } from "../src/engines/jev-broker.ts";
 import { CREW_ALWAYS_TIER2 } from "../src/tier2-lists.ts";
 import * as rules from "./fixtures/gate-rules.ts";
@@ -127,7 +127,10 @@ describe("Jev's key (#205)", () => {
 		assert.match(JSON.stringify(await jevKey({ CREW_PI: "pi-gone" }, async () => ({ error: "ENOENT" }))), /no TYPESAFE_API_KEY, and `pi-gone auth print-api-key --provider typesafe` did not run \(ENOENT\)/);
 		const unsafe = JSON.stringify(await jevKey({ CREW_PI: 'pi"&calc' }, async () => ({ code: 1, out: "" })));
 		assert.match(unsafe, /unsafe CREW_PI path/);
-		assert.deepEqual(await jevKey({ CREW_PI: 'pi"&calc2' }, ok), { key: KEY, from: "Pi's login" }, "an unsafe command is never run, plain pi is");
+		const asked: string[] = [];
+		const record: RunPi = async (c, a) => ok(c, a).finally(() => asked.push(c));
+		assert.deepEqual(await jevKey({ CREW_PI: 'pi"&calc2' }, record), { key: KEY, from: "Pi's login" });
+		assert.deepEqual(asked, [defaultPiCommand()], "an unsafe command is never run, plain pi is");
 	});
 
 	test("from a fake CREW_PI script, as crew runs Pi", async () => {
@@ -194,13 +197,14 @@ describe("a CREW_PI wrapper that prepends flags (#253)", () => {
 			const r = await jevKey({ CREW_PI: w.file });
 			assert.ok("reason" in r && /exited 2/.test(r.reason) && /plain `\S+` failed too: .*exited 1/.test(r.reason), JSON.stringify(r));
 			assert.equal(plain().length, 1);
+			assert.ok(!JSON.stringify(r).includes(KEY), "the key is never in a reason");
 			assert.equal(hasJevKey({ ...process.env, CREW_PI: w.file }), false);
 			const was = process.env.CREW_PI;
 			process.env.CREW_PI = w.file;
 			try {
 				const job = bareJob();
 				warnUnchecked(job, undefined, true);
-				assert.match(job.gateWarning ?? "", /no Jev key .* every command it cannot check will park the job at needs_human .*crew also tried plain `\S+`, so the login itself is missing\)/);
+				assert.match(job.gateWarning ?? "", /no Jev key .* every command it cannot check will park the job at needs_human .*crew also tried plain `\S+` and it failed too: no Typesafe login there, Pi not on PATH, or a timeout\)/);
 			} finally {
 				process.env.CREW_PI = was;
 			}
@@ -211,6 +215,10 @@ describe("a CREW_PI wrapper that prepends flags (#253)", () => {
 		assert.equal(hasWrapper({}), false);
 		assert.equal(hasWrapper({ CREW_PI: defaultPiCommand() }), false);
 		assert.equal(hasWrapper({ CREW_PI: "my-pi" }), true);
+		await withPlainPi(false, (plain) => {
+			assert.equal(hasJevKey({ ...process.env, CREW_PI: defaultPiCommand() }), false);
+			assert.equal(plain().length, 1, "hasJevKey with CREW_PI equal to the default spawns once");
+		});
 		let runs = 0;
 		const failing: RunPi = async () => (runs++, { code: 1, out: "" });
 		await jevKey({ CREW_PI: defaultPiCommand() }, failing);
@@ -226,6 +234,38 @@ describe("a CREW_PI wrapper that prepends flags (#253)", () => {
 		} finally {
 			process.env.CREW_PI = was;
 		}
+	});
+});
+
+describe("the key lookups run in a trusted folder (#253)", () => {
+	test("the spawn options carry the trusted cwd, and on win32 NoDefaultCurrentDirectoryInExePath", () => {
+		const home = tempDir("crew-home-", tmp);
+		assert.equal(trustedCwd({ CREW_HOME: home }), home);
+		assert.notEqual(trustedCwd({ CREW_HOME: join(home, "gone") }), process.cwd(), "a missing CREW_HOME: the home folder");
+		const [, , opts] = piSpawn("pi.cmd", ["auth"], { CREW_HOME: home, PATH: "p" }, "win32");
+		assert.equal(opts.cwd, home);
+		assert.equal(opts.env.NoDefaultCurrentDirectoryInExePath, "1");
+		assert.equal(opts.env.PATH, "p");
+		assert.equal(piSpawn("pi", ["auth"], { CREW_HOME: home }, "linux")[2].env.NoDefaultCurrentDirectoryInExePath, undefined);
+	});
+
+	test("a pi planted in the process's working folder is not run by either lookup", async () => {
+		const planted = tempDir("planted-", tmp);
+		const log = join(planted, "ran.log");
+		const js = `require("node:fs").appendFileSync(${JSON.stringify(log)}, "x"); console.log("ts-planted-KEY");\n`;
+		writeFileSync(join(planted, "pi.cjs"), js);
+		writeFileSync(join(planted, "pi.cmd"), `@"${process.execPath}" "${join(planted, "pi.cjs")}" %*\r\n`);
+		writeFileSync(join(planted, "pi"), `#!${process.execPath}\n${js}`, { mode: 0o755 });
+		const before = process.cwd();
+		process.chdir(planted);
+		try {
+			const r = await jevKey({ CREW_PI: join(planted, "no-wrapper-here") });
+			assert.ok("reason" in r || r.key !== "ts-planted-KEY", "the planted pi's key is not taken");
+			assert.equal(hasJevKey({ ...process.env, CREW_PI: join(planted, "no-wrapper-here2") }), false);
+		} finally {
+			process.chdir(before);
+		}
+		assert.equal(existsSync(log), false, "the planted pi never ran");
 	});
 });
 
