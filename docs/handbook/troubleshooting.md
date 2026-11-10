@@ -78,6 +78,7 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | --- | --- |
 | `Job ... is <status>; nothing to approve` | Check the status. Use `crew resume` for `failed`. |
 | `No job ...` | Check the id with `crew status`. |
+| `Job ... is being run by another crew process (pid ...)` | Another crew process holds the job's lock and touches it every 5 s (without a pid: its lock file is being written). Wait for it, or `crew reject <job>` to stop it. A lock nobody touched for 30 s (a crash) is taken over at once; one that never got written, after 2 s. Known limit: on a network share whose clock is more than 2 s off, that 2 s rule can take over a lock still being written. |
 | `nothing to resume` | No job is unfinished. To continue an over-budget job, name it. |
 
 ## Board

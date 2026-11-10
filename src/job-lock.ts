@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -27,15 +27,88 @@ const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`
 const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
 const undenyFile = (dir: string, id: string) => join(dir, `${safeId(id)}.undeny`);
 
+/**
+ * A lock file that does not parse is being written by its taker (only with the `wx` fallback of `createWhole`) while it is younger than this.
+ * shortcut: the age is the file's mtime against this machine's clock; on a network share with a clock more than 2 s off, or a write that
+ * stalls past 2 s, a lock still being written counts as stale (review M2). Upgrade: judge it by this process's own clock across two looks.
+ */
+const PARTIAL_MS = 2_000;
+
+/**
+ * What the lock file says: no file (`gone`), a lock nobody holds (`stale`: not touched for 30 s, or one that still does not parse after
+ * 2 s), or the pid of the process that holds it (-1 if unknown). A read error that is not "no file" counts as held.
+ */
+function lockState(dir: string, id: string): "gone" | "stale" | number {
+	const file = lockFile(dir, id);
+	let ageMs = 0;
+	try {
+		ageMs = Date.now() - statSync(file).mtimeMs;
+		if (ageMs >= FRESH_MS) return "stale";
+		const pid = Number(JSON.parse(readFileSync(file, "utf8")).pid);
+		return Number.isInteger(pid) && pid > 0 ? pid : -1;
+	} catch (e) {
+		const code = (e as NodeJS.ErrnoException).code;
+		if (code === "ENOENT") return "gone";
+		return code === undefined && ageMs >= PARTIAL_MS ? "stale" : -1; // no code: it did not parse
+	}
+}
+
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {
 	if (held.has(id)) return undefined;
+	const state = lockState(dir, id);
+	return typeof state === "number" ? state : undefined;
+}
+
+/** A temporary lock file left by a crash this long ago is removed at the next take of that lock (its writer would be done by then). */
+const TEMP_LEFT_MS = 60_000;
+const tempOf = (file: string) => `${file}.${randomUUID()}.tmp`;
+
+/** Best effort: a temporary file that cannot be removed now (Windows: open in an indexer or a virus scan) is harmless, as no lister reads it. */
+const dropTemp = (tmp: string): void => {
 	try {
-		if (Date.now() - statSync(lockFile(dir, id)).mtimeMs >= FRESH_MS) return undefined;
-		const pid = Number(JSON.parse(readFileSync(lockFile(dir, id), "utf8")).pid);
-		return Number.isInteger(pid) && pid > 0 ? pid : -1;
-	} catch (e) {
-		return (e as NodeJS.ErrnoException).code === "ENOENT" ? undefined : -1; // half written: being taken right now
+		rmSync(tmp, { force: true });
+	} catch {
+		// left for the sweep at a later take (sweepTemps)
+	}
+};
+
+/** Removes this lock's temporary files that a crash left more than a minute ago. Best effort, as `dropTemp`. */
+function sweepTemps(dir: string, id: string): void {
+	try {
+		for (const name of readdirSync(dir)) {
+			if (!name.startsWith(`${id}.lock.`) || !name.endsWith(".tmp")) continue;
+			try {
+				if (Date.now() - statSync(join(dir, name)).mtimeMs >= TEMP_LEFT_MS) dropTemp(join(dir, name));
+			} catch {
+				// gone meanwhile
+			}
+		}
+	} catch {
+		// the folder cannot be listed now: the next take tries again
+	}
+}
+
+/**
+ * Creates `file` holding `data` only if no such file exists (EEXIST), and never half written (#239): the data goes to a temporary file of
+ * its own, which is linked into place in one step. Where the file system has no hard links (FAT, some network shares), the old exclusive
+ * create, whose short half-written moment `lockState` counts as held. Only the link (or that create) decides: removing the temporary file is
+ * best effort, so it never turns a lock taken into an error nor hides EEXIST (review I1).
+ */
+function createWhole(file: string, data: string): void {
+	const tmp = tempOf(file);
+	try {
+		writeFileSync(tmp, data, { flag: "wx" });
+		try {
+			linkSync(tmp, file);
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code === "EEXIST") throw e;
+			// shortcut: every other link error falls back, also a passing EPERM on NTFS, which opens the short half-written moment again
+			// (the 2 s rule covers it; review M5). Upgrade: fall back only on ENOTSUP, ENOSYS, EPERM, EXDEV and EISDIR, and retry the rest.
+			writeFileSync(file, data, { flag: "wx" });
+		}
+	} finally {
+		dropTemp(tmp); // also a temporary file that a failed write (ENOSPC, EIO) left half written
 	}
 }
 
@@ -62,7 +135,11 @@ function takeOverStale(dir: string, id: string, token: string): void {
 		return;
 	}
 	try {
-		if (lockHolder(dir, id) === undefined) rmSync(lockFile(dir, id), { force: true });
+		// Only a stale one: "gone" removes nothing, as a lock another process created since this one looked would go (#239).
+		// shortcut: between this look and the remove, a holder paused 30 s or more can come back and beat, or let go so a third process links a
+		// new lock; that live lock goes (review M1; the spending path has the stillHeld fence). Upgrade: rename the stale lock aside, read its
+		// token again, and link it back if it is not the stale one.
+		if (lockState(dir, id) === "stale") rmSync(lockFile(dir, id), { force: true });
 	} finally {
 		try {
 			if (readFileSync(marker, "utf8") === token) rmSync(marker, { force: true });
@@ -76,7 +153,8 @@ function take(dir: string, id: string, token: string): void {
 	const file = lockFile(dir, id);
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
-			writeFileSync(file, JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }), { flag: "wx" });
+			createWhole(file, JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }));
+			sweepTemps(dir, id);
 			return;
 		} catch (e) {
 			if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
