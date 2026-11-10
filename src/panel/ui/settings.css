@@ -75,7 +75,10 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings [data-part] { display: none; }
 #view[data-sec="home"] [data-part~="home"], #view[data-sec="approvals"] [data-part~="approvals"], #view[data-sec="answers"] [data-part~="answers"],
 #view[data-sec="issues"] [data-part~="issues"], #view[data-sec="models"] [data-part~="models"], #view[data-sec="spend"] [data-part~="spend"],
-#view[data-sec="tier2"] [data-part~="tier2"], #view[data-sec="rules"] [data-part~="rules"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
+#view[data-sec="tier2"] [data-part~="tier2"], #view[data-sec="rules"] [data-part~="rules"], #view[data-sec="house-rules"] [data-part~="house-rules"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
+.rules-parts { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+.rules-part { margin: 0.6rem 0; overflow-wrap: anywhere; }
+.rules-part pre { max-height: 14rem; }
 .settings h3 { margin: 1.25rem 0 0; font-size: 1rem; }
 .settings [data-part] > .group:first-child, .settings [data-part] > h3:first-child { margin-top: 1rem; }
 .set-list { list-style: none; margin: 1rem 0 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

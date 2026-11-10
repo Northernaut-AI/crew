@@ -441,6 +441,7 @@ The tab changes `<CREW_HOME>/settings.json`. See [settings.json](configuration.m
 | **Spending cap** | `#settings/spend` | The cap and the spend in its window |
 | **Tier 2 files** | `#settings/tier2` | The Tier 2 choice, and how many paths you set |
 | **Rules** | `#settings/rules` | Whether crew asks for everything or only for your list, and how many commands you allow |
+| **House rules** | `#settings/house-rules` | Whether you set rules, and for which scope |
 | **Your earlier answers** | `#settings/earlier` | How many answers crew keeps |
 | **Health** | `#system` | Opens [System](#system-tab) |
 | **Tools** | `#tools` | Opens [Tools](#tools) |
@@ -534,6 +535,18 @@ What crew and the permission gate ask you for, refuse or allow (#278, #273; `doc
 | Ask me for | The names crew asks for in list mode (Tier 2 files, files that change how crew or your tools run, deleted files, secrets, the plan, the push, the merge) and a box for command patterns, one on each line. |
 
 A job started in the list mode shows **Approvals** in its details, and each park it makes says which entry caused it. The New job form has an **Approvals** choice for one job.
+
+### House rules
+
+Your own rules, added to every step after the repo's `AGENTS.md` (#272, ADR 0030; the setting is [`houseRules`](configuration.md#house-rules)). **Applies to** chooses the scope: **All folders**, or one folder, whose own set replaces the global one there.
+
+| Part | What it does |
+| --- | --- |
+| Text box | The rules, with a count of characters and the limit (8,000). A longer text is not sent. A note next to it says the text goes to the model provider: put no key, token or password in it. |
+| **Save for all folders** or **Save for this folder only** | Saves the box for the scope on screen, with its own button: **Save changes** never sends the rules. An empty box saved for a folder turns your rules off there; for all folders it removes them. |
+| **Remove the override** | Only for a folder that has its own set: the folder uses the rules for all folders again. |
+| **Import CLAUDE.md** | Copies the text of `~/.claude/CLAUDE.md` into the box, once. Crew reads that one file only when you tap the button, never a path from the page, with the same size limit, and refuses a link that leaves `~/.claude`. It saves nothing: review and trim the text, then save. |
+| **Rules this folder's job will use** | A fold that shows what is saved, in the order crew gives it: the order note, your rules (all folders or the folder's own, with the source and size), and the repo's `AGENTS.md` (its path and size). The `AGENTS.md` is read only for a folder crew has a job or settings for, at most 64 KiB, never through a link that leaves the folder, and shown as plain text. |
 
 ### Your earlier answers
 

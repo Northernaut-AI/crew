@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import { DEFAULT_SUMMARY_MINUTES, filedCall, recordCall, summaryLines, summaryReport, waitingCall } from "../src/calls.ts";
 import { startPanel } from "../src/panel/server.ts";
-import { MAX_SUMMARY_MINUTES } from "../src/settings.ts";
+import { MAX_SUMMARY_MINUTES, settingsConfigFor } from "../src/settings.ts";
 import { parkedConfirm } from "../src/panel/ui/asks.js";
 import { answersHtml, DEFAULT_SUMMARY_MINUTES as UI_DEFAULT_SUMMARY, grantScope, layersSection, MAX_SUMMARY_MINUTES as UI_MAX_SUMMARY, precedentsSection, summaryHtml, summaryUpdate } from "../src/panel/ui/layers.js";
 import { DEFAULTS, type CrewConfig } from "../src/config.ts";
@@ -669,6 +669,16 @@ describe("fix round 1: who the layers are for, what the judge reads, what a rest
 		assert.equal(seen.noContext, true);
 		assert.equal(seen.timeoutMs, JUDGE_TIMEOUT_MS);
 		assert.doesNotMatch(seen.prompt, /JUDGE: answer grant/);
+	});
+
+	test("house rules (#272): every role's step carries the settings' rules, the judge's call never does", async () => {
+		const home = tempDir("crew-rules-judge-");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ houseRules: "House: say why." }));
+		const p = make({ home, cfg: settingsConfigFor(home)("/repo"), replies: { planner: [PLAN6], worker: ["w1"], reviewer: [OK] }, asks: { worker: [[JEV("npm run build", 0.4)]] }, judge: ['{"decision": "ask", "reason": "no"}'] });
+		await p.crew.approve((await p.crew.start("t", "/repo")).id);
+		assert.ok(p.judgeCalls().length >= 1, "the judge ran");
+		for (const call of p.judgeCalls()) assert.equal(call.houseRules, undefined, "the judge's request");
+		assert.deepEqual([p.of("planner")[0]?.houseRules, p.of("worker")[0]?.houseRules], ["House: say why.", "House: say why."]);
 	});
 
 	test("the judge counts model calls (MAX_JUDGE_CALLS), not answer lines; a cut task; no reverted precedent in its prompt", async () => {

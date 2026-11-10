@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { houseRulesBlock } from "./house-rules.ts";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { removeOnExit } from "./exit-cleanup.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
@@ -130,12 +131,21 @@ export class PiEngine implements Engine {
 		// #186 fix round 2 (N1): the container writes this folder, so Pi must not load its .pi settings, extensions, skills, prompts or mcp.json on the host.
 		if (req.sandbox) args.push("--no-approve");
 		args.push(...extensionArgs());
+		const rules = req.noContext ? undefined : houseRulesBlock(req.houseRules); // never for the judge (#208, #272)
+		const rulesDir = rules === undefined ? undefined : houseRulesDir(rules);
+		if (rulesDir) {
+			if (!SAFE_PATH.test(rulesDir)) {
+				rmSync(rulesDir, { recursive: true, force: true });
+				return Promise.reject(new Error(`Refusing unsafe house rules path: ${rulesDir}`));
+			}
+			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
+		}
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
 		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.
 		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
 		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
-		return new Promise((resolve, reject) => {
+		return new Promise<StepResult>((resolve, reject) => {
 			const child = this.spawnPi(cmd, cmdArgs, {
 				cwd: req.cwd,
 				windowsHide: true,
@@ -180,12 +190,20 @@ export class PiEngine implements Engine {
 				if (!isClosedPipe(e)) fail(e);
 			});
 			child.stdin.end(req.prompt);
-		});
+		}).finally(() => rulesDir && rmSync(rulesDir, { recursive: true, force: true }));
 	}
 }
 
 /** A write to a Pi that already exited: EPIPE, or on Windows often EOF or ECONNRESET (#82). The exit code says why, so this is no error of its own. */
 export const isClosedPipe = (e: NodeJS.ErrnoException): boolean => e.code === "EPIPE" || e.code === "EOF" || e.code === "ECONNRESET";
+
+const HOUSE_RULES_FILE = "house-rules.md";
+/** A new folder with the rules block in a file (Pi's `--append-system-prompt` takes a file's contents). Only crew can write it (mode 0700 folder); the step removes it when it ends, before it returns. */
+function houseRulesDir(block: string): string {
+	const dir = mkdtempSync(join(tmpdir(), "crew-house-rules-"));
+	writeFileSync(join(dir, HOUSE_RULES_FILE), block, { mode: 0o600 });
+	return dir;
+}
 
 let emptyGhConfig: string | undefined;
 /** A new empty folder; a read-only temp folder gets a path that does not exist, which gh reads as empty too. */

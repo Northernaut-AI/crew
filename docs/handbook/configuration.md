@@ -55,6 +55,8 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `repos.<folder>.allowedCommands`, `repos.<folder>.approvals`, `repos.<folder>.askOnly` | the global value | The three keys for one folder, as above. |
 | `summaryMinutes` | `60` | Calls that can wait (a push approval of an approving review with no Tier 2 or protected-file note, a finished job, filed issues, a judge's grant, an automatic answer that worked) go into one summary every this many minutes, a whole number from 1 to 1440 (#182). Crew has no channel beyond the panel and `crew status`: the summary is an entry on the panel's Jobs page and a section of `crew status`, and the panel's waiting count leaves out a push approval until its summary is due. Every other stop shows at once. `0`: no summary, each call at once, as before. The panel can change it. |
 | `engine` | `pi` | The agent engine for new local and board jobs (#195): `pi` (northernaut-pi) or `claude` ([Claude Code engine](#claude-code-engine) for `anthropic/*` steps, Pi for the rest). Saved on the job (`engine`), so every later step keeps it: `crew approve`, `crew resume`, and a `crew board` or list run that goes on after you change this setting (a new job there starts on the new engine). `crew run --engine` and `CREW_ENGINE` beat it; the New job sheet's **Default** sends no engine. CI jobs and `crew improve` ignore it. Never read from `.crew.json`. The panel can change it (**Agent engine**); saving `pi` removes the key from the file. |
+| `houseRules` | none | Your own rules, as text, for all folders (#272, ADR 0030): crew adds them to every step after the repo's `AGENTS.md`. At most 8,000 characters; a longer text is refused. Never read from `.crew.json`: a worker can write that file, so crew drops the key there. The panel sets it (**House rules**). See [House rules](#house-rules). |
+| `repos.<folder>.houseRules` | the global value | The rules for one folder. They replace the global text there; an empty text means no user rules in that folder. The panel sets it when **Applies to** names the folder. |
 | `claude.skills`, `claude.pluginDirs`, `claude.skillDirs` | none | Your own skills for Claude Code steps (#195, ADR 0021). `skills` is the allowlist, namespaced only: `<plugin>:<skill>` is `skills/<skill>` of the plugin folder in `pluginDirs` with that name (its `.claude-plugin/plugin.json` `name`, else its folder's; letters, digits, `-` and `_`; not `crew-roles` or `user`), and `user:<skill>` is `<skill>` in exactly one of the `skillDirs` folders and `~/.claude/skills`. A bare name such as `"review"` is refused, since a repo's own `.claude/skills/review` could take its place. `pluginDirs` and `skillDirs` are absolute local paths, none that is or holds `~/.claude` (your login is there: name `~/.claude/skills` or a plugin folder inside it instead). Crew never passes these folders to Claude Code and never reads your `enabledPlugins`: at each step it copies only the allowlisted skill folders into its own `crew-roles` plugin, as `crew-roles:<plugin>__<skill>`, checks the copy and deletes it when the step ends (see **What a step gets**). Example: `"claude": { "pluginDirs": ["/opt/claude-plugins/review-kit"], "skills": ["review-kit:review", "user:commit-style"] }`. Hand-edited only: the panel cannot change `claude`. |
 
 ### When a plan touches Tier 2
@@ -144,6 +146,20 @@ In rows 2 to 4, a role can have a fallback: a second model for when its model ca
 | Cost | Each attempt counts against the job's cap and the spending cap for all jobs. See [What counts as cost](budget.md#what-counts-as-cost). |
 
 The panel's Settings tab has a fallback model and reasoning under each role. See `docs/adr/0015-fallback-models.md`.
+
+### House rules
+
+`houseRules` is text that crew adds to the instructions of every step, after the repo's `AGENTS.md` (#272, ADR 0030). Use it for your standing rules: commit style, test habits, language. It goes to the model provider with each step, as `AGENTS.md` does: put no API key, token or password in it. The judge that answers before a person is asked (ADR 0023) gets no rules, and no step gets rules from `.crew.json`.
+
+| Engine | Where the rules go |
+| --- | --- |
+| Pi (default) | A file that crew writes for the step and names with Pi's `--append-system-prompt`: the system prompt, where Pi also puts `AGENTS.md`. The text never reaches the command line. The file is removed when the step ends. |
+| Pi Durable | Its own prompt section after `agents_md`. |
+| Claude Code | Lines in the step's system prompt (`system.md`), after the `AGENTS.md` line. |
+
+The block says in one sentence which rule wins: "If two rules conflict, follow the one that comes first in this order: crew's gate and Tier 2 rules, then the repo's AGENTS.md, then the user's house rules." The rules are text only. They cannot widen the permission gate, the allowed commands, the Tier 2 list or an approval. Crew does not look for contradictions between your rules and the repo's.
+
+A folder's `repos.<folder>.houseRules` replaces the global text for that folder only; an empty text there turns your rules off for it. The folder key matches as the other per-folder settings do.
 
 ### Run without approval
 

@@ -274,6 +274,46 @@ try {
 					rmSync(settingsFile, { force: true });
 				}
 			});
+			// #272: House rules. Save for all folders, Import copies ~/.claude/CLAUDE.md into the box and saves nothing, a folder's own set and its
+			// Remove, and the effective view shows the repo's AGENTS.md as text: an <img> in it must not become an element (check() fails on one).
+			await visit("settings-house-rules", async () => {
+				const userClaude = join(user, ".claude");
+				mkdirSync(userClaude, { recursive: true });
+				writeFileSync(join(userClaude, "CLAUDE.md"), "Imported: write tests first.");
+				writeFileSync(join(repo, "AGENTS.md"), `Repo rules <img src="x" onerror="window.__xss=1"> and <b>bold</b>`);
+				const saved = () => (existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {});
+				try {
+					await go("jobs");
+					await go("settings/house-rules");
+					await page.fill("#hr-text", "Say why in commits.");
+					if (!/^19 of 8000 characters$/.test((await page.locator("#hr-count").textContent()).trim())) throw new Error(`the count says: ${await page.locator("#hr-count").textContent()}`);
+					await page.click("[data-hr-save]");
+					await page.getByText("Saved for all folders.").waitFor({ timeout: 10_000 });
+					if (saved().houseRules !== "Say why in commits.") throw new Error(`settings.json after the save: ${JSON.stringify(saved())}`);
+					await page.waitForFunction(() => document.querySelector("#hr-text")?.value === "Say why in commits.", null, { timeout: 10_000 });
+					await page.click("[data-hr-import]");
+					await page.waitForFunction(() => document.querySelector("#hr-text")?.value === "Imported: write tests first.", null, { timeout: 10_000 });
+					if (saved().houseRules !== "Say why in commits.") throw new Error("Import saved something");
+					await page.selectOption("#s-scope", repo);
+					await page.waitForFunction(() => document.querySelector("[data-hr-save]")?.textContent.includes("this folder only"), null, { timeout: 10_000 });
+					await page.fill("#hr-text", "Folder: no commits to main.");
+					await page.click("[data-hr-save]");
+					await page.getByText("Saved for this folder only.").waitFor({ timeout: 10_000 });
+					if (saved().repos?.[repo]?.houseRules !== "Folder: no commits to main.") throw new Error(`the folder's set: ${JSON.stringify(saved().repos)}`);
+					await page.locator("#hr-effective summary").click();
+					const view = await page.locator("#hr-effective").innerText();
+					if (!view.includes("Folder: no commits to main.") || !view.includes("Repo rules <img src=\"x\"") || !view.includes("<b>bold</b>")) throw new Error(`the effective view shows: ${view.slice(0, 300)}`);
+					await page.click("[data-hr-remove]");
+					await page.getByText("Override removed.").waitFor({ timeout: 10_000 });
+					if (saved().repos?.[repo]?.houseRules !== undefined) throw new Error("Remove the override left the folder's set");
+					await page.selectOption("#s-scope", ""); // Applies to is kept in the page's state: the next steps start from All folders
+					await page.waitForFunction(() => document.querySelector("[data-hr-save]")?.textContent.includes("all folders"), null, { timeout: 10_000 });
+				} finally {
+					rmSync(settingsFile, { force: true });
+					rmSync(join(repo, "AGENTS.md"), { force: true });
+					rmSync(join(userClaude, "CLAUDE.md"), { force: true });
+				}
+			});
 			// I1 and I2: a change you did not save is marked, named next to Save changes, and kept through a data change and a section change.
 			const doneFile = join(home, "jobs", `${JOBS.done[0]}.json`);
 			const doneJob = readFileSync(doneFile, "utf8");
