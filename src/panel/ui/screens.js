@@ -283,10 +283,13 @@ async function improveScreen() {
 	</div>`;
 }
 
+/** What a person must fix first: failed checks, then warnings, then the rest, each in the server's order (#228). */
+const CHECK_ORDER = { fail: 0, warn: 1, ok: 2 };
+
 async function systemScreen() {
 	const s = await api("/api/system");
 	return `<div class="stack"><h2 style="margin-top:0">Connections</h2>
-		<div class="grid">${s.checks.map((c) => `<div class="card plain"><div><span class="dot ${c.status}" aria-hidden="true"></span><b>${esc(c.name)}</b> <span class="muted">${esc(c.status)}</span></div><div class="meta">${esc(c.detail)}</div>${c.hint ? `<p class="muted">Fix: ${esc(c.hint)}</p>` : ""}</div>`).join("")}</div>
+		<div class="grid">${[...s.checks].sort((a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status]).map((c) => `<div class="card plain"><div><span class="dot ${c.status}" aria-hidden="true"></span><b>${esc(c.name)}</b> <span class="muted">${esc(c.status)}</span></div><div class="meta">${esc(c.detail)}</div>${c.hint ? `<p class="muted">Fix: ${esc(c.hint)}</p>` : ""}</div>`).join("")}</div>
 		<h2>northernaut-pi</h2>
 		<p class="muted">Branch: ${esc(s.branches.current ?? "unknown")}</p>
 		${s.branches.improve.length ? `<p>Waiting for review:</p>${s.branches.improve.map((b) => `<div class="cmd"><code>${esc(b)}</code></div>`).join("")}` : `<p class="muted">No improve/* branches.</p>`}

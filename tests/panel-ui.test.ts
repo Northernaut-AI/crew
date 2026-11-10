@@ -396,6 +396,15 @@ describe("panel UI files", () => {
 		assert.match(jobs, /Every job is archived\. Show archived brings them back\./, "an empty list says why");
 	});
 
+	test("#228 design review: Merge my PRs and Answer before asking me say it in one line; the details fold out; System lists failed checks first", () => {
+		const merge = autoMergeSection({});
+		assert.match(merge, /<p class="when-on warn" id="s-merge-on">Crew merges a PR it opened with no person, once its checks are green\. On unless you turn it off\.<\/p>\n\t+<details class="more when-on"><summary>When crew merges, and how to stop it<\/summary>/);
+		assert.match(merge, /<details class="more when-on">[^]*crew:hold[^]*<\/details>/, "the details keep every rule");
+		assert.match(ui("layers.js"), /<p class="when-on" id="s-auto-on">[^<]{0,200}<\/p>\n\t+<details class="more when-on"><summary>What crew may answer, and what never<\/summary>/);
+		assert.match(ui("screens.js"), /\[\.\.\.s\.checks\]\.sort\(\(a, b\) => CHECK_ORDER\[a\.status\] - CHECK_ORDER\[b\.status\]\)/);
+		assert.match(ui("screens.js"), /const CHECK_ORDER = \{ fail: 0, warn: 1, ok: 2 \};/);
+	});
+
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
 		const css = allCss();
 		assert.match(css, /env\(safe-area-inset-bottom\)/);
