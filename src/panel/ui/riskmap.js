@@ -1,5 +1,6 @@
 // Pure helpers and markup for the "Files that need a person" (Risk map, Tier 2) section of Settings. No DOM access here: the tests import it.
 import { esc, folderName } from "./render.js";
+import { learnMore } from "./settings-sections.js";
 
 /** Where each glob comes from, in the words a person reads. */
 export const SOURCE_LABELS = {
@@ -105,17 +106,6 @@ export function effectiveList(riskMap) {
 export const pathRow = (glob, n) => `<li class="rm-row"><div class="row"><input id="rm-path-${n}" class="field grow mono" data-rm-path value="${esc(glob)}" aria-label="Path ${n + 1}" aria-describedby="rm-path-${n}-problem" autocapitalize="off" autocorrect="off" spellcheck="false">
 	<button class="btn small" type="button" data-rm-remove="${n}" aria-label="Remove ${esc(glob)}">Remove</button></div><p class="bad-text" id="rm-path-${n}-problem" aria-live="polite"></p></li>`;
 
-const TIERS = `<div class="note" id="rm-tiers"><b>The three tiers</b>
-	<ul><li><b>Tier 0</b>, low risk: for example docs (<code>**/*.md</code>). Any reviewer may approve a pull request.</li>
-	<li><b>Tier 1</b>: one person approves the pull request, for example tests (<code>tests/**</code>).</li>
-	<li><b>Tier 2</b>, needs a person: crew stops for you before a plan or a push that touches one, for example <code>.env</code> files with secrets.</li></ul>
-	<p>Only Tier 2 is set here, because it is the only tier crew acts on. Tier 0 and Tier 1 are notes in a repo's risk-map.yml for the people who review its pull requests.</p></div>`;
-
-const LEGEND = `<dl class="options legend" id="rm-legend"><dt><span class="chip">Always</span></dt><dd>Needs a person in every folder, whatever else is set: crew's and the gate's own rules.</dd>
-	<dt><span class="chip">Built-in</span></dt><dd>Crew's starting list. Used only in a folder with no risk-map.yml. You can remove some of them, below.</dd>
-	<dt><span class="chip">risk-map.yml</span></dt><dd>From the repo's own file.</dd>
-	<dt><span class="chip">All folders</span> <span class="chip">This folder</span></dt><dd>Paths you set here.</dd></dl>`;
-
 /**
  * The section. `scope`: "" for all folders, or a folder. `riskMap`: what GET /api/settings answers for that scope.
  * Its own save button: a save of the models above never sends, and never clears, these paths.
@@ -124,22 +114,19 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 	const own = ownGlobs(settings, scope, riskMap.own);
 	const excluded = riskMap.excluded ?? { global: [], folder: [] };
 	const builtinUsed = riskMap.sources.some((s) => s.source === "defaults");
-	return `<h2 id="s-risk-title">Files that need a person <span class="chip muted">Tier 2</span></h2>
-		<p>Crew stops for you before a plan or a push that touches one of these files. A repo's risk-map.yml calls them Tier 2.</p>
-		${TIERS}
+	return `<h3 id="s-risk-title">Files that need a person</h3>
 		<fieldset class="choice"><legend>Applies to</legend>
 			<label class="radio"><input type="radio" id="rm-scope-all" name="rm-scope-kind" value="all" ${scope ? "" : "checked"}> All folders</label>
 			<label class="radio"><input type="radio" id="rm-scope-folder" name="rm-scope-kind" value="folder" ${scope ? "checked" : ""}> This folder</label></fieldset>
 		<div class="row scope-row" ${scope ? "" : "hidden"}><select id="rm-scope" class="field grow" aria-label="Folder">${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="risk">Choose folder</button></div>
-		<p class="muted" id="rm-merge">The lists add up: a folder uses its repo's risk-map.yml (or the built-in list, when it has none), the paths for all folders and its own paths together. Your paths never remove a path.</p>
-		<h3>Paths that apply${scope ? " to this folder" : ""}</h3>
-		${effectiveList(riskMap)}
+		<p class="muted learn-row" id="rm-merge">The lists add up: your paths never remove a path. ${learnMore("panel/files-that-need-a-person", "the lists and their labels")}</p>
+		<details class="more" id="rm-apply"><summary>Paths that apply${scope ? " to this folder" : ""} (${riskMap.sources.length})</summary>${effectiveList(riskMap)}</details>
 		<p class="muted" id="rm-note">${scope ? "A risk-map.yml in the folder adds its own paths." : "A folder with a risk-map.yml adds its own paths."}</p>
-		<p class="note" id="rm-gate"><b>The permission gate uses your paths too.</b> Crew stops at the plan and before a push, and crew gives your paths to the gate for each step, so the gate refuses a worker step's edit of such a file. This needs northernaut-pi ab2a368 or later: an older gate uses only the repo's risk-map.yml.</p>
-		${LEGEND}
+		<p class="note" id="rm-gate">The permission gate refuses a worker's edit of these paths too (northernaut-pi ab2a368 or later).</p>
+		<p class="muted" id="rm-legend">Always: every folder. Built-in: only where no risk-map.yml. All folders and This folder: your paths.</p>
 		<h3>The built-in list</h3>
 		<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."} The Always paths apply everywhere.</p>
-		<p class="note warn" id="rm-exclude-note">Remove takes a built-in entry out ${scope ? "for this folder" : "for all folders"}: a job can then change those files with no person approving, in folders with no risk-map.yml. Crew asks you first. The gate drops it too from northernaut-pi c07c3f6 on; an older gate still refuses those files, so a job that changes them fails.</p>
+		<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first.</p>
 		<ul class="risk-list" aria-label="The built-in list">${builtinRows(riskMap.always, riskMap.defaults).map((r, n) => builtinRow(r, scope ? excluded.folder : excluded.global, excluded.global, scope, n)).join("")}</ul>
 		<h3>${scope ? "Your paths for this folder" : "Your paths for all folders"}</h3>
 		<ul class="rm-rows" id="rm-rows" aria-label="Your paths">${own.map(pathRow).join("")}</ul>
@@ -147,7 +134,7 @@ export function riskMapSection(settings, riskMap, scope, folders) {
 		<label for="rm-add">Add a path</label>
 		<div class="row"><input id="rm-add" class="field grow mono" placeholder="src/payments/**" aria-describedby="rm-add-problem rm-add-help" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn" type="button" data-rm-add>Add path</button></div>
 		<p class="bad-text" id="rm-add-problem" aria-live="polite"></p>
-		<p class="muted" id="rm-add-help">For example <code>src/payments/**</code> (a folder and everything in it), <code>**/*.sql</code> (every .sql file), <code>config/keys.json</code> (one file). <code>*</code> stays inside one folder, <code>**</code> crosses folders.</p>
+		<p class="muted" id="rm-add-help">For example <code>src/payments/**</code> or <code>**/*.sql</code>. <code>*</code> stays in one folder, <code>**</code> crosses folders.</p>
 		<p id="rm-error" class="bad-text" role="alert"></p>
 		<button class="btn primary" data-save-riskmap>Save paths</button>`;
 }
