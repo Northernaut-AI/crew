@@ -275,6 +275,27 @@ describe("panel server", () => {
 		assert.deepEqual(await (await fetch(`${base}/api/bench`, { headers: auth })).json(), { jobs: [done.id], estimateUsd: 1.25, capUsd: 5, testsOnHost: [] });
 	});
 
+	test("#228: Clear finished archives only finished jobs, in the panel's own list; the job file never changes, and Put back undoes it", async () => {
+		const { home, base, auth } = await boot();
+		const archive = (body: unknown) => fetch(`${base}/api/archive`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(body) });
+		const done = { ...job, id: "j202611021907cd34", status: "done" };
+		const file = join(home, "jobs", `${done.id}.json`);
+		writeFileSync(file, JSON.stringify(done));
+		const before = readFileSync(file, "utf8");
+		assert.equal((await fetch(`${base}/api/archive`, { method: "POST", body: JSON.stringify({ ids: [done.id], archived: true }) })).status, 401);
+		const refused = await archive({ ids: [ID], archived: true });
+		assert.equal(refused.status, 400);
+		assert.match(((await refused.json()) as { error: string }).error, /awaiting_plan_approval: only a finished job can be archived/);
+		for (const bad of [{ ids: ["../x"], archived: true }, { ids: [], archived: true }, { ids: [done.id] }, { ids: ["j202611021999zz99"], archived: true }]) assert.equal((await archive(bad)).status, 400, JSON.stringify(bad));
+		assert.deepEqual(await (await archive({ ids: [done.id], archived: true })).json(), { archived: [done.id] });
+		const jobs = (await (await fetch(`${base}/api/jobs`, { headers: auth })).json()) as { id: string; archived?: boolean }[];
+		assert.deepEqual(jobs.map((j) => [j.id, j.archived ?? false]).sort(), [[ID, false], [done.id, true]]);
+		assert.equal(readFileSync(file, "utf8"), before, "the job file is untouched");
+		assert.deepEqual(await (await archive({ ids: [done.id], archived: false })).json(), { archived: [] });
+		writeFileSync(join(home, "panel", "archived.json"), "{}");
+		assert.match(((await (await fetch(`${base}/api/jobs`, { headers: auth })).json()) as { error: string }).error, /archived\.json is not a list of job ids: fix or remove it/, "a broken file says so");
+	});
+
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };

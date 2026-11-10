@@ -20,6 +20,7 @@ import { riskMap, saveAnswer } from "./risk-map.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
 import { benchEstimate } from "./bench-command.ts";
+import { markArchived, setArchived } from "./archive.ts";
 
 export { riskMap };
 export { loadToken } from "./token.ts";
@@ -199,7 +200,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		} else return sendJson(res, 405, { error: "method not allowed" });
 
 		if (req.method === "POST") {
-			if (path !== "/api/actions" && path !== "/api/settings" && path !== "/api/globs" && path !== "/api/decisions") return sendJson(res, 404, { error: "not found" });
+			if (!["/api/actions", "/api/settings", "/api/globs", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
 				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : undefined));
@@ -216,6 +217,13 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const { repo, command } = body;
 				if (typeof repo !== "string" || !isLocalPath(repo) || typeof command !== "string" || !command || command.length > 2000) return sendJson(res, 400, { error: "repo must be an absolute local path, and command the precedent's command" });
 				return removePrecedent(home, repo, command) ? sendJson(res, 200, { removed: true }) : sendJson(res, 404, { error: "no such precedent in this folder" });
+			}
+			if (path === "/api/archive") { // Clear finished and Put back (#228): the panel's own list, never a job file
+				try {
+					return sendJson(res, 200, setArchived(home, body));
+				} catch (e) {
+					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
+				}
 			}
 			if (path === "/api/settings") {
 				try {
@@ -257,10 +265,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");
-				return sendJson(res, 200, listJobs(home, {
+				return sendJson(res, 200, markArchived(home, listJobs(home, {
 					status: s.get("status") || undefined, repo: s.get("repo") || undefined, q: s.get("q") || undefined,
 					issue: issue ? Number(issue) : undefined, profile: (s.get("profile") as "crew" | "crew-plain") || undefined,
-				}));
+				})));
 			}
 			case "/api/log":
 				return sendJson(res, 200, timeline(home, {

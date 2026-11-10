@@ -57,6 +57,8 @@
 .digest li { overflow-wrap: anywhere; }
 .digest-line { margin: 0; }
 
+.archive-row { margin-top: 1.25rem; }
+
 /* A System check failed (#228): above the list, in the page's flow, with the way to fix it. */
 .health-line { display: flex; align-items: center; gap: 0.6rem; margin: 0; padding: 0.5rem 0.5rem 0.5rem 0.8rem; background: var(--bad-bg); color: var(--bad); border-radius: var(--radius); font-size: 0.9rem; }
 .health-line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }

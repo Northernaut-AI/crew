@@ -3,7 +3,7 @@ import { inboxGroups, primaryAction, stageBar, waitReason } from "/inbox.js";
 import { summaryHtml } from "/layers.js";
 import { esc, folderName, groupByFolder, isWaiting, jobFolder, relTime, routeFor, STATUSES, statusChip } from "/render.js";
 import { taskParts } from "/markdown.js";
-import { api, chip, isSplit, state, stuckChip, time } from "/core.js";
+import { api, chip, closeSheet, isSplit, notify, sheet, state, stuckChip, time } from "/core.js";
 
 /** A number from a job file, which a step can write: never markup on the page (#36). */
 const num = (v) => esc(String(Number(v)));
@@ -12,7 +12,7 @@ const money = (v, digits) => esc(Number(v).toFixed(digits));
 /** The card's head and its title. The title is the link, and it covers the whole card, so a tap anywhere opens the job. */
 function cardHead(j) {
 	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
-	return `<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
+	return `<div class="row"><span class="chip folder" title="${esc(jobFolder(j))}">${esc(folderName(jobFolder(j)))}</span>${chip(j.status)}${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.archived ? `<span class="chip muted">Archived</span>` : ""}<span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
 		<h3 class="title"><a class="card-link" href="${href}" ${(state.jobId ?? (isSplit() ? state.autoJobId : null)) === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}</a></h3>`;
 }
 
@@ -53,6 +53,16 @@ function groupHtml(g, extra) {
 	return `<section class="group-sec" aria-labelledby="g-${g.key}">${groupHead(g, `<button type="button" class="group-toggle" id="gt-${g.key}" aria-expanded="${open}" aria-controls="gb-${g.key}" data-group="${key}">${groupLabel(g)}</button>`)}<div class="group-body" id="gb-${g.key}" ${open ? "" : "hidden"}>${cards}</div></section>`;
 }
 
+/** A finished job: nothing left for a person to do (the server's `next`), and not archived yet. Same rule as setArchived in src/panel/archive.ts. */
+const finishedOf = (jobs) => jobs.filter((j) => j.next === "none" && !j.archived);
+
+/** Clear finished (#228) for these jobs: one folder's (`path`), or all the list shows. The ids wait in state for the confirm sheet. */
+function clearButton(jobs, path = "") {
+	const ids = finishedOf(jobs).map((j) => j.id);
+	state.clearIds.set(path, ids);
+	return ids.length ? `<button type="button" class="btn small" data-clear-finished="${esc(path)}">Clear finished (${ids.length})</button>` : "";
+}
+
 const HEALTH_EVERY_MS = 5 * 60_000;
 
 /**
@@ -72,24 +82,34 @@ function healthLine() {
 	return n ? `<p class="health-line" role="status"><span class="dot fail" aria-hidden="true"></span><span class="grow">${n === 1 ? "A setup check failed" : `${n} setup checks failed`}: ${esc(names)}. A job can stop at its first step.</span><a class="btn small" href="#system">Open System</a></p>` : "";
 }
 
+/** Under the list: Clear finished (the status view; the folder view has one per folder), and Show archived with Put back. */
+function archiveRow(jobs, path, archived) {
+	const n = archived.length;
+	const row = `${clearButton(jobs, path)}${n ? `<button type="button" class="btn small" data-show-archived aria-pressed="${!!state.showArchived}">${state.showArchived ? "Hide" : "Show"} archived (${n})</button>` : ""}${n && state.showArchived ? `<button type="button" class="btn small" data-put-back>Put all back</button>` : ""}`;
+	return row ? `<div class="row archive-row">${row}</div>` : "";
+}
+
 export async function jobList() {
 	const { status, q, folder } = state.filters;
 	// Unfiltered, the list is the one render() already fetches for the waiting count (#36).
 	const jobs = await (status || q ? api(`/api/jobs?${new URLSearchParams({ ...(status && { status }), ...(q && { q }) })}`) : state.allJobs ?? api("/api/jobs"));
 	const byFolder = state.jobsView === "folder";
-	const folders = [...new Set(jobs.map(jobFolder))];
-	const shown = folder && !byFolder ? jobs.filter((j) => jobFolder(j) === folder) : jobs;
+	const archived = jobs.filter((j) => j.archived);
+	const visible = state.showArchived ? jobs : jobs.filter((j) => !j.archived);
+	const folders = [...new Set(visible.map(jobFolder))];
+	const shown = folder && !byFolder ? visible.filter((j) => jobFolder(j) === folder) : visible;
+	state.clearIds = new Map();
 	const report = await (state.summary ?? Promise.resolve(undefined)).catch(() => undefined); // the calls that can wait (#182)
 	const digest = summaryHtml(report, !!state.openSteps.digest);
 	const groups = byFolder ? groupByFolder(shown) : inboxGroups(shown, report?.held ?? []);
 	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
 	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
-	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
+	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : archived.length ? `<p class="empty">Every job is archived. Show archived brings them back.</p>` : `<p class="empty">No jobs yet. Start one with New job.</p>`;
 	const active = [status, q, folder && !byFolder].filter(Boolean).length;
 	// A phone shows the filters only after a tap on this button (the CSS hides it from 768 px, where the filters always show).
 	const toggle = `<button type="button" class="btn small filter-toggle" id="filter-toggle" aria-expanded="${!!state.filtersOpen}" aria-controls="filter-body">Filter${active ? ` <span class="count">${active}<span class="sr"> active</span></span>` : ""}</button>`;
 	// The summary row comes right after what needs you: it is what crew did without you.
-	const body = byFolder ? groups.map((g, i) => `${headRow(g, i ? "" : toggle)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g, i) => `${groupHtml(g, i ? "" : toggle)}${g.key === "needs" ? digest : ""}`).join("");
+	const body = byFolder ? groups.map((g, i) => `${headRow(g, `${clearButton(g.jobs, g.path)}${i ? "" : toggle}`)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g, i) => `${groupHtml(g, i ? "" : toggle)}${g.key === "needs" ? digest : ""}`).join("");
 	return `<div class="stack">
 		${healthLine()}
 		<div id="filter-body" class="filter-body${state.filtersOpen ? " open" : ""}">
@@ -98,12 +118,32 @@ export async function jobList() {
 			${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
 		</div>
 		<button class="fab" data-new-job>+ New job</button>
-		<div class="stack jobs-list" data-results>${shown.length ? body : `<div class="group-head">${toggle}</div>${none}`}</div>
+		<div class="stack jobs-list" data-results>${shown.length ? body : `<div class="group-head">${toggle}</div>${none}`}${archiveRow(byFolder ? [] : shown, folder && !byFolder ? folder : "", archived)}</div>
 	</div>`;
 }
 
+/** POST /api/archive, then the list again. */
+const archive = (ids, archived) => api("/api/archive", { ids, archived }).then(() => {
+	closeSheet();
+	notify(archived ? `Cleared ${ids.length} finished job${ids.length === 1 ? "" : "s"}. Show archived brings them back.` : "Put back.");
+	window.dispatchEvent(new Event("crew:render"));
+}, (e) => notify(e.message, true));
+
 document.addEventListener("click", (ev) => {
 	const t = ev.target.closest?.("button");
+	if (t?.dataset.clearFinished !== undefined) {
+		const ids = (state.archiveIds = state.clearIds?.get(t.dataset.clearFinished) ?? []);
+		const where = t.dataset.clearFinished ? ` in ${folderName(t.dataset.clearFinished)}` : "";
+		sheet(`<h2 id="sheet-title">Clear ${ids.length} finished job${ids.length === 1 ? "" : "s"}${esc(where)}?</h2>
+			<p>They leave the Jobs list. Nothing is deleted: their files stay, so crew status, Logs, stats and bench still have them, and Show archived brings them back.</p>
+			<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-archive-now>Clear finished</button></div>`);
+	}
+	if (t && "archiveNow" in t.dataset) archive(state.archiveIds ?? [], true);
+	if (t && "putBack" in t.dataset) state.allJobs?.then((jobs) => archive(jobs.filter((j) => j.archived).map((j) => j.id), false));
+	if (t && "showArchived" in t.dataset) {
+		state.showArchived = !state.showArchived;
+		window.dispatchEvent(new Event("crew:render"));
+	}
 	// A link inside the page: a #hash would change the screen, so the button moves the view and the focus.
 	if (t?.dataset.jump) document.getElementById(t.dataset.jump)?.focus();
 	if (t?.dataset.group) {

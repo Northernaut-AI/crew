@@ -212,7 +212,8 @@ describe("panel UI helpers", () => {
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /const active = \[status, q, folder && !byFolder\]\.filter\(Boolean\)\.length;/);
 		assert.match(jobs, /id="filter-toggle" aria-expanded="\$\{!!state\.filtersOpen\}" aria-controls="filter-body">Filter\$\{active \? ` <span class="count">\$\{active\}<span class="sr"> active<\/span><\/span>` : ""\}/);
-		assert.match(jobs, /headRow\(g, i \? "" : toggle\)/, "the button sits in the first heading only");
+		assert.match(jobs, /headRow\(g, `\$\{clearButton\(g\.jobs, g\.path\)\}\$\{i \? "" : toggle\}`\)/, "the button sits in the first heading only (folder view)");
+		assert.match(jobs, /groupHtml\(g, i \? "" : toggle\)/, "and in the status view");
 		assert.match(jobs, /groupHtml\(g, i \? "" : toggle\)/);
 		assert.match(jobs, /<div id="filter-body" class="filter-body\$\{state\.filtersOpen \? " open" : ""\}">[^]*id="f-q"[^]*id="f-status"[^]*viewBtn\("status", "By status"\)[^]*<\/div>\n\t\t<\/div>\n\t\t<button class="fab"/, "search, status, grouping and folders are behind it; New job is not");
 		assert.ok(jobs.indexOf('id="filter-body"') < jobs.indexOf("data-results>"), "the filters stay outside the parts a refresh replaces, so typing keeps the focus");
@@ -382,6 +383,17 @@ describe("panel UI files", () => {
 		assert.match(bench, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-do="bench" data-bench-jobs="\$\{esc\(ids\)\}">Run benchmark<\/button>/, "Cancel has the focus: the run costs money");
 		assert.match(bench, /Nothing to replay yet/, "an empty state, not an empty sheet");
 		assert.match(ui("app.js"), /\.\.\.\(d\.benchJobs && \{ jobs: d\.benchJobs\.split\(","\) \}\) \}\);\n\t\tif \(!run\) return;\n\t\tawait followRun\(run\.id\);/, "the job actions' path: perform, then follow the output");
+	});
+
+	test("#228: Clear finished per folder (and for the list), with a confirm; archived jobs hide until Show archived, and Put back undoes it", () => {
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /const finishedOf = \(jobs\) => jobs\.filter\(\(j\) => j\.next === "none" && !j\.archived\);/, "same rule as the server");
+		assert.match(jobs, /\$\{headRow\(g, `\$\{clearButton\(g\.jobs, g\.path\)\}/, "one per folder in the folder view");
+		assert.match(jobs, /const visible = state\.showArchived \? jobs : jobs\.filter\(\(j\) => !j\.archived\);/);
+		assert.match(jobs, /Nothing is deleted: their files stay/, "the sheet says what happens");
+		assert.match(jobs, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-archive-now>Clear finished<\/button>/);
+		assert.match(jobs, /api\("\/api\/archive", \{ ids, archived \}\)/);
+		assert.match(jobs, /Every job is archived\. Show archived brings them back\./, "an empty list says why");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {

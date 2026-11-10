@@ -110,7 +110,7 @@ try {
 			await page.goto(`${base}/#jobs`);
 			await settle();
 			for (const s of SCREENS) await visit(s.startsWith("job/") ? `job-${Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0]))}` : s, () => go(s));
-			// The sheets: New job and the plan's Approve, the ones a person opens most; Run benchmark with its estimate.
+			// The sheets: New job and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
 			await visit("new-job", async () => {
 				await go("jobs");
 				await page.locator("[data-new-job]").first().click();
@@ -127,6 +127,12 @@ try {
 				await go("system");
 				await page.locator("[data-bench]").click();
 				await page.waitForSelector("dialog[open] [data-bench-jobs]", { timeout: 10_000 });
+			});
+			await page.keyboard.press("Escape");
+			await visit("clear-finished-sheet", async () => {
+				await go("jobs");
+				await page.locator("[data-clear-finished]").first().click();
+				await page.waitForSelector("dialog[open] [data-archive-now]", { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
 			await visit("docs", async () => {
