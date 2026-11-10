@@ -29,6 +29,8 @@
 .tmain { flex: 1; min-width: 0; }
 .trow-top { display: flex; align-items: baseline; gap: 0.5rem; }
 .trow .title { display: block; flex: 1; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The status words (.sr) after a long title would sit past the row's edge: their box belongs to the row, not to the clipped title. */
+.trow .title .sr { left: 0; }
 .trow .when { margin: 0; font-size: 0.75rem; }
 .tprev { margin: 0.1rem 0 0; color: var(--muted); font-size: 0.875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trow.tone-active .tprev { color: var(--active); }
