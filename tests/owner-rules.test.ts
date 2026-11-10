@@ -8,6 +8,8 @@ import { newJob } from "../src/flow-new-job.ts";
 import { ownerCommandProblems } from "../src/owner-check.ts";
 import { ownerCommandsFor } from "../src/owner-job.ts";
 import { applyOwnerRules, asked, askPatterns, checkOwnerRules, entryProblem, listedBy, matchesEntry, ownerRulesFor, splitAllowed } from "../src/owner-rules.ts";
+import { skipsPlan, skipsPush } from "../src/flow-steps.ts";
+import { needsPerson } from "../src/list-stops.ts";
 import { sandboxWidens } from "../src/sandbox.ts";
 import { stepRequest } from "../src/step-request.ts";
 import { runArgs } from "../src/cli.ts";
@@ -132,6 +134,38 @@ describe("owner rules: save-time refusals reuse the grant checks", () => {
 	test("fails closed: gate rules that do not load refuse every entry", async () => {
 		const out = await ownerCommandProblems(["docker context ls"], tempDir("crew-owner-cwd-"), join(tempDir("crew-owner-none-"), "none"));
 		assert.match(out[0] ?? "saved", /could not load the permission gate's rules/);
+	});
+});
+
+describe("owner rules: the list mode never loosens a board, issue or fix job (#123, review I2)", () => {
+	const start = (opts: Parameters<typeof newJob>[3]): { job: Job; home: string } => {
+		const home = tempDir("crew-owner-home-");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ approvals: "list", askOnly: [] }));
+		return { job: newJob("t", repoDir(), DEFAULTS, opts, home), home };
+	};
+	const stops = (j: Job, home: string) => needsPerson(j, [{ path: "certs/server.pem", status: "added", removed: 0 }, { path: ".github/workflows/x.yml", status: "modified", removed: 0 }], home);
+
+	test("a hand-picked plan skip on an issue job: only the plan skips, and a secret file and a workflow file still stop", () => {
+		const { job: j, home } = start({ issue: 7, handPickedSkips: true, skipPlanApproval: true });
+		assert.equal(j.askOnly, undefined, "no list mode on an issue job");
+		assert.deepEqual([skipsPlan(j), skipsPush(j)], [true, false]);
+		assert.ok(stops(j, home), "the stop list stands");
+	});
+
+	test("an issue job with no ticked skip, and a fix job, skip nothing and keep the stop list", () => {
+		for (const opts of [{ issue: 7 }, { fixBranch: "u" }]) {
+			const { job: j, home } = start(opts);
+			assert.equal(j.askOnly, undefined);
+			assert.deepEqual([skipsPlan(j), skipsPush(j), j.skipMergeApproval], [false, false, undefined]);
+			assert.ok(stops(j, home));
+		}
+	});
+
+	test("the person's own local job still takes the list mode", () => {
+		const { job: j, home } = start({});
+		assert.deepEqual(j.askOnly, []);
+		assert.deepEqual([skipsPlan(j), skipsPush(j)], [true, true]);
+		assert.equal(stops(j, home), undefined);
 	});
 });
 

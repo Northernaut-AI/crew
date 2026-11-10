@@ -34,7 +34,8 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	const testCommand = resolveTestCommand(repo);
 	const globs = opts.ci ? undefined : riskMapGlobs(repo);
 	const rules = opts.ci || opts.listRun ? undefined : ownerRulesOf(readSettings(home), repo);
-	const list = rules && (opts.approvals ?? rules.approvals) === "list" && process.env.CREW_PI_NO_EXTENSIONS !== "1" ? rules.askOnly : undefined; // no gate: nothing refuses what is not listed
+	const ownJob = opts.issue === undefined && !opts.fixBranch; // the person's own local job: a board, issue or fix job is driven by other people's text and code, so the settings never loosen it (#123, ADR 0029)
+	const list = rules && ownJob && (opts.approvals ?? rules.approvals) === "list" && process.env.CREW_PI_NO_EXTENSIONS !== "1" ? rules.askOnly : undefined; // no gate: nothing refuses what is not listed
 	const mode = { askOnly: list };
 	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
 	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(cfg.sandboxFrom)}, or start this job on another engine`);
@@ -52,7 +53,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...((list ? !asked(mode, "plan") : (opts.skipPlanApproval ?? opts.autoApprove)) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((list ? !asked(mode, "push") : (opts.skipPushApproval ?? opts.autoApprove)) && !opts.ci ? { skipPushApproval: true } : {}),
 		// The person's own local job only (ADR 0028): auto merge refuses the rest with a reason, and nothing here reads it from a repo.
-		...((list ? !asked(mode, "merge") : opts.skipMergeApproval) && !opts.ci && opts.issue === undefined && !opts.fixBranch && !opts.listRun ? { skipMergeApproval: true as const } : {}),
+		...((list ? !asked(mode, "merge") : opts.skipMergeApproval) && !opts.ci && ownJob && !opts.listRun ? { skipMergeApproval: true as const } : {}),
 		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
 		...(engine === "claude" && !opts.ci ? { startModels: { models: { ...cfg.models }, ...(cfg.fallbacks && Object.keys(cfg.fallbacks).length ? { fallbacks: { ...cfg.fallbacks } } : {}) } } : {}), // fix-INT1
 		...(opts.models ? { models: opts.models } : {}), ...(opts.tier2 ? { tier2: opts.tier2 } : {}), ...(opts.base && !opts.ci ? { prBase: opts.base } : {}), ...(opts.ci ? {} : { allowedCommands: ciAllowedCommands(repo, testCommand) }), ...(process.env.CREW_PI_NO_EXTENSIONS === "1" ? { plain: true } : {}), engine,
