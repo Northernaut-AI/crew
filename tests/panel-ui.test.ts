@@ -371,6 +371,19 @@ describe("panel UI files", () => {
 		assert.match(js, /\$\{jobLink\(r\.jobId, titles\)\}/, "a running row");
 	});
 
+	test("#228: Run benchmark on System shows crew bench's estimate first, then a confirm sheet, then runs exactly those jobs as a followed panel run", () => {
+		const bench = ui("bench.js");
+		assert.match(ui("screens.js"), /\$\{outcomesHtml\(s\.metrics\)\}\n\t\t\$\{benchSection\(\)\}/);
+		assert.match(bench, /api\("\/api\/bench"\)\.then\(benchSheet, \(e\) => notify\(e\.message, true\)\)/, "the estimate before any spend");
+		assert.match(bench, /<dt>Estimate<\/dt>[^]*<dt>Cap<\/dt>/);
+		assert.match(bench, /plan\.estimateUsd > plan\.capUsd \?/, "the CLI's warning above the cap");
+		assert.match(bench, /plan\.testsOnHost\.length \?/, "and its warning for tests on this machine");
+		assert.match(bench, /<code>crew bench --jobs \$\{esc\(ids\)\} --yes<\/code>/, "the same command, for a terminal");
+		assert.match(bench, /<button class="btn" data-close autofocus>Cancel<\/button><button class="btn primary" data-do="bench" data-bench-jobs="\$\{esc\(ids\)\}">Run benchmark<\/button>/, "Cancel has the focus: the run costs money");
+		assert.match(bench, /Nothing to replay yet/, "an empty state, not an empty sheet");
+		assert.match(ui("app.js"), /\.\.\.\(d\.benchJobs && \{ jobs: d\.benchJobs\.split\(","\) \}\) \}\);\n\t\tif \(!run\) return;\n\t\tawait followRun\(run\.id\);/, "the job actions' path: perform, then follow the output");
+	});
+
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
 		const css = allCss();
 		assert.match(css, /env\(safe-area-inset-bottom\)/);
@@ -1194,6 +1207,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the service worker caches the new module under a new name", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
-		assert.match(sw, /crew-panel-v33/);
+		assert.match(sw, /crew-panel-v34/);
 	});
 });

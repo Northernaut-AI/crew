@@ -3,6 +3,7 @@ import { answersHtml, grantScope, summaryHtml } from "/layers.js";
 import { autoMergeHtml } from "/merge.js";
 import { outcomesHtml } from "/metrics.js";
 import { boardScreen } from "/board.js";
+import { benchSection } from "/bench.js";
 import { canChangeCap, capCopy } from "/budget.js";
 import { actionLabel, actionsFor, canRaiseCap, improvable, confirmCopy, costPercent, esc, explainStop, filingFlags, filterLog, findingsHtml, formatElapsed, jobFolder, jobIssue, MAX_COST_CAP_USD, newJobNotice, nextHint, relTime, routeFor, statusChip } from "/render.js";
 import { autoSelect, moreScreen, stageBar } from "/inbox.js";
@@ -292,6 +293,7 @@ async function systemScreen() {
 		<h2>Skills (${s.skills.length})</h2>
 		<div class="grid">${s.skills.map((k) => `<div class="card plain"><b>${esc(k.name)}</b><div class="meta">${esc(k.description)}</div></div>`).join("") || `<p class="muted">Not found.</p>`}</div>
 		${outcomesHtml(s.metrics)}
+		${benchSection()}
 		<h2>Pi sessions</h2>
 		<div class="grid">${s.sessions.slice(0, 20).map((x) => `<div class="card plain">${esc(x.name)}<div class="meta">${esc(time(x.modifiedAt))} · ${Math.round(x.bytes / 1024)} KB</div></div>`).join("") || `<p class="muted">None.</p>`}</div>
 	</div>`;

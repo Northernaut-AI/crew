@@ -266,6 +266,15 @@ describe("panel server", () => {
 		assert.ok(checks.some((c) => c.id === "pi" && c.status === "fail"), "the fake Pi fails its check");
 	});
 
+	test("#228: /api/bench gives the Run benchmark sheet what crew bench would replay and its estimate; a job that is not finished is not in it", async () => {
+		const { home, base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/bench`)).status, 401);
+		assert.deepEqual(await (await fetch(`${base}/api/bench`, { headers: auth })).json(), { jobs: [], estimateUsd: 0, capUsd: 5, testsOnHost: [] });
+		const done = { ...job, id: "j202611021907cd34", status: "done", verdict: "APPROVE", costTotal: 1.25, steps: [{ role: "planner", round: 1, status: "done", output: "plan", cost: 0.25 }, { role: "worker", round: 1, status: "done", headBefore: "abc1234", cost: 1 }] };
+		writeFileSync(join(home, "jobs", `${done.id}.json`), JSON.stringify(done));
+		assert.deepEqual(await (await fetch(`${base}/api/bench`, { headers: auth })).json(), { jobs: [done.id], estimateUsd: 1.25, capUsd: 5, testsOnHost: [] });
+	});
+
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };

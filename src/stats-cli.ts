@@ -12,6 +12,7 @@ import { dockerCli } from "./sandbox.ts";
 import { readSettings, settingsConfigFor } from "./settings.ts";
 import { formatStats, jobStats } from "./stats.ts";
 import type { Store } from "./store.ts";
+import type { Job } from "./types.ts";
 
 /** `crew stats [--days N] [--folder X] [--json]` (#177): step time and cost per role, crew's spending cap, and the outcome metrics. */
 export function statsMain(args: string[], store: Store, home: string, now = new Date()): string {
@@ -28,6 +29,12 @@ export function statsMain(args: string[], store: Store, home: string, now = new 
 }
 
 const BENCH_VALUES = ["--jobs", "--last", "--cost-cap"];
+
+/** What `crew bench` would replay and what it may cost: the jobs' own cost, the cap, and the jobs whose tests run on this machine. The panel shows it before its Run benchmark (#228). */
+export function benchPlan(jobs: Job[], cap: number, configFor: (repo: string, base?: string) => CrewConfig): { jobs: string[]; estimateUsd: number; capUsd: number; testsOnHost: string[] } {
+	const estimateUsd = Math.round(jobs.reduce((a, j) => a + j.costTotal, 0) * 10_000) / 10_000;
+	return { jobs: jobs.map((j) => j.id), estimateUsd, capUsd: cap, testsOnHost: jobs.filter((j) => testsWhere(j, configFor(jobRepo(j), jobRepo(j))) === "host").map((j) => j.id) };
+}
 
 /**
  * `crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]` (#178): prints what it would replay, the estimate (the
@@ -48,9 +55,8 @@ export async function benchMain(args: string[], store: Store, io: { out: (line: 
 	if (!(Number.isInteger(last) && last >= 1 && last <= 50)) throw new Error("--last must be a whole number from 1 to 50");
 	const cap = parseCostCap(optionValue(args, "--cost-cap")) ?? IMPROVE_CAP_USD;
 	const jobs = pickBenchJobs(store, ids, last);
-	const estimate = Math.round(jobs.reduce((a, j) => a + j.costTotal, 0) * 10_000) / 10_000;
-	const onHost = jobs.filter((j) => testsWhere(j, deps.configFor(jobRepo(j), jobRepo(j))) === "host").map((j) => j.id);
-	const plan = { jobs: jobs.map((j) => j.id), estimateUsd: estimate, capUsd: cap, testsOnHost: onHost };
+	const plan = benchPlan(jobs, cap, deps.configFor);
+	const [estimate, onHost] = [plan.estimateUsd, plan.testsOnHost];
 	if (!jobs.length) say("no finished local job to replay (crew bench needs done jobs with a plan and a start commit)");
 	else {
 		say(`crew bench: ${jobs.length} job${jobs.length === 1 ? "" : "s"} (${plan.jobs.join(", ")}), estimate $${estimate.toFixed(2)} (what they cost), cap $${cap}. crew bench itself never pushes or opens a PR.`);

@@ -47,7 +47,7 @@ const JOBS = {
 	park: ["j202611091003cccc", "Update the dependency check script", "needs_human", [step("planner", 60, { output: PLAN }), step("worker", 30, { output: "I need to read the registry." })], { pendingCommands: [{ command: CMD, reason: "Unchecked command", role: "worker", round: 1 }], resumeFrom: "working" }],
 	push: ["j202611091004dddd", "Add dark mode toggle to the settings page", "awaiting_push_approval", [step("planner", 120, { output: PLAN }), step("worker", 100, { output: "Done." }), step("reviewer", 60, { output: REVIEW })], { verdict: "APPROVE" }],
 	fail: ["j202611091005eeee", "Migrate config loader to YAML", "failed", [step("planner", 200, { output: PLAN }), step("worker", 180, { status: "failed", error: "Provider error: 529 overloaded" })], { resumeFrom: "working" }],
-	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290), step("reviewer", 280, { output: REVIEW })], { verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/12" }],
+	done: ["j202611091006ffff", "Fix typo in README", "done", [step("planner", 300, { output: PLAN }), step("worker", 290, { headBefore: "abc1234" }), step("reviewer", 280, { output: REVIEW })], { verdict: "APPROVE", prUrl: "https://github.com/example/demo/pull/12" }],
 };
 for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
 	const job = { id, task, repo, branch: `crew/${id}`, status, round: 1, steps, costTotal: steps.reduce((a, s) => a + s.cost, 0), costCap: 5, createdAt: ago(steps.length * 60), updatedAt: ago(1), engine: "pi", ...extra };
@@ -110,7 +110,7 @@ try {
 			await page.goto(`${base}/#jobs`);
 			await settle();
 			for (const s of SCREENS) await visit(s.startsWith("job/") ? `job-${Object.keys(JOBS).find((k) => s.endsWith(JOBS[k][0]))}` : s, () => go(s));
-			// The two sheets a person opens most: New job, and the plan's Approve.
+			// The sheets: New job and the plan's Approve, the ones a person opens most; Run benchmark with its estimate.
 			await visit("new-job", async () => {
 				await go("jobs");
 				await page.locator("[data-new-job]").first().click();
@@ -121,6 +121,12 @@ try {
 				await go(`job/${JOBS.plan[0]}`);
 				await page.locator('[data-confirm="approve"]').first().click();
 				await page.waitForSelector("dialog[open] [data-do]", { timeout: 10_000 });
+			});
+			await page.keyboard.press("Escape");
+			await visit("bench-sheet", async () => {
+				await go("system");
+				await page.locator("[data-bench]").click();
+				await page.waitForSelector("dialog[open] [data-bench-jobs]", { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
 			await visit("docs", async () => {

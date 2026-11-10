@@ -27,6 +27,15 @@ describe("panel runner: argv", () => {
 		assert.doesNotMatch("../x", JOB_ID);
 	});
 
+	test("#228: Run benchmark replays exactly the jobs its sheet showed, with --yes, and only with the permission gate", () => {
+		assert.deepEqual(buildCommand({ action: "bench", profile: "crew", jobs: [ID, "j202611021907cd34"] }).args, ["bench", "--jobs", `${ID},j202611021907cd34`, "--yes"]);
+		assert.throws(() => buildCommand({ action: "bench", profile: "crew" }), /jobs must be a list of 1 to 50 job ids/);
+		assert.throws(() => buildCommand({ action: "bench", profile: "crew", jobs: [] }), /jobs must be a list/);
+		assert.throws(() => buildCommand({ action: "bench", profile: "crew", jobs: ["j1,--last"] }), /invalid job id/);
+		assert.throws(() => buildCommand({ action: "bench", profile: "crew-plain", jobs: [ID] }), /needs the permission gate/);
+		assert.throws(() => buildCommand({ action: "resume", profile: "crew", jobId: ID, jobs: [ID] }), /jobs is only allowed for bench/);
+	});
+
 	test("allowed actions map to argv, no shell", () => {
 		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID }).args, ["approve", ID]);
 		assert.deepEqual(buildCommand({ action: "approve", profile: "crew", jobId: ID, post: true }).args, ["approve", ID, "--post"], "Accept proposal (#137)");

@@ -19,6 +19,7 @@ import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
+import { benchEstimate } from "./bench-command.ts";
 
 export { riskMap };
 export { loadToken } from "./token.ts";
@@ -292,6 +293,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 					return sendJson(res, 200, { ...state, jobs, github: { error: redact(e instanceof Error ? e.message : "error") } });
 				}
 			}
+			case "/api/bench": // the Run benchmark sheet's estimate (#228)
+				return sendJson(res, 200, benchEstimate(home));
 			case "/api/health": // the System checks alone, for the Jobs page's banner (#228): no skills, sessions or metrics
 				return sendJson(res, 200, { checks: await health.get() });
 			case "/api/system": // and the outcome metrics (#177)
