@@ -136,12 +136,30 @@ export function checkAsks(job: Job, asks: string | undefined): void {
 }
 
 /**
+ * An approve of a Tier 2 stop with no change since the blocked round began (#293): the gate would refuse the next worker round
+ * the same way, so no round starts and the job stays stopped. A person's edit or commit moves the branch head, and a hand edit in
+ * the tree is committed by `commitHandEdits` before this runs.
+ */
+async function tier2Unchanged(actions: Actions, job: Job): Promise<string | undefined> {
+	const last = job.steps.findLast((s) => s.role === "worker");
+	const paths = last?.tier2Blocked ?? [];
+	if (!last?.headBefore || !paths.length || (await actions.head(job.repo)).sha !== last.headBefore) return undefined;
+	return `the permission gate refused the worker's change to Tier 2 file${paths.length === 1 ? "" : "s"} (${paths.slice(0, 5).join(", ")}) and the branch has not changed since, so crew starts no new worker round, which would be refused the same way: make those changes in ${job.repo}, then approve; or reject`;
+}
+
+/**
  * `crew approve` from needs_human: where the job goes on, or undefined when it stays (a merge in the tree with conflicts). A parked
  * job commits what a person changed by hand, then runs the refused role again with its grant; any other goes on as `afterHuman` says.
  */
 export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string, home?: string, once = false): Promise<"working" | "reviewing" | undefined> {
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
 	await commitHandEdits(actions, job); // first: a person may have concluded the merge, which the next line looks for
+	const stuck = await tier2Unchanged(actions, job); // a hand edit is a commit by now
+	if (stuck) {
+		job.note = stuck;
+		save();
+		return undefined;
+	}
 	if (await conflictFixMerge(actions, job, save)) return undefined; // the reviewer gets the real merge sha (#164); before takeAsks, so a hold keeps the grant
 	const parked = job.pendingCommands?.[0]?.role;
 	const granted = parked ? takeAsks(job) : false;

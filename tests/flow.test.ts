@@ -436,6 +436,27 @@ describe("auto-approve", () => {
 		assert.deepEqual(job.steps.at(-1)?.tier2Blocked, ["src/auth/login.ts"]);
 	});
 
+	test("approving a Tier 2 stop with no change starts no worker round; a person's edit or commit does (#293)", async () => {
+		const m = make({ planner: [PLAN6], worker: ["a", "b", "c"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		m.engine.commits = false;
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
+		const workers = () => m.engine.calls.filter((c) => c.role === "worker").length;
+		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(workers(), 1);
+		for (let i = 0; i < 3; i++) {
+			job = await m.crew.approve(job.id);
+			assert.equal(job.status, "needs_human");
+			assert.match(job.note ?? "", /Tier 2 file \(src\/auth\/login\.ts\) and the branch has not changed since, so crew starts no new worker round/);
+			assert.equal(workers(), 1, "no worker round, however often a person approves");
+		}
+		m.actions.dirty = true; // a person's edit left in the tree: committed, then reviewed
+		job = await m.crew.approve(job.id);
+		assert.equal(workers(), 1);
+		assert.equal(job.steps.at(-1)?.role, "reviewer");
+		assert.equal(m.actions.crewCommits.length, 1);
+	});
+
 	test("an own skip beats the autoApprove shorthand", async () => {
 		const { job } = await run({ planner: [PLAN6] }, { autoApprove: true, skipPlanApproval: false });
 		assert.equal(job.status, "awaiting_plan_approval");

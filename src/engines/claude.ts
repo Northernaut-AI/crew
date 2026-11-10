@@ -10,7 +10,8 @@ import { type ClaudeSettings, readSettings } from "../settings.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
 import { type AllowedSkill, allowedSkills, checkSkills, copyAllowedSkills, describeSkill, skillNames, unreadYaml } from "./claude-skills.ts";
-import { loadGateRules } from "./durable-gate.ts";
+import { stepAllows } from "./claude-gate.ts";
+import { type GateRules, loadGateRules } from "./durable-gate.ts";
 import { type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 import { brokerNote, stepBroker } from "./jev-broker.ts";
 import { withoutSecrets } from "./secrets.ts";
@@ -225,9 +226,9 @@ export class ClaudeEngine implements Engine {
 			CREW_CLAUDE_PLUGIN: plugin, CREW_CLAUDE_SKILLS: JSON.stringify([...names, ...extra.map((e) => e.copy)].map((n) => `${PLUGIN}:${n}`)),
 		});
 		try {
-			await this.prepare(req, dir, source, names, extra);
+			const rules = await this.prepare(req, dir, source, names, extra);
 			writeFileSync(open, ""); // removed below whenever crew sees the attempt end, also on an error
-			return await this.attempt(req, prompt, resume, argsFor, env, { log, marker, login });
+			return await this.attempt(req, prompt, resume, argsFor, env, { log, marker, login, rules });
 		} finally {
 			rmSync(open, { force: true });
 			rmSync(plugin, { recursive: true, force: true }); // the skill copies live only while their step runs (#195)
@@ -235,7 +236,7 @@ export class ClaudeEngine implements Engine {
 	}
 
 	/** The prepared step, once more as a resume when its session started unmarked; then its notes for Jev and the Arc tools it lacks. */
-	private async attempt(req: StepRequest, prompt: string, resume: boolean, argsFor: (again: boolean) => string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string }): Promise<StepResult> {
+	private async attempt(req: StepRequest, prompt: string, resume: boolean, argsFor: (again: boolean) => string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string; rules: GateRules }): Promise<StepResult> {
 		// Jev's broker for this step, in crew's process (#205): the hook gets its channel and token, never the key.
 		const { broker, unavailable } = await stepBroker(dirname(files.log), await this.jevAccess());
 		const jevEnv = broker ? { ...env, CREW_JEV_CHANNEL: broker.channel, CREW_JEV_TOKEN: broker.token } : env;
@@ -264,9 +265,9 @@ export class ClaudeEngine implements Engine {
 	 * prompt; the gate log starts empty. The session marker stays. `names`: the skills of `source` the plugin gets; `extra`: your allowlisted
 	 * skills (#195), copied into the same plugin and checked there.
 	 */
-	private async prepare(req: StepRequest, dir: string, source: string, names: string[], extra: readonly AllowedSkill[]): Promise<void> {
+	private async prepare(req: StepRequest, dir: string, source: string, names: string[], extra: readonly AllowedSkill[]): Promise<GateRules> {
 		const rules = join(this.rulesRepo ?? gateRulesRepo(), "extensions", "lib", "gate-rules.ts"); // the gate Pi runs (#221)
-		await loadGateRules(rules); // the ab2a368 contract, or the step does not start
+		const loaded = await loadGateRules(rules); // the ab2a368 contract, or the step does not start
 		const gate = join(dir, "gate");
 		const plugin = join(dir, `${PLUGIN}-plugin`);
 		rmSync(gate, { recursive: true, force: true });
@@ -294,16 +295,17 @@ export class ClaudeEngine implements Engine {
 			...names.map((n) => `- ${PLUGIN}:${n}: ${describeSkill(join(source, n, "SKILL.md"))}`),
 			...mine.lines,
 		].join("\n"));
+		return loaded; // the collector asks it, after the fact, about a call Claude Code refused before the hook (#287)
 	}
 
-	private spawnStep(req: StepRequest, args: string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string }): Promise<StepResult> {
+	private spawnStep(req: StepRequest, args: string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string; rules: GateRules }): Promise<StepResult> {
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// As PiEngine: cmd /s /c strips one outer pair of quotes; every argument is quoted, and none can hold a quote or % ! ^ (claudeArgs).
 		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");
 		const [cmd, cmdArgs] = isCmd ? ["cmd.exe", ["/d", "/s", "/c", `"${line}"`]] : [this.command, args];
 		return new Promise((resolve, reject) => {
 			const child = this.spawnClaude(cmd, cmdArgs, { cwd: req.cwd, windowsHide: true, windowsVerbatimArguments: isCmd, detached: process.platform !== "win32", env });
-			const collector = new ClaudeJsonCollector({ plugin: env.CREW_CLAUDE_PLUGIN, skills: JSON.parse(env.CREW_CLAUDE_SKILLS ?? "[]") as string[] });
+			const collector = new ClaudeJsonCollector({ plugin: env.CREW_CLAUDE_PLUGIN, skills: JSON.parse(env.CREW_CLAUDE_SKILLS ?? "[]") as string[], allows: stepAllows(env, files.rules) });
 			// A cut-off step reported no result: its spend is unknown, so it counts the whole budget Claude Code was held to (ADR 0021). So N resumes
 			// cannot spend N times what is left. One that ended before the init event (no session, the in-use refusal) reached no model: $0.
 			const budget = req.budgetUsd ?? 0;
