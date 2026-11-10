@@ -53,6 +53,23 @@ function groupHtml(g, extra) {
 	return `<section class="group-sec" aria-labelledby="g-${g.key}">${groupHead(g, `<button type="button" class="group-toggle" id="gt-${g.key}" aria-expanded="${open}" aria-controls="gb-${g.key}" data-group="${key}">${groupLabel(g)}</button>`)}<div class="group-body" id="gb-${g.key}" ${open ? "" : "hidden"}>${cards}</div></section>`;
 }
 
+const HEALTH_EVERY_MS = 5 * 60_000;
+
+/**
+ * The System checks that failed, as a line above the list (#228): a job started on a broken setup only says so when it stops. Asked at
+ * most every five minutes and never waited for: the page shows the line when the answer comes. A check that cannot be read shows no line
+ * here; System says why.
+ */
+function healthLine() {
+	const h = state.health;
+	if (!h || Date.now() - h.at > HEALTH_EVERY_MS) {
+		const mine = (state.health = { at: Date.now(), failed: h?.failed ?? [] });
+		api("/api/health").then(({ checks }) => (mine.failed = checks.filter((c) => c.status === "fail").map((c) => c.name)), () => (mine.failed = [])).finally(() => window.dispatchEvent(new Event("crew:render")));
+	}
+	const n = state.health.failed.length;
+	return n ? `<p class="health-line" role="status"><span class="dot fail" aria-hidden="true"></span><span class="grow">${n === 1 ? "A setup check failed" : `${n} setup checks failed`}: ${esc(state.health.failed.join(", "))}. A job can stop at its first step.</span><a class="btn small" href="#system">Open System</a></p>` : "";
+}
+
 export async function jobList() {
 	const { status, q, folder } = state.filters;
 	// Unfiltered, the list is the one render() already fetches for the waiting count (#36).
@@ -72,6 +89,7 @@ export async function jobList() {
 	// The summary row comes right after what needs you: it is what crew did without you.
 	const body = byFolder ? groups.map((g, i) => `${headRow(g, i ? "" : toggle)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g, i) => `${groupHtml(g, i ? "" : toggle)}${g.key === "needs" ? digest : ""}`).join("");
 	return `<div class="stack">
+		${healthLine()}
 		<div id="filter-body" class="filter-body${state.filtersOpen ? " open" : ""}">
 			<div class="row toolbar"><input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select></div>
 			<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>

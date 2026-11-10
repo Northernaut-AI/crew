@@ -243,6 +243,10 @@ describe("panel UI helpers", () => {
 		assert.match(waitReason(parked([{ command: "npm run build", reason: "r", role: "worker", round: 1 }])), /^Asks to run 1 command: npm run build/);
 		assert.equal(waitReason({ status: "awaiting_push_approval", verdict: "APPROVE" }), "The review says APPROVE. Ready to push.");
 		assert.equal(waitReason({ status: "failed", note: "boom\nsecond line" }), "Failed: boom");
+		const stepFailed = { status: "failed", steps: [{ role: "planner", round: 1, status: "done" }, { role: "worker", round: 1, status: "failed", error: "Provider error: 529 overloaded" }] };
+		assert.equal(waitReason(stepFailed), "Failed: Provider error: 529 overloaded", "#228: the step's error, not \"no error text\"");
+		assert.match(explainStop(stepFailed)?.points[0] ?? "", /model provider did not answer \(Provider error: 529 overloaded\)/);
+		assert.equal(waitReason({ status: "failed", steps: [] }), "Failed: no error text");
 		assert.equal(waitReason({ status: "working" }), "No process runs it. Resume or reject it on the job page.");
 		const jobs = ui("jobs.js");
 		assert.match(jobs, /data-confirm="\$\{act\.action\}" data-id="\$\{esc\(j\.id\)\}"/, "the card's button is the job page's confirm button");
@@ -346,6 +350,16 @@ describe("panel UI files", () => {
 		assert.match(ui("app.js"), /b\.dataset\.tab === navTab\(tab\)/);
 		assert.match(ui("index.html"), /<a class="top-link top-docs" href="\/docs">Docs<\/a>/);
 		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under More");
+	});
+
+	test("#228: a failed System check shows a line above the Jobs list, read from /api/health at most every five minutes and never waited for", () => {
+		const jobs = ui("jobs.js");
+		assert.match(jobs, /const HEALTH_EVERY_MS = 5 \* 60_000;/);
+		assert.match(jobs, /api\("\/api\/health"\)\.then\(\(\{ checks \}\) => \(mine\.failed = checks\.filter\(\(c\) => c\.status === "fail"\)/);
+		assert.match(jobs, /\.finally\(\(\) => window\.dispatchEvent\(new Event\("crew:render"\)\)\)/, "the list shows first; the line comes with the answer");
+		assert.match(jobs, /esc\(state\.health\.failed\.join\(", "\)\)/, "check names go through esc");
+		assert.match(jobs, /<a class="btn small" href="#system">Open System<\/a>/);
+		assert.match(jobs, /<div class="stack">\n\t\t\$\{healthLine\(\)\}/, "first on the page");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {

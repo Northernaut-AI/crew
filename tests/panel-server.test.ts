@@ -259,6 +259,13 @@ describe("panel server", () => {
 		}
 	});
 
+	test("#228: /api/health gives the System checks alone (for the Jobs page's banner), with the token only", async () => {
+		const { base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/health`)).status, 401);
+		const { checks } = (await (await fetch(`${base}/api/health`, { headers: auth })).json()) as { checks: { id: string; status: string }[] };
+		assert.ok(checks.some((c) => c.id === "pi" && c.status === "fail"), "the fake Pi fails its check");
+	});
+
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };
