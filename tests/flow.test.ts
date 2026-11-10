@@ -14,7 +14,7 @@ import { parseVerdict } from "../src/prompts.ts";
 import { leftToPeople } from "../src/proposals-left.ts";
 import { Store } from "../src/store.ts";
 import { type Actions, type Engine, type Job, PrBaseMismatch, type StepRequest, type StepResult } from "../src/types.ts";
-import { FakeDocker } from "./fake-docker.ts";
+import { FakeDocker, withSandboxPi } from "./fake-docker.ts";
 import { PLAN6 } from "./fake-crew.ts";
 
 const home = mkdtempSync(join(tmpdir(), "crew-"));
@@ -1732,8 +1732,12 @@ test("the gate's allowed list reaches a local job only in a sandbox with no netw
 	assert.equal(allowed({}), undefined);
 	assert.deepEqual(allowed({ runTests: true }), ["npm test"]);
 	assert.equal(allowed({ runTests: true, issue: 7 }), undefined, "never a board job on the host");
-	assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), ["npm test"], "a container nothing can leave");
-	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, issue: 7 }), undefined, "a copied .env could leave over the network");
+	await withSandboxPi(() => {
+		assert.deepEqual(allowed({ sandboxCfg: { image: "node:24", network: "none" }, sandbox: "crew-j1", issue: 7 }), ["npm test"], "a container nothing can leave, which the repo chose");
+		assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "bridge" }, sandbox: "crew-j1", issue: 7 }), undefined, "a copied .env could leave over the network");
+		assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "none" }, issue: 7 }), undefined, "no container started for the step: the settings alone are not enough (#186 review C1)");
+	});
+	assert.equal(allowed({ sandboxCfg: { image: "node:24", network: "none" }, sandbox: "crew-j1", issue: 7 }), undefined, "no proof that Pi runs bash in it (#186 review C1)");
 });
 
 test("a person's grant goes to the gate as its own exact list, never in the allowed list; the job's Tier 2 globs go too (#101, #145, #159)", async () => {

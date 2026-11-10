@@ -1,4 +1,35 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DockerCli } from "../src/sandbox.ts";
+
+/**
+ * Pi's folder with northernaut-pi installed, its permission gate and sandbox-bash on disk, so crew has its proof that a step's bash runs
+ * in the container (`sandboxBashProven`, #186 review C1). `entry`: the package entry in Pi's settings (default: the whole package).
+ */
+export function sandboxPi(entry: unknown = "git:github.com/Northernaut-AI/northernaut-pi"): string {
+	const pi = mkdtempSync(join(tmpdir(), "crew-sandbox-pi-"));
+	const root = join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi", "extensions");
+	mkdirSync(root, { recursive: true });
+	for (const f of ["permission-gate.ts", "sandbox-bash.ts"]) writeFileSync(join(root, f), "");
+	writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: [entry] }));
+	return pi;
+}
+
+/** Runs `fn` with `pi` as Pi's folder and a command named pi (in a folder that does not exist: nothing runs it), then puts the environment back. */
+export async function withSandboxPi<T>(fn: () => T | Promise<T>, pi = sandboxPi()): Promise<T> {
+	const was = { dir: process.env.PI_CODING_AGENT_DIR, cmd: process.env.CREW_PI };
+	process.env.PI_CODING_AGENT_DIR = pi;
+	process.env.CREW_PI = join(pi, "no-bin", "pi");
+	try {
+		return await fn();
+	} finally {
+		for (const [k, v] of [["PI_CODING_AGENT_DIR", was.dir], ["CREW_PI", was.cmd]] as const) {
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+		}
+	}
+}
 
 /** A fake `docker` CLI: records every call and keeps container state (name -> running). */
 export class FakeDocker implements DockerCli {

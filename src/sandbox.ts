@@ -4,6 +4,7 @@ import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
 import { DEFAULT_SANDBOX, SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, TEST_TIMEOUT_MS } from "./config.ts";
 import { extensionArgs } from "./engine.ts";
+import { sandboxBashProven } from "./gate-proof.ts";
 import type { Engine, Job, TestRunner } from "./types.ts";
 
 /**
@@ -231,11 +232,11 @@ async function defaultSandbox(job: Job, cfg: CrewConfig, docker: DockerCli, engi
 		job.sandboxOff = "set in Settings";
 		return;
 	}
-	const probe = engine?.sandbox === false || extensionArgs().length ? undefined : await probeDocker(docker);
-	if (!probe || "problem" in probe) {
-		const why = probe?.problem ?? (engine?.sandbox === false ? "this job's engine cannot use the sandbox" : "the crew-plain profile turns off the sandbox-bash extension");
-		return runsOnHost(job, why, probe ? "Start Docker Desktop, or set" : "Set");
-	}
+	if (engine?.sandbox === false || extensionArgs().length) return runsOnHost(job, engine?.sandbox === false ? "this job's engine cannot use the sandbox" : "the crew-plain profile turns off the sandbox-bash extension", "Set");
+	// #186 review C1: a default the steps could not keep (PiEngine refuses an unproven sandboxed step) is the host, with the reason.
+	if (!sandboxBashProven(process.env, job.repo)) return runsOnHost(job, "crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings", "Install northernaut-pi in Pi with sandbox-bash on, or set");
+	const probe = await probeDocker(docker);
+	if ("problem" in probe) return runsOnHost(job, probe.problem, "Start Docker Desktop, or set");
 	job.sandboxCfg = { ...DEFAULT_SANDBOX };
 	try {
 		job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
@@ -249,6 +250,12 @@ function runsOnHost(job: Job, why: string, fix: string): void {
 	job.sandboxOff = why;
 	job.startNote = [job.startNote, `${why}, so this job runs without the sandbox. ${fix} "sandbox": "off" in crew's settings.json to hide this note`].filter(Boolean).join("; ");
 }
+
+/**
+ * Whether the job's next step really runs in a container (#186 review C1): one started for it (`job.sandbox`, which a stop removes), and
+ * the proof that Pi's `bash` runs there. Never `sandboxCfg` alone: what widens the gate's list keys on this.
+ */
+export const inSandbox = (job: Job, env: NodeJS.ProcessEnv = process.env): boolean => !!job.sandbox && !!job.sandboxCfg && sandboxBashProven(env, job.repo);
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {

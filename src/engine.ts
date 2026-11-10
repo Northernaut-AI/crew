@@ -6,6 +6,7 @@ import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
+import { sandboxBashProven } from "./gate-proof.ts";
 import { STEP_VARS } from "./step-guard.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -22,6 +23,9 @@ export function piArgs(sessionId: string, model: string, tools: readonly string[
 	if (!validModelName(model)) throw new Error(`Refusing unsafe model name for pi: ${model}`); // a leading - would be read as a flag (#82)
 	return ["--mode", "json", "--session-id", sessionId, "--model", model, ...(tools.length ? ["--tools", tools.join(",")] : ["--no-tools"]), ...(mcp.length ? [] : ["--no-mcp"]), "--print"];
 }
+
+/** #186 review C1: why a sandboxed step (explicit or default; role steps, fallbacks, bench, improve) does not start without `sandboxBashProven`. */
+export const SANDBOX_UNPROVEN = "This step runs in the sandbox, but crew cannot see that Pi loads northernaut-pi's sandbox-bash extension (crew-plain, a CREW_PI of your own, or Pi's settings or .pi/settings.json in the checkout turn it off), so bash would run on this machine. Crew refuses the step: install northernaut-pi in Pi with sandbox-bash on, and use the crew profile.";
 
 /** The panel's crew-plain profile: Pi loads no package, so also not the permission gate. */
 export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW_PI_NO_EXTENSIONS === "1" ? ["--no-extensions"] : []);
@@ -74,7 +78,6 @@ export function gatePackageSources(piDir: string): string[] {
 /** Is the northernaut-pi package in Pi's settings? */
 export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
 
-
 /**
  * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
  * Pi's settings, so without it every step would run ungated while crew still reports a gate. Allowed: crew-plain on purpose
@@ -121,7 +124,7 @@ export class PiEngine implements Engine {
 		if (req.noContext) args.push("--no-context-files"); // the judge (#208): no AGENTS.md or CLAUDE.md (Pi 1.4.0 and 1.5.0 have the flag)
 		const noGate = missingGate(this.command);
 		if (noGate) return Promise.reject(new Error(noGate));
-		if (req.sandbox && extensionArgs().length) return Promise.reject(new Error("This repo sets a sandbox, and the sandbox needs northernaut-pi's sandbox-bash extension. With extensions off (crew-plain), bash would run on the host, so crew refuses to start the step. Use the crew profile."));
+		if (req.sandbox && !sandboxBashProven(process.env, req.cwd)) return Promise.reject(new Error(SANDBOX_UNPROVEN));
 		args.push(...extensionArgs());
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.

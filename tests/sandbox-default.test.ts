@@ -4,17 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULT_SANDBOX, DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
+import { PiEngine, SANDBOX_UNPROVEN } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
+import { allowedFor } from "../src/flow-steps.ts";
+import { gateProven, sandboxBashProven } from "../src/gate-proof.ts";
 import { sandboxCheck, type Exec } from "../src/panel/health.ts";
 import { sandboxText } from "../src/panel/ui/thread.js";
 import { type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
 import { checkSettings, settingsConfigFor, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepResult } from "../src/types.ts";
-import { FakeDocker } from "./fake-docker.ts";
+import { FakeDocker, sandboxPi, withSandboxPi } from "./fake-docker.ts";
 import { PLAN6, ScriptEngine, TinyActions } from "./fake-crew.ts";
 
 /** #186: local jobs get the Docker sandbox by default when Docker answers; a default that cannot be met never fails a job. */
+/** Pi with northernaut-pi's gate and sandbox-bash, so crew has its proof that bash runs in the container (review C1); one describe takes it away. */
+process.env.PI_CODING_AGENT_DIR = sandboxPi();
+process.env.CREW_PI = join(process.env.PI_CODING_AGENT_DIR, "no-bin", "pi");
 const tmp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 const checkout = () => {
 	const dir = tmp("crew-sbxdef-");
@@ -158,6 +164,43 @@ describe("the default sandbox (#186)", () => {
 		assert.deepEqual(checkSettings({ sandbox: "off" }), { sandbox: "off" });
 		assert.throws(() => checkSettings({ sandbox: false }), /sandbox must be "on" or "off"/);
 		assert.throws(() => updateSettings({}, { sandbox: "off" } as never), /unknown field: sandbox/, "the panel's token must not lower the guard");
+	});
+});
+
+describe("proof that bash runs in the container (#186 review C1)", () => {
+	const GATE_ONLY = { source: "git:github.com/Northernaut-AI/northernaut-pi", extensions: ["extensions/permission-gate.ts"] };
+	/** A PiEngine that never starts Pi: a step that passes every check rejects with "spawned". */
+	const pi = () => new PiEngine(process.env.CREW_PI, 60_000, [], (() => {
+		throw new Error("spawned");
+	}) as never);
+	const step = (cwd: string) => ({ role: "worker" as const, sessionId: "s1", model: "anthropic/x", tools: ["bash"], prompt: "p", cwd, resume: false, sandbox: { name: "crew-j1", root: cwd } });
+
+	test("Pi's settings keep the gate but drop sandbox-bash: a default job runs on the host with the reason, and gets no allowed list", async () => {
+		await withSandboxPi(async () => {
+			assert.equal(gateProven(process.env), true, "the gate alone is proven, as before");
+			assert.equal(sandboxBashProven(process.env), false);
+			const docker = new FakeDocker();
+			const j = job({ allowedCommands: ["npm test"] });
+			await prepareSandbox(j, auto, docker, engineWith());
+			assert.deepEqual([j.sandboxCfg, j.sandbox, docker.calls.length], [undefined, undefined, 0]);
+			assert.match(j.sandboxOff ?? "", /sandbox-bash/);
+			assert.match(j.startNote ?? "", /so this job runs without the sandbox\. Install northernaut-pi in Pi with sandbox-bash on, or set "sandbox": "off"/);
+			assert.equal(allowedFor(j), undefined);
+			assert.equal(allowedFor({ ...j, sandboxCfg: { ...DEFAULT_SANDBOX }, sandbox: "crew-j1" }), undefined, "the list keys on the proof, never on the settings");
+			await assert.rejects(pi().runStep(step(j.repo)), (e: Error) => e.message === SANDBOX_UNPROVEN, "an explicit sandbox: the step is refused, never run on the host");
+		}, sandboxPi(GATE_ONLY));
+	});
+
+	test("a .pi/settings.json written between steps that turns sandbox-bash off: the next step is refused and the list is gone", async () => {
+		const repo = checkout();
+		const j = job({ repo, sandboxCfg: { ...DEFAULT_SANDBOX }, sandbox: "crew-j1", allowedCommands: ["npm test"] });
+		await assert.rejects(pi().runStep(step(repo)), /spawned/, "proven: the step starts");
+		assert.deepEqual(allowedFor(j), ["npm test"]);
+		mkdirSync(join(repo, ".pi"));
+		writeFileSync(join(repo, ".pi", "settings.json"), JSON.stringify({ packages: [{ source: "git:github.com/Northernaut-AI/northernaut-pi", autoload: false, extensions: ["-extensions/sandbox-bash.ts"] }] }));
+		assert.equal(gateProven(process.env, repo), true, "the gate is still proven there");
+		await assert.rejects(pi().runStep(step(repo)), (e: Error) => e.message === SANDBOX_UNPROVEN);
+		assert.equal(allowedFor(j), undefined);
 	});
 });
 

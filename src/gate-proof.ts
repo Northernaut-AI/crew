@@ -22,6 +22,8 @@ import type { Job } from "./types.ts";
 
 /** The gate's own extension files in the package. */
 const GATE_FILES = ["extensions/permission-gate.ts"];
+/** The gate and sandbox-bash, the extension that runs Pi's `bash` tool in a job's container (#186 review C1). */
+const SANDBOX_FILES = [...GATE_FILES, "extensions/sandbox-bash.ts"];
 
 type Settings = { packages?: unknown; extensions?: unknown };
 type Entry = { source?: unknown; extensions?: unknown; autoload?: unknown };
@@ -142,16 +144,16 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((p) =
 const rootOf = (piDir: string, r: GitRepo) => resolve(piDir, "git", r.host, ...r.path.split("/"));
 
 /** Whether a package entry's `extensions` filter keeps the gate in the package at `root` (Pi's `applyPackageFilter`): absent all, `[]` none. */
-export function filterKeepsGate(filter: unknown, root = resolve("/pi/git/github.com/Northernaut-AI/northernaut-pi")): boolean {
+export function filterKeepsGate(filter: unknown, root = resolve("/pi/git/github.com/Northernaut-AI/northernaut-pi"), wanted = GATE_FILES): boolean {
 	if (filter === undefined) return true;
-	return strings(filter) && filter.length > 0 && GATE_FILES.every((f) => survives(join(root, f), filter, root) === true);
+	return strings(filter) && filter.length > 0 && wanted.every((f) => survives(join(root, f), filter, root) === true);
 }
 
 /** An `autoload: false` entry (Pi's `applyAutoloadDisabledPatterns`): each glob or path that names the file turns it on or off, the last one counts. */
-function deltaState(filter: unknown, root: string): Maybe | "unknown" {
+function deltaState(filter: unknown, root: string, wanted: string[]): Maybe | "unknown" {
 	const patterns = filter ?? [];
 	if (!strings(patterns)) return "unknown";
-	const states = GATE_FILES.map((f) => {
+	const states = wanted.map((f) => {
 		let state: Maybe | "unknown";
 		for (const p of patterns) {
 			const target = p.slice(/^[!+-]/.test(p) ? 1 : 0);
@@ -284,8 +286,8 @@ export function gateRulesSource(env: NodeJS.ProcessEnv = process.env, dev = join
 }
 export const gateRulesRepo = (env: NodeJS.ProcessEnv = process.env): string => gateRulesSource(env).dir;
 
-/** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). */
-export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string): boolean {
+/** The proof for a run whose steps run in `repo` (the job's tree), or for no repo at all (the panel's defaults). `wanted`: the package's files that must load. */
+export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string, wanted = GATE_FILES): boolean {
 	if (extensionArgs(env).length || !/^pi(\.cmd|\.exe)?$/i.test((env.CREW_PI ?? defaultPiCommand()).split(/[\\/]/).pop() ?? "")) return false;
 	const piDir = resolve(defaultPiDir(env));
 	const personal = read(join(piDir, "settings.json"));
@@ -296,14 +298,14 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source))) return false;
 	const gates = gateEntries(mine);
 	const roots = gates.map(({ repo: r }) => rootOf(piDir, r));
-	const files = roots.flatMap((root) => GATE_FILES.map((f) => join(root, f)));
+	const files = roots.flatMap((root) => wanted.map((f) => join(root, f)));
 	// The gate's own entries in Pi's settings, with its files where Pi loads them (fix round 4), each keeping it: by its filter, or (autoload: false) by naming it on.
 	if (!gates.length || !files.every((f) => existsSync(f))) return false;
-	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i]) === true : filterKeepsGate(entry.extensions, roots[i])))) return false;
+	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i], wanted) === true : filterKeepsGate(entry.extensions, roots[i], wanted)))) return false;
 	// The repo's: only an `autoload: false` change of a personal entry (the same name), and one that does not turn the gate off.
 	const changes = gateEntries(theirs).every(({ entry, repo: r }) => {
 		const base = gates.find((m) => m.repo.host === r.host && m.repo.path === r.path);
-		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r)) : "unknown";
+		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r), wanted) : "unknown";
 		return state !== false && state !== "unknown";
 	});
 	if (!changes) return false;
@@ -321,13 +323,21 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string):
 				return false; // missing, or crew cannot read it
 			}
 			if (!st.isDirectory() || !(gateRoots.has(canon(path)) || packageName(path) === "northernaut-pi")) continue;
-			const state = entry.autoload === false ? deltaState(entry.extensions, path) : filterKeepsGate(entry.extensions, path);
+			const state = entry.autoload === false ? deltaState(entry.extensions, path, wanted) : filterKeepsGate(entry.extensions, path, wanted);
 			if (state === false || state === "unknown") return false;
 		}
 	}
 	const gateFiles = new Set(files.map(canon));
 	return topLevelKeeps(personal, piDir, gateFiles, files) && (repo === undefined || topLevelKeeps(project, projectBase, gateFiles, files));
 }
+
+/**
+ * Proof that a sandboxed step's `bash` runs in its container (#186 review C1): `gateProven` with sandbox-bash among the files that must
+ * load, so false for crew-plain, a CREW_PI of your own, a filter in Pi's settings or in `repo`'s `.pi/settings.json` that drops it, or a
+ * source crew cannot read. Without it the allowed list would run on this machine.
+ * shortcut: a static proof, so another package that registers its own `bash` after sandbox-bash is past it; upgrade when northernaut-pi gives a load marker crew can check.
+ */
+export const sandboxBashProven = (env: NodeJS.ProcessEnv = process.env, repo?: string): boolean => gateProven(env, repo, SANDBOX_FILES);
 
 /** The models RouterEngine runs on Claude Code (src/engines/claude.ts `holdsBudget`); every other model of a `claude` job runs on Pi. */
 export const runsOnClaudeCode = (model: string): boolean => model.startsWith("anthropic/");
