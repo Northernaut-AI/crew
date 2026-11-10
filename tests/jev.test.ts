@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
@@ -296,17 +296,11 @@ describe("the broker (#205)", () => {
 		assert.match(jevChannelPath("C:\\x", "win32"), /^\\\\\.\\pipe\\crew-jev-[0-9a-f]{16}$/, "random by default");
 		assert.notEqual(jevChannelPath("C:\\x", "win32"), jevChannelPath("C:\\x", "win32"));
 		assert.equal(jevChannelPath("/home/a/.crew/claude-steps/j1-worker-r1", "linux", "ab"), "/home/a/.crew/claude-steps/j1-worker-r1/jev-ab.sock");
-		const far = jevChannelPath(`/home/${"a".repeat(100)}`, "darwin", "ab");
-		assert.ok(far.endsWith("/crew-jev-ab.sock") && Buffer.byteLength(far) <= 100, far);
-		// A temp folder too long as well (#269): the socket goes to /tmp. Every path it returns fits a socket.
-		const old = process.env.TMPDIR;
-		process.env.TMPDIR = `/${"t".repeat(90)}`;
-		try {
-			assert.equal(jevChannelPath(`/home/${"a".repeat(100)}`, "darwin", "ab"), "/tmp/crew-jev-ab.sock");
-		} finally {
-			if (old === undefined) delete process.env.TMPDIR;
-			else process.env.TMPDIR = old;
-		}
+		// The temp folder is passed in, so the result does not depend on the host OS (a Windows host's tmpdir is not a POSIX path).
+		const far = `/home/${"a".repeat(100)}`;
+		assert.equal(jevChannelPath(far, "darwin", "ab", "/var/folders/xx/T"), "/var/folders/xx/T/crew-jev-ab.sock", "the temp folder when it fits");
+		// A temp folder too long as well (#269): the socket goes to /tmp.
+		assert.equal(jevChannelPath(far, "darwin", "ab", `/${"t".repeat(90)}`), "/tmp/crew-jev-ab.sock");
 	});
 
 	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {
