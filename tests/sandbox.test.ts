@@ -13,6 +13,7 @@ import { ensureSandbox, gitMount, isGitDirName, nestedGitDirs, prepareSandbox, r
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 // Real path: on macOS tmpdir() is under /var, a link to /private/var, and sandboxRoot resolves links (#31).
 const home = realpathSync(mkdtempSync(join(tmpdir(), "crew-sbx-")));
@@ -212,7 +213,7 @@ describe("sandbox (local jobs)", () => {
 		await assert.rejects(ensureSandbox(job(), SANDBOX, docker), /sandbox is configured but Docker is not available/);
 		assert.equal(docker.count("run"), 0);
 
-		const m = make({ planner: ["PLAN"] });
+		const m = make({ planner: [PLAN6] });
 		m.docker.available = false;
 		let j = await m.crew.start("t", REPO);
 		assert.equal(j.status, "failed");
@@ -229,7 +230,7 @@ describe("sandbox (local jobs)", () => {
 		git(base, "init", "-q", "-b", "main");
 		const pkg = join(base, "packages", "app");
 		mkdirSync(pkg, { recursive: true });
-		const m = make({ planner: ["PLAN"] });
+		const m = make({ planner: [PLAN6] });
 		const j = await m.crew.start("t", pkg);
 		assert.equal(j.status, "failed");
 		assert.match(j.note ?? "", /sandbox needs the repository's top folder \(.*app has no \.git\)/);
@@ -311,7 +312,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("every step gets the sandbox (root = the step's cwd); container removed while awaiting approval and recreated after", async () => {
-		const { crew, engine, docker, actions } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
+		const { crew, engine, docker, actions } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] });
 		let j = await crew.start("t", REPO);
 		assert.equal(j.status, "awaiting_plan_approval");
 		assert.deepEqual(docker.running(), [], "a background command must not touch the checkout while you review");
@@ -330,7 +331,7 @@ describe("sandbox (local jobs)", () => {
 
 	test("a step that made .crew.json invalid: the error still surfaces and the container is removed", async () => {
 		let bad = false;
-		const m = make({ planner: ["P"] }, sandboxed, () => {
+		const m = make({ planner: [PLAN6] }, sandboxed, () => {
 			if (bad) throw new Error(".crew.json: invalid JSON");
 			return sandboxed;
 		});
@@ -347,17 +348,17 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("container removed when the job ends: cancelled, needs_human, failed", async () => {
-		const a = make({ planner: ["P"] });
+		const a = make({ planner: [PLAN6] });
 		const ja = await a.crew.reject((await a.crew.start("t", REPO)).id);
 		assert.equal(ja.status, "cancelled");
 		assert.deepEqual([a.docker.running(), a.docker.count("rm")], [[], 1]);
 
-		const b = make({ planner: ["P"], worker: ["w"], reviewer: ["no verdict"] });
+		const b = make({ planner: [PLAN6], worker: ["w"], reviewer: ["no verdict"] });
 		const jb = await b.crew.approve((await b.crew.start("t", REPO)).id);
 		assert.equal(jb.status, "needs_human");
 		assert.deepEqual([b.docker.running(), b.docker.count("rm")], [[], 2], "once at plan approval, once at the end");
 
-		const c = make({ planner: ["P"] });
+		const c = make({ planner: [PLAN6] });
 		c.engine.runStep = async () => {
 			throw new Error("step timed out");
 		};
@@ -367,7 +368,7 @@ describe("sandbox (local jobs)", () => {
 	});
 
 	test("no sandbox configured: no docker call, no sandbox in any step (today's behaviour)", async () => {
-		const { crew, engine, docker } = make({ planner: ["P"], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, DEFAULTS);
+		const { crew, engine, docker } = make({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, DEFAULTS);
 		const j = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(j.status, "awaiting_push_approval");
 		assert.equal(j.sandbox, undefined);
@@ -389,7 +390,7 @@ describe("sandbox (local jobs)", () => {
 		crewJson({ image: "node:24-bookworm-slim" });
 		const docker = new FakeDocker();
 		const actions = new Actions1();
-		const engine = new Engine1({ planner: ["P"], worker: ["w", "w"], reviewer: ["no verdict", "Verdict: APPROVE"] }, actions);
+		const engine = new Engine1({ planner: [PLAN6], worker: ["w", "w"], reviewer: ["no verdict", "Verdict: APPROVE"] }, actions);
 		const crew = new Crew(new Store(home), engine, actions, (repo) => loadConfig(repo), undefined, docker);
 		let j = await crew.start("t", repo);
 		assert.deepEqual(j.sandboxCfg, { image: "node:24-bookworm-slim", network: "none" });
@@ -414,7 +415,7 @@ describe("sandbox (local jobs)", () => {
 		const real = checkout(mkdtempSync(join(tmpdir(), "crew-sbxreal-")));
 		const link = join(home, "linked-repo");
 		symlinkSync(real, link, "junction");
-		const { crew, engine, docker } = make({ planner: ["P"] });
+		const { crew, engine, docker } = make({ planner: [PLAN6] });
 		const j = await crew.start("t", link);
 		assert.equal(j.status, "awaiting_plan_approval");
 		assert.equal(engine.calls[0].cwd, link, "the step cwd is unchanged");

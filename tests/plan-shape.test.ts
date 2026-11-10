@@ -74,3 +74,57 @@ describe("the 6-column table (#184)", () => {
 	});
 });
 
+describe("the plan-shape check after the planner step (#231)", () => {
+	const skip = { skipPlanApproval: true } as const;
+
+	test("a plan of another shape: the planner's session goes on once with the exact errors, and the fixed plan passes", async () => {
+		const m = tinyCrew({ planner: ["1. fix src/a.ts", PLAN6], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("t", "/repo", skip);
+		const planners = m.engine.calls.filter((c) => c.role === "planner");
+		assert.equal(planners.length, 2);
+		assert.equal(planners[1].sessionId, planners[0].sessionId, "the same session");
+		assert.deepEqual([planners[1].resume, planners[1].followUp], [true, true]);
+		assert.match(planners[1].prompt, /^Crew could not read your plan as the planner skill's template:\n- no numbered step rows: .*\n- no "Out of scope:" line\n- no "Verify:" line\n/);
+		assert.match(planners[1].startPrompt ?? "", /You are the PLANNER[\s\S]*Crew could not read your plan/, "an engine with no session to go on starts again with the whole prompt");
+		assert.equal(job.steps.filter((s) => s.role === "planner").length, 1, "one planner step");
+		assert.equal(job.steps[0].output, PLAN6);
+		assert.ok(m.engine.calls.some((c) => c.role === "worker"), `the plan passed: ${job.status} ${job.note}`);
+		assert.deepEqual(job.answers?.map((a) => [a.kind, a.cause, a.result]), [["auto", "plan", "worked"]]);
+		assert.equal(job.steps[0].cost.toFixed(2), "0.20", "both planner calls count");
+	});
+
+	test("a second plan of another shape stops for a person with the cause plan", async () => {
+		const m = tinyCrew({ planner: ["prose", "still prose"], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("t", "/repo", skip);
+		assert.equal(m.engine.calls.filter((c) => c.role === "planner").length, 2);
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.match(job.note ?? "", /^crew cannot read the plan as the planner template \(no numbered step rows: .*; no "Out of scope:" line; no "Verify:" line\): a person decides$/);
+		assert.deepEqual(job.events?.map((e) => e.cause), ["plan"]);
+		assert.deepEqual(job.answers?.map((a) => [a.cause, a.result]), [["plan", "failed"]]);
+		const approved = await m.crew.approve(job.id);
+		assert.equal(approved.status, "awaiting_push_approval", "a person's approve goes on with the plan as it is");
+	});
+
+	test("with autoAnswer off, the first plan of another shape stops for a person", async () => {
+		const m = tinyCrew({ planner: ["prose"] }, { settings: { autoAnswer: false } });
+		const job = await m.crew.start("t", "/repo", skip);
+		assert.equal(m.engine.calls.length, 1);
+		assert.deepEqual([job.status, job.answers], ["awaiting_plan_approval", undefined]);
+		assert.match(job.note ?? "", /crew cannot read the plan as the planner template/);
+	});
+
+	test("never less careful: what the first plan stops for still stops the job when the fixed plan would pass", async () => {
+		const tier2 = "1. change risk-map.yml **TIER 2 - needs human approval**";
+		const m = tinyCrew({ planner: [tier2, PLAN6] });
+		const job = await m.crew.start("t", "/repo", skip);
+		assert.equal(job.status, "awaiting_plan_approval");
+		assert.match(job.note ?? "", /^plan touches Tier 2 \(a step marked TIER 2\)/);
+		assert.equal(m.engine.calls.filter((c) => c.role === "worker").length, 0);
+	});
+
+	test("a correct plan runs no extra planner call", async () => {
+		const m = tinyCrew({ planner: [PLAN6] });
+		const job = await m.crew.start("t", "/repo");
+		assert.deepEqual([job.status, job.note, job.answers, m.engine.calls.length], ["awaiting_plan_approval", undefined, undefined, 1]);
+	});
+});

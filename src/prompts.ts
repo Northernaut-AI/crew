@@ -40,6 +40,15 @@ export function plannerPrompt(job: Job): string {
 	].join("\n");
 }
 
+/** The plan-shape answer (#231, src/flow-stops.ts): the planner's session goes on with the exact errors. */
+export function planFixPrompt(errors: string[]): string {
+	return [
+		"Crew could not read your plan as the planner skill's template:",
+		...errors.map((e) => `- ${e}`),
+		"Write the whole plan again with the template's table, | # | Step | Files | Test | Tier | Done when |: one row per step, numbered 1, 2, ..., with all 6 cells filled in (Tier 0, 1 or 2), then the Out of scope: and Verify: lines. Keep the plan itself unless an error says otherwise. You are still read-only.",
+	].join("\n");
+}
+
 /** How much of each issue or PR body the triager sees (#114). */
 const TRIAGE_BODY_CHARS = 400;
 

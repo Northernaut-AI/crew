@@ -12,6 +12,7 @@ import { benchMain } from "../src/stats-cli.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "crew-bench-"));
 const gitIn = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
@@ -110,9 +111,9 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("each job on the engine it saved (#195), today's for a job saved before #194", async () => {
-		const claude = new BenchEngine({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const claude = new BenchEngine({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const seen: (string | undefined)[] = [];
-		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { engine: "claude" }, DEFAULTS, async (job) => (seen.push(job.engine), job.engine === "claude" ? claude : s.engine));
+		const s = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { engine: "claude" }, DEFAULTS, async (job) => (seen.push(job.engine), job.engine === "claude" ? claude : s.engine));
 		const run = await s.bench.run([s.store.load(s.job.id), { ...s.store.load(s.job.id), id: "j202611080000ab13", engine: undefined }], 5);
 		assert.equal(run.status, "done", run.note);
 		assert.deepEqual(seen, ["claude", undefined]);
@@ -124,11 +125,11 @@ describe("crew bench (#178, ADR 0025)", () => {
 
 	test("a job that skipped its approvals counts a touch only where crew's stop list calls a person (#188); bench never pushes or merges", async () => {
 		const skips: Partial<Job> = { skipPlanApproval: true, skipPushApproval: true, events: [] };
-		const quiet = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, skips);
+		const quiet = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, skips);
 		const calm = await quiet.bench.run([quiet.job], 5);
 		assert.deepEqual(calm.jobs[0].touches, {}, "a plain change: no person");
 		quiet.clean();
-		const secret = setUp({ planner: ["PLAN"], worker: [(req) => (writeFileSync(join(req.cwd, ".env"), "TOKEN=x"), { text: "did it", cost: 0.1 })], reviewer: ["Verdict: APPROVE"] }, skips);
+		const secret = setUp({ planner: [PLAN6], worker: [(req) => (writeFileSync(join(req.cwd, ".env"), "TOKEN=x"), { text: "did it", cost: 0.1 })], reviewer: ["Verdict: APPROVE"] }, skips);
 		const [refs, file] = [secret.refs(), JSON.stringify(secret.store.load(secret.job.id))];
 		const run = await secret.bench.run([secret.job], 5);
 		assert.equal(run.jobs[0].status, "ok", run.jobs[0].error);
@@ -138,7 +139,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("a step that fails ends that job as an error and still removes its worktree and branch", async () => {
-		const s = setUp({ planner: ["PLAN"], worker: [() => Promise.reject(new Error("model down"))] });
+		const s = setUp({ planner: [PLAN6], worker: [() => Promise.reject(new Error("model down"))] });
 		const run = await s.bench.run([s.job], 5);
 		assert.equal(run.status, "done");
 		assert.equal(run.jobs[0].status, "error");
@@ -148,7 +149,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("a worker that switches to the person's branch: crew commits nothing there (review B)", async () => {
-		const s = setUp({ planner: ["PLAN"], worker: [(req) => (gitIn(req.cwd, "switch", "-q", "feature-x"), { text: "did it", cost: 0.1 })] });
+		const s = setUp({ planner: [PLAN6], worker: [(req) => (gitIn(req.cwd, "switch", "-q", "feature-x"), { text: "did it", cost: 0.1 })] });
 		gitIn(s.dir, "branch", "feature-x", s.base);
 		const run = await s.bench.run([s.job], 5);
 		assert.equal(run.jobs[0].status, "error");
@@ -159,7 +160,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("a sandboxed worker that makes a git repository inside the trial: crew commits nothing (review B)", async () => {
-		const s = setUp({ planner: ["PLAN"], worker: [(req) => (mkdirSync(join(req.cwd, "sub", ".git"), { recursive: true }), writeFileSync(join(req.cwd, "sub", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/x\n"), { text: "did it", cost: 0.1 })] }, {}, SANDBOXED);
+		const s = setUp({ planner: [PLAN6], worker: [(req) => (mkdirSync(join(req.cwd, "sub", ".git"), { recursive: true }), writeFileSync(join(req.cwd, "sub", ".git", "config"), "[core]\n\tfsmonitor = touch /tmp/x\n"), { text: "did it", cost: 0.1 })] }, {}, SANDBOXED);
 		const run = await s.bench.run([s.job], 5);
 		assert.equal(run.jobs[0].status, "error");
 		assert.match(run.jobs[0].error ?? "", /git repository inside the trial: nothing committed/);
@@ -168,7 +169,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("the sweep removes only the trials a killed run recorded, at their recorded tip; never a branch by its name (review B2)", async () => {
-		const s = setUp({ planner: ["PLAN", "PLAN"], worker: ["did it", "did it"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+		const s = setUp({ planner: [PLAN6, PLAN6], worker: ["did it", "did it"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		const env = new GitTrialEnv(join(s.home, "trials"));
 		mkdirSync(join(s.home, "bench"), { recursive: true });
 		const [dead, live, moved, unrecorded] = ["b202601010000dead", "b202601010000live", "b202601010000move", "b202601010000none"];
@@ -198,7 +199,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("a person's bench/perf-tuning survives a run (review B2)", async () => {
-		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const s = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		gitIn(s.dir, "branch", "bench/perf-tuning", s.base);
 		const run = await s.bench.run([s.job], 5);
 		assert.equal(run.jobs[0].trial?.removed, true);
@@ -208,14 +209,14 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("the cap: no step starts without its reserve, and the run stops over budget", async () => {
-		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const s = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
 		const run = await s.bench.run([s.job, s.job], 0.4);
 		assert.equal(run.status, "over_budget");
 		assert.deepEqual(s.engine.calls.map((c) => c.role), ["planner"], "0.2 spent + 0.25 reserve is over 0.4: the worker never starts");
 		assert.ok(run.costTotal <= run.costCap);
 		assert.equal(run.jobs.length, 1);
 		assert.match(run.jobs[0].error ?? "", /would exceed the cap/, "a job the cap cut off is not shown as a whole replay");
-		const none = setUp({ planner: ["PLAN"] });
+		const none = setUp({ planner: [PLAN6] });
 		const stopped = await none.bench.run([none.job], 0.2);
 		assert.deepEqual([stopped.status, none.engine.calls.length, stopped.jobs.length], ["over_budget", 0, 0], "nothing left: stopped before the run");
 		s.clean();
@@ -232,7 +233,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 
 	test("refused commands, no verdict and skipped approvals: the touches it would need", async () => {
 		const asks = [{ command: "npm run gen", reason: "Unchecked command" }];
-		const s = setUp({ planner: ["PLAN"], worker: [() => ({ text: "did it", cost: 0.1, asks })], reviewer: ["no verdict"] }, { skipPlanApproval: true, skipPushApproval: true, events: undefined });
+		const s = setUp({ planner: [PLAN6], worker: [() => ({ text: "did it", cost: 0.1, asks })], reviewer: ["no verdict"] }, { skipPlanApproval: true, skipPushApproval: true, events: undefined });
 		const run = await s.bench.run([s.job], 5);
 		assert.deepEqual(run.jobs[0].touches, { park: 1, verdict: 1 });
 		assert.deepEqual([run.jobs[0].status, run.jobs[0].stop, run.jobs[0].original.touches], ["stopped", "verdict", undefined]);
@@ -256,7 +257,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("tests run as the job flow runs them: in the sandbox container with one, never on the host for a job that had one (review B)", async () => {
-		const reply = { planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] };
+		const reply = { planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] };
 		const boxed = setUp(reply, { runTests: true, testCommand: "npm test" }, SANDBOXED);
 		const run = await boxed.bench.run([boxed.job], 5);
 		assert.equal(run.jobs[0].bench.testsPassed, true, run.jobs[0].error);
@@ -279,7 +280,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("--json: stdout has only JSON, the plan or the run; the lines for a person go to stderr (review B)", async () => {
-		const s = setUp({ planner: ["PLAN"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { costTotal: 9 });
+		const s = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { costTotal: 9 });
 		const [out, err]: string[][] = [[], []];
 		const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
 		const deps = { configFor: () => DEFAULTS, bench: async () => s.bench };
@@ -294,12 +295,12 @@ describe("crew bench (#178, ADR 0025)", () => {
 	});
 
 	test("a sandbox with no Docker, or an engine with no sandbox: the run stops before its first step (review B)", async () => {
-		const s = setUp({ planner: ["PLAN"] }, {}, SANDBOXED);
+		const s = setUp({ planner: [PLAN6] }, {}, SANDBOXED);
 		s.docker.available = false;
 		const run = await s.bench.run([s.job], 5);
 		assert.deepEqual([run.status, s.engine.calls.length, run.failedStepCost], ["failed", 0, 0]);
 		assert.match(run.note ?? "", /Docker is not available/);
-		const t = setUp({ planner: ["PLAN"] }, {}, SANDBOXED);
+		const t = setUp({ planner: [PLAN6] }, {}, SANDBOXED);
 		(t.engine as { sandbox?: boolean }).sandbox = false;
 		assert.match((await t.bench.run([t.job], 5)).note ?? "", /does not support the sandbox/);
 	});

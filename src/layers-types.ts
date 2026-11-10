@@ -2,8 +2,8 @@ import type { CommandAsk, Role } from "./types.ts";
 
 /** The data of the layers before a person (#208, #179, #181, ADR 0023), in their own file for the limit of src/types.ts. */
 
-/** A cause that stops a job for a person, with an automatic first answer (#179); `deny` and `done`: a finished worker round (#221). */
-export type AutoCause = "tests" | "base" | "verdict" | "commit" | "branch" | "deny" | "done";
+/** A cause that stops a job for a person, with an automatic first answer (#179); `deny` and `done`: a finished worker round (#221); `plan`: a plan of another shape (#231). */
+export type AutoCause = "tests" | "base" | "verdict" | "commit" | "branch" | "deny" | "done" | "plan";
 
 /** What crew answered without a person, for the job page and the summary (#182). */
 export interface Answer {

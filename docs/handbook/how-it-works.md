@@ -32,6 +32,8 @@ A reviewer gets the plan, the task, the test result, and the last review. Crew a
 
 These rules are text for the model, except the first: crew enforces the first rule itself. The reviewer also gets the approved plan's `Out of scope:` and `Verify:` lines, fenced as data (#184).
 
+**The plan's shape (#231).** A local job's plan must have the planner template's table, `| # | Step | Files | Test | Tier | Done when |`: at least one numbered row, 6 cells in each, a Tier of 0, 1 or 2, and the Files, Test and Done when cells filled in, then the `Out of scope:` and `Verify:` lines. Crew reads the Files and Tier cells by position for its plan-time Tier 2 check and its stop list. A plan of another shape gets one automatic first answer (below); a second one waits for you at `awaiting_plan_approval`, also when the plan approval is skipped. What the first plan stops for still stops the job. A CI job's plan is not checked here.
+
 ## Local jobs: commits and tests
 
 The permission gate can block `git commit` and test commands in a step, so crew does this work for a local job:
@@ -250,6 +252,7 @@ The judge makes at most 3 model calls in a job, never for a CI, fix or board job
 | The reviewer gave no verdict | The reviewer again, in a new round (a fresh session) | `reviewer gave no verdict` |
 | The worker made no commit | The worker again. When the worker's report ends with `Task: done` and the job branch already has the job's work (a diff since where the worker started) that no review read at this commit, the review is next instead (#221): no other worker round. Not in a test-fix round: the tests still fail, so the worker gets the one retry. For a fix job, the job's work is what its own workers changed, not the PR author's commits. | `worker made no new commits` |
 | A step left the job branch | Crew checks the job branch out again, only when the branch the step went to existed at the step's start with the same tip, or a detached HEAD has no commit beyond the job branch (git refuses when the checkout would overwrite changes) | `worker left branch`, `the reviewer left branch` |
+| A local job's plan does not have the planner template's shape (#231) | The planner's session goes on with the exact errors, once | `crew cannot read the plan as the planner template`: the job waits at `awaiting_plan_approval` |
 
 **Deny and continue (#221).** A worker round that parks only on checks the gate refused as unchecked, after the task is done, does not call you. Crew denies those commands for the job, as your reject does (later steps are told not to run them; nothing is kept in `decisions.jsonl`), and the review is next. All of these must hold, else the job parks as before:
 

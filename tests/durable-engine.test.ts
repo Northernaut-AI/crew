@@ -12,6 +12,7 @@ import { Crew } from "../src/flow.ts";
 import { Store } from "../src/store.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import type { StepRequest } from "../src/types.ts";
+import { PLAN6 } from "./fake-crew.ts";
 
 // The pinned packages come from `npm ci`; a plain checkout skips these tests (CI, with CREW_E2E_REQUIRED=1, fails instead).
 // Any other load error (a broken durable.ts) fails loudly.
@@ -404,7 +405,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		git("commit", "-q", "-m", "config");
 		withOrigin(repo);
 		const write = fauxAssistantMessage(fauxToolCall("write", { path: "a.txt", content: "x\n" }), { stopReason: "toolUse" });
-		const models = faux({ fauxa: [text("PLAN"), write, text("done")], fauxb: [text("Verdict: APPROVE")] });
+		const models = faux({ fauxa: [text(PLAN6), write, text("done")], fauxb: [text("Verdict: APPROVE")] });
 		const home = join(dir, "home");
 		const crew = new Crew(new Store(home), new DurableEngine({ jev: NO_JEV, home, models, piRepo }), new GitActions());
 		let job = await crew.start("add a.txt", repo);

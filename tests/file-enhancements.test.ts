@@ -10,7 +10,7 @@ import { fileEnhancementsNow, issuesLine, MAX_ENHANCEMENTS_PER_JOB } from "../sr
 import { checkSettings, resolveRunOptions, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import type { IssueRef, Job } from "../src/types.ts";
-import { type Reply, ScriptEngine, TinyActions } from "./fake-crew.ts";
+import { PLAN6, type Reply, ScriptEngine, TinyActions } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 /** #118: with fileEnhancements, a step's ideas are filed right after the step, labelled enhancement; bugs wait for the stop. */
@@ -88,7 +88,7 @@ describe("ideas filed while the job runs (#118)", () => {
 
 	test("at most 10 in one pass and 20 in one job: a loop cannot flood the tracker", async () => {
 		const many = (from: number, n: number) => block(Array.from({ length: n }, (_, i) => idea(from + i)));
-		const c = crewWith({ planner: [many(1, 12)], worker: [many(13, 6), many(19, 6)], reviewer: ["Verdict: REQUEST CHANGES\n[must] fix it", "Verdict: APPROVE"] });
+		const c = crewWith({ planner: [`${PLAN6}\n${many(1, 12)}`], worker: [many(13, 6), many(19, 6)], reviewer: ["Verdict: REQUEST CHANGES\n[must] fix it", "Verdict: APPROVE"] });
 		let job = await c.crew.start("t", "/repo", { fileEnhancements: true, noIssues: false });
 		assert.equal(c.actions.filed.length, 10, "one pass");
 		job = await c.crew.approve(job.id);

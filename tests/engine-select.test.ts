@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { personEnv } from "./fake-crew.ts";
+import { personEnv, PLAN6 } from "./fake-crew.ts";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -103,7 +103,7 @@ describe("createEngine", () => {
 		const home = mkdtempSync(join(tmpdir(), "crew-job-engine-"));
 		t.after(() => rmSync(home, { recursive: true, force: true }));
 		delete process.env.CREW_ENGINE;
-		const replies = () => ({ planner: ["P"], worker: ["W"], reviewer: ["Verdict: APPROVE"] });
+		const replies = () => ({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] });
 		const engines = { pi: new ScriptEngine(replies()), claude: new ScriptEngine(replies()) };
 		const actions = new TinyActions();
 		engines.pi.actions = engines.claude.actions = actions;

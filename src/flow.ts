@@ -7,7 +7,7 @@ import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from ".
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
-import { doneNote, localPlanStop, measureTestsBefore, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
+import { doneNote, measureTestsBefore, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
@@ -243,7 +243,7 @@ export class Crew {
 						}
 						if (testsLocally(job) && job.testsBefore === undefined) await prepareSandbox(job, cfg, this.docker, engine).then(() => measureTestsBefore(this.actions, job, testRunnerFor(job, this.runTests, this.docker), cfg.worktreeSetup, save)); // the planner sees them (#184); a sandbox job's in its container
 						await this.step(job, "planner", cfg, plannerPrompt(job));
-						const local = job.ci ? undefined : localPlanStop(job, lastOutput(job, "planner") ?? "", dirname(this.store.dir));
+						const local = job.ci ? undefined : await shapedPlanStop(job, home, (fix) => this.step(job, "planner", cfg, plannerPrompt(job), fix)); // #231
 						if (local) return this.stop(job, local.status, local.note);
 						if (!job.ci) {
 							job.status = "working";
@@ -366,9 +366,9 @@ export class Crew {
 		}
 	}
 
-	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts). */
-	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
-		return roleStep({ engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
+	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts); `followUp`: a new message in its finished session. */
+	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string, followUp?: string): Promise<Step> {
+		return roleStep({ engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt, followUp);
 	}
 
 	private engineOf(job: Job): Promise<Engine> {

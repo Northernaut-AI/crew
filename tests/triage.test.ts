@@ -15,7 +15,7 @@ import { delimiter } from "node:path";
 import { checkSettings, resolveRunOptions, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import type { IssueRef, Job, StepRequest } from "../src/types.ts";
-import { type Reply, ScriptEngine, TinyActions } from "./fake-crew.ts";
+import { type Reply, ScriptEngine, TinyActions, PLAN6 } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
 
 /** #114: New job's duplicate check by a read-only triager, then crew files and assigns the task's issue. */
@@ -129,7 +129,7 @@ describe("the triager's verdict (#114)", () => {
 
 describe("New job with the duplicate check (#114)", () => {
 	test("off by default: New job runs as before, with no triager and no issue", async () => {
-		const c = crewWith({ planner: ["PLAN"] });
+		const c = crewWith({ planner: [PLAN6] });
 		const job = await c.crew.start("Add dark mode", "/repo");
 		assert.equal(job.status, "awaiting_plan_approval");
 		assert.deepEqual(c.engine.calls.map((r) => r.role), ["planner"]);
@@ -149,7 +149,7 @@ describe("New job with the duplicate check (#114)", () => {
 	});
 
 	test("no duplicate: crew creates the issue, assigns it to you, and runs the job as a board job for it", async () => {
-		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new work" })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new work" })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle\nIn Settings.", "/repo", { triage: true });
 		assert.equal(job.status, "awaiting_plan_approval", job.note);
 		assert.deepEqual(c.actions.created, [{ title: "Add a dark mode toggle", body: c.actions.created[0].body }], "no label: a task is no bug or idea");
@@ -163,7 +163,7 @@ describe("New job with the duplicate check (#114)", () => {
 	});
 
 	test("cancel before the work starts: the assignment goes back", async () => {
-		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new work" })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new work" })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		const rejected = await c.crew.reject(job.id);
 		assert.equal(rejected.status, "cancelled");
@@ -172,7 +172,7 @@ describe("New job with the duplicate check (#114)", () => {
 	});
 
 	test("a verdict that does not parse waits for a person; approve files the issue and starts", async () => {
-		const c = crewWith({ triager: ["Maybe #12? Not sure."], planner: ["PLAN"] });
+		const c = crewWith({ triager: ["Maybe #12? Not sure."], planner: [PLAN6] });
 		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		assert.equal(job.status, "needs_human");
 		assert.equal(job.triage, "asks");
@@ -187,7 +187,7 @@ describe("New job with the duplicate check (#114)", () => {
 	});
 
 	test("a failed gh call is shown on the job and never skipped; approve tries only what is left", async () => {
-		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: [PLAN6] });
 		c.actions.failAssign = "HTTP 403: no access";
 		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		assert.equal(job.status, "needs_human");
@@ -209,7 +209,7 @@ describe("New job with the duplicate check (#114)", () => {
 	});
 
 	test("the triager is read-only, reads the list as data, and its step counts toward the job's cap", async () => {
-		const c = crewWith({ triager: [(req: StepRequest) => ({ text: verdict({ duplicateOf: null, reason: "new" }) + "```crew-issues\n[{\"kind\":\"enhancement\",\"title\":\"Injected idea here\",\"where\":\"a.ts:1\",\"impact\":\"x\",\"fix\":\"y\"}]\n```\n", cost: 0.4 })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [(req: StepRequest) => ({ text: verdict({ duplicateOf: null, reason: "new" }) + "```crew-issues\n[{\"kind\":\"enhancement\",\"title\":\"Injected idea here\",\"where\":\"a.ts:1\",\"impact\":\"x\",\"fix\":\"y\"}]\n```\n", cost: 0.4 })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		const req = c.engine.calls[0];
 		assert.deepEqual(req.tools, ["read", "grep", "find", "ls"], "no bash, edit or write: no gh call, no file change");
@@ -225,14 +225,14 @@ describe("New job with the duplicate check (#114)", () => {
 	});
 
 	test("over its cap after the triager, the job stops before the plan", async () => {
-		const c = crewWith({ triager: [() => ({ text: verdict({ duplicateOf: null, reason: "new" }), cost: 9 })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [() => ({ text: verdict({ duplicateOf: null, reason: "new" }), cost: 9 })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		assert.equal(job.status, "over_budget");
 		assert.deepEqual(c.engine.calls.map((r) => r.role), ["triager"]);
 	});
 
 	test("a job cut off during its triage never plans in your checkout on resume", async () => {
-		const c = crewWith({ planner: ["PLAN"] });
+		const c = crewWith({ planner: [PLAN6] });
 		const now = new Date().toISOString();
 		c.store.save({ id: "j202611070000tria", task: "t", repo: "/repo", branch: "crew/j202611070000tria", status: "planning", round: 1, steps: [{ role: "triager", round: 1, sessionId: "s", model: "m", status: "running", startedAt: now, cost: 0 }], costTotal: 0, costCap: 5, createdAt: now, updatedAt: now });
 		c.actions.branch = "main";
@@ -259,7 +259,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 	test("a reject while the triager runs: no issue, no branch, nothing assigned", async () => {
 		let c: ReturnType<typeof crewWith> | undefined;
 		// As `crew reject` from another process does while the step runs (src/job-lock.ts requestStop): the cancel file.
-		c = crewWith({ triager: [() => (writeFileSync(join(c!.store.dir, `${c!.store.list()[0].id}.cancel`), "now"), { text: verdict({ duplicateOf: null, reason: "new" }), cost: 0.1 })], planner: ["PLAN"] });
+		c = crewWith({ triager: [() => (writeFileSync(join(c!.store.dir, `${c!.store.list()[0].id}.cancel`), "now"), { text: verdict({ duplicateOf: null, reason: "new" }), cost: 0.1 })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		assert.deepEqual(c.actions.created, []);
 		assert.deepEqual(c.actions.assigned, []);
@@ -269,7 +269,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 	});
 
 	test("a fork clone: the issue, its duplicates and Closes are in the repo the PR goes to, not origin", async () => {
-		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: [PLAN6] });
 		c.actions.prSlug = "github.com/upstream/r";
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		assert.equal(job.issueRepo, "github.com/upstream/r");
@@ -302,7 +302,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 	});
 
 	test("approve after a doubt keeps every start option, a worktree too", async () => {
-		const c = crewWith({ triager: ["not sure"], planner: ["PLAN"] });
+		const c = crewWith({ triager: ["not sure"], planner: [PLAN6] });
 		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true, worktree: true, base: "develop" });
 		assert.deepEqual(job.startOptions, { worktree: true, base: "develop" });
 		job = await c.crew.approve(job.id);
@@ -320,7 +320,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 	});
 
 	test("a reject after crew opened the issue says it stays open, and names it", async () => {
-		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: [PLAN6] });
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		const rejected = await c.crew.reject(job.id);
 		assert.match(rejected.note ?? "", /issue #41 in github\.com\/o\/r, which crew opened for this task, stays open: close it on GitHub if nobody needs it/);
@@ -334,7 +334,7 @@ describe("review fixes for the duplicate check (#114)", () => {
 
 describe("the PR's repo on approve, and a reject while crew files the issue (#114)", () => {
 	test("gh repo view failed in the triage: approve resolves it again, so the issue and Closes go to the PR's repo, never origin", async () => {
-		const c = crewWith({ planner: ["PLAN"] });
+		const c = crewWith({ planner: [PLAN6] });
 		c.actions.failPrRepo = 1;
 		c.actions.prSlug = "github.com/upstream/r";
 		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
@@ -349,7 +349,7 @@ describe("the PR's repo on approve, and a reject while crew files the issue (#11
 	});
 
 	test("a second failure keeps the job waiting, with the error, and creates nothing", async () => {
-		const c = crewWith({ planner: ["PLAN"] });
+		const c = crewWith({ planner: [PLAN6] });
 		c.actions.failPrRepo = 2;
 		let job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		job = await c.crew.approve(job.id);
@@ -362,7 +362,7 @@ describe("the PR's repo on approve, and a reject while crew files the issue (#11
 
 	test("a reject while crew files the issue: no branch, no plan", async () => {
 		let c: ReturnType<typeof crewWith> | undefined;
-		c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: ["PLAN"] });
+		c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new" })], planner: [PLAN6] });
 		c.actions.onCreate = () => writeFileSync(join(c!.store.dir, `${c!.store.list()[0].id}.cancel`), "now");
 		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true });
 		assert.equal(c.actions.created.length, 1, "the issue was out before the reject");

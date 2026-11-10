@@ -1,10 +1,12 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { jobTier2Globs, plannedTier2 } from "./ci-checks.ts";
+import { jobTier2Globs, plannedTier2, planShapeErrors } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
+import { tryAuto } from "./flow-auto.ts";
 import { lastOutput, runTestsTidy, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
+import { planFixPrompt } from "./prompts.ts";
 import { type Actions, type Job, PrBaseMismatch, type Step, type TestRunner } from "./types.ts";
 
 /**
@@ -20,6 +22,30 @@ export function localPlanStop(job: Job, plan: string, home: string): { status: J
 	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
 	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
+}
+
+const fewErrors = (errors: string[]) => `${errors.slice(0, 5).join("; ")}${errors.length > 5 ? `; and ${errors.length - 5} more` : ""}`;
+
+/**
+ * `localPlanStop` after the plan-shape check (#231). A plan crew cannot read as the planner template gets one automatic first answer
+ * (ADR 0023, cause `plan`): `fix` goes on in the planner's session with the exact errors. A plan still of another shape waits for a
+ * person. The check only adds stops: what the first plan stops for still stops the job, and its note stays, when the new plan would pass.
+ */
+export async function shapedPlanStop(job: Job, home: string, fix: (prompt: string) => Promise<unknown>): Promise<ReturnType<typeof localPlanStop>> {
+	const first = lastOutput(job, "planner") ?? "";
+	let errors = planShapeErrors(first);
+	if (!errors.length) return localPlanStop(job, first, home);
+	const before = localPlanStop(job, first, home);
+	if (tryAuto(home, job, "plan", `crew could not read the plan as the planner template (${fewErrors(errors)}): crew asked the planner to fix it, once`.slice(0, 400))) {
+		await fix(planFixPrompt(errors));
+		errors = planShapeErrors(lastOutput(job, "planner") ?? "");
+		const answer = job.answers?.findLast((a) => a.cause === "plan");
+		if (answer && errors.length) answer.result = "failed";
+	}
+	const after = localPlanStop(job, lastOutput(job, "planner") ?? "", home);
+	const notes = [...new Set([after?.note, before?.note, errors.length ? `crew cannot read the plan as the planner template (${fewErrors(errors)}): a person decides` : undefined].filter((n) => n !== undefined))];
+	const status = after?.status ?? before?.status ?? (errors.length ? "awaiting_plan_approval" : undefined);
+	return status ? { status, ...(notes.length ? { note: notes.join("; ") } : {}) } : undefined;
 }
 
 /**
