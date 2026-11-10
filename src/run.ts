@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeOnExit } from "./exit-cleanup.ts";
 
 /**
  * Runs a command without a shell. With `echo`, output is also streamed to the console, but through
@@ -51,7 +52,7 @@ export function noFsmonitorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** An empty folder as core.hooksPath, so no repo hook runs (unlike /dev/null, this works on Windows too). */
 let noHooksDir: string | undefined;
-export const noHooks = () => (noHooksDir ??= mkdtempSync(join(tmpdir(), "crew-nohooks-")));
+export const noHooks = () => (noHooksDir ??= removeOnExit(mkdtempSync(join(tmpdir(), "crew-nohooks-"))));
 
 /**
  * Runs `use` with `text` in a new private file, then deletes it (#39). PR bodies hold plans and reviews: they no longer pile up in
