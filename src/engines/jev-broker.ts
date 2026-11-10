@@ -18,12 +18,14 @@ export const MAX_JEV_REQUEST = 32 * 1024;
 
 /**
  * The channel's path: on Windows a named pipe (`\\.\pipe\crew-jev-<id>`); elsewhere a socket in the step's folder, or in the temp
- * folder when that path is too long for a socket (about 104 bytes on macOS).
+ * folder, or in `/tmp`, the first whose path fits a socket (about 104 bytes on macOS, where `$TMPDIR` is already long).
  */
 export function jevChannelPath(dir: string, platform: NodeJS.Platform = process.platform, id = randomBytes(8).toString("hex")): string {
 	if (platform === "win32") return `\\\\.\\pipe\\crew-jev-${id}`;
+	const fits = (p: string) => Buffer.byteLength(p) <= 100;
 	const socket = posix.join(dir, `jev-${id}.sock`);
-	return Buffer.byteLength(socket) <= 100 ? socket : posix.join(tmpdir(), `crew-jev-${id}.sock`);
+	const inTemp = posix.join(tmpdir(), `crew-jev-${id}.sock`);
+	return fits(socket) ? socket : fits(inTemp) ? inTemp : `/tmp/crew-jev-${id}.sock`;
 }
 
 export interface JevBroker {
