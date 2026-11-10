@@ -1,5 +1,5 @@
 import { MAX_ASKS } from "./engines/durable-gate.ts";
-import { gateTier2Globs, jobTier2Exclude, reproTestEdits, scenarioProblems, TEST_FILE, tier2Hits } from "./ci-checks.ts";
+import { gateTier2Globs, jobTier2Exclude, reproTestEdits, scenarioProblems, TEST_FILE, TEST_SETUP, tier2Hits } from "./ci-checks.ts";
 import { ciPlan, redact, safeMarkdown, splitPrSummary } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -84,8 +84,6 @@ export async function afterHuman(actions: Actions, job: Job): Promise<"working" 
 }
 
 /** Runs the test command on this commit, once: a resume or a second review of the same commit reuses the result. */
-/** What a pass of the test command does not prove when the diff changed it: what it runs, its config, or deleted test files (#81). */
-const TEST_SETUP = /(^|\/)(package\.json|(jest|vitest|playwright|karma|cypress|ava|wdio)\.config\.[a-z]+|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|bunfig\.toml|deno\.jsonc?|Makefile)$/;
 
 /** A note-sized file list: an untracked folder can hold thousands of files. */
 export const fewFiles = (files: string[]): string => `${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;

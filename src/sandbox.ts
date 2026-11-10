@@ -207,13 +207,14 @@ export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: Dock
 
 /**
  * Where crew runs a job's test command itself: in the job's container for a sandbox job, never on the host, because the worker can
- * edit what the command runs (#76). The container starts again if a stop removed it. `CI=1`, as on the host.
+ * edit what the command runs (#76). The container starts again if a stop removed it. `CI=1`, as on the host. `timeoutMs`: crew improve's
+ * test check takes the trial step's limit (#187).
  */
-export const testRunnerFor = (job: Job, host: TestRunner, docker: DockerCli = dockerCli): TestRunner =>
+export const testRunnerFor = (job: Job, host: TestRunner, docker: DockerCli = dockerCli, timeoutMs = TEST_TIMEOUT_MS): TestRunner =>
 	!job.sandboxCfg ? host : async (_repo, command) => {
 		const name = (job.sandbox = await ensureSandbox(job, job.sandboxCfg!, docker));
 		// One stream, in order (exec 2>&1); the same time limit as on the host.
-		const r = await docker.run(["exec", "-e", "CI=1", "-w", "/work", name, "sh", "-c", `exec 2>&1\n${command}`], TEST_TIMEOUT_MS);
+		const r = await docker.run(["exec", "-e", "CI=1", "-w", "/work", name, "sh", "-c", `exec 2>&1\n${command}`], timeoutMs);
 		if (r.code < 0 || r.code === 125) {
 			await removeSandbox(name, docker).catch(() => undefined); // a timed-out exec leaves its command running in the container
 			throw new Error(`test command did not finish in sandbox container ${name}: ${lastLine(r.stderr) || command}`);
