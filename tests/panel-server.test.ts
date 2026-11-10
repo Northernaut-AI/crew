@@ -21,9 +21,6 @@ const settingsOf = async (r: Response | Promise<Response>) => (await (await r).j
 const boardOf = async (r: Response | Promise<Response>) => (await (await r).json()) as BoardBody;
 
 const started: { close: () => Promise<void> }[] = [];
-after(async () => {
-	for (const s of started) await s.close();
-});
 
 async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = {}) {
 	const home = tempDir("panel-srv-");
@@ -38,6 +35,11 @@ async function boot(opts: { host?: string; exec?: Exec; browseRoot?: string } = 
 }
 
 describe("panel server", () => {
+	// In the suite, not the file: the file's own `after` runs after tempDir's removal of the panels' folders, with the watchers still open (#270).
+	after(async () => {
+		for (const s of started) await s.close();
+	});
+
 	test("a panel on this machine answers only to a localhost Host, so a rebinding site gets nothing (#36)", async () => {
 		const { base, auth } = await boot();
 		const status = (host: string) =>
@@ -535,7 +537,8 @@ describe("panel server", () => {
 				let buf = "";
 				res.on("data", (c) => {
 					buf += c;
-					if (buf.includes("event: change")) {
+					// Not the first change: macOS's FSEvents can report a folder crew made a moment ago (lists, improve) before the job file's own.
+					if (/"kind":"jobs"/.test(buf)) {
 						clearTimeout(t);
 						res.destroy();
 						resolve(buf);
