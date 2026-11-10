@@ -25,5 +25,5 @@ export function precedentsMain(args: string[], home: string): string {
 		return found.map(([id, p]) => `removed ${id}: ${p!.decision} ${shownCommand(p!.command)} in ${p!.repo}; crew asks you again next time`).join("\n");
 	}
 	if (!list.length) return "no precedents: crew asks you about every command the gate could not check";
-	return list.map((p) => `${precedentId(p)}  ${p.decision === "granted" ? "granted " : "rejected"}  ${shownCommand(p.command)}  ${p.time.slice(0, 16).replace("T", " ")} UTC  ${p.job}  ${p.repo}${p.outcome === "reverted" ? "  (its job was reverted: not used)" : ""}`).join("\n");
+	return list.map((p) => `${precedentId(p)}  ${p.decision === "granted" ? "granted " : "rejected"}  ${shownCommand(p.command)}  ${p.time.slice(0, 16).replace("T", " ")} UTC  ${p.job}  ${p.repo}${p.sandboxed ? "  (given in the sandbox: used only there)" : ""}${p.outcome === "reverted" ? "  (its job was reverted: not used)" : ""}`).join("\n");
 }

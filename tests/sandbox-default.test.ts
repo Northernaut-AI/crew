@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULT_SANDBOX, DEFAULTS, loadConfig, type CrewConfig } from "../src/config.ts";
 import { PiEngine, SANDBOX_UNPROVEN } from "../src/engine.ts";
+import { decisionsFile, listPrecedents, precedentsFor, recordDecisions } from "../src/decisions.ts";
 import { Crew } from "../src/flow.ts";
+import { usePrecedents } from "../src/flow-auto.ts";
 import { allowedFor } from "../src/flow-steps.ts";
 import { gateProven, sandboxBashProven } from "../src/gate-proof.ts";
 import { sandboxCheck, type Exec } from "../src/panel/health.ts";
@@ -14,7 +16,7 @@ import { newJob } from "../src/flow-new-job.ts";
 import { assertSandboxEngine, type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
 import { checkSettings, settingsConfigFor, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
-import type { Engine, Job, StepResult } from "../src/types.ts";
+import type { Engine, Job, Step, StepResult } from "../src/types.ts";
 import { FakeDocker, sandboxPi, withSandboxPi } from "./fake-docker.ts";
 import { PLAN6, ScriptEngine, TinyActions } from "./fake-crew.ts";
 
@@ -303,6 +305,32 @@ describe("proof that bash runs in the container (#186 review C1)", () => {
 		assert.equal(gateProven(process.env, repo), true, "the gate is still proven there");
 		await assert.rejects(pi().runStep(step(repo)), (e: Error) => e.message === SANDBOX_UNPROVEN);
 		assert.equal(allowedFor(j), undefined);
+	});
+});
+
+describe("a person's grant in the sandbox (#186 review I4)", () => {
+	test("Allow for this repo in a sandboxed job replays with no Jev only in later sandboxed steps; on the host it goes through the checks", async () => {
+		const home = tmp("crew-sbxdef-grants-");
+		const repo = checkout();
+		const boxed = job({ id: "j1", repo, sandboxCfg: { ...DEFAULT_SANDBOX }, sandboxFrom: "default" });
+		recordDecisions(home, boxed, ["npm run lint"], "granted", "person");
+		recordDecisions(home, job({ id: "j2", repo }), ["npm run build"], "granted", "person");
+		appendFileSync(decisionsFile(home), `${JSON.stringify({ repo, command: "npm run old", decision: "granted", by: "person", job: "j0", time: "2026-01-01T00:00:00.000Z" })}\n`); // a line written before
+		assert.equal(listPrecedents(home, repo).find((p) => p.command === "npm run lint")?.sandboxed, true);
+		const none = () => false;
+		assert.deepEqual(precedentsFor(home, { repo }, none).granted.sort(), ["npm run build", "npm run old"], "on the host: not the sandbox's grant");
+		assert.deepEqual(precedentsFor(home, { repo }, none, true).granted.sort(), ["npm run build", "npm run lint", "npm run old"]);
+		const step = (): Step => ({ role: "worker", round: 1, sessionId: "s", model: "m", status: "running", startedAt: "", cost: 0 });
+		const later = job({ id: "j3", repo, sandboxCfg: { ...DEFAULT_SANDBOX }, sandbox: "crew-j3" });
+		const inBox = step();
+		usePrecedents(later, inBox, home, none);
+		assert.ok(inBox.precedents?.includes("npm run lint"), "a later step in the container gets it");
+		const onHost = step();
+		usePrecedents(job({ id: "j4", repo, sandboxOff: "Docker is not running" }), onHost, home, none);
+		assert.equal(onHost.precedents?.includes("npm run lint"), false, "a later job on the host does not");
+		const unproven = step();
+		await withSandboxPi(() => usePrecedents({ ...later }, unproven, home, none), sandboxPi({ source: "git:github.com/Northernaut-AI/northernaut-pi", extensions: ["extensions/permission-gate.ts"] }));
+		assert.equal(unproven.precedents?.includes("npm run lint"), false, "nor a container whose bash crew cannot prove");
 	});
 });
 

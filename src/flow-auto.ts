@@ -11,6 +11,7 @@ import { withoutFindings } from "./issues.ts";
 import { undoEvent } from "./job-events.ts";
 import { testsFail } from "./flow-steps.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
+import { inSandbox } from "./sandbox.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
 import { closeOnStop } from "./auto-merge.ts";
 import type { Store } from "./store.ts";
@@ -53,7 +54,7 @@ export function usePrecedents(job: Job, step: Step, home: string, readsEnvironme
 		delete step.precedents; // a resumed step too: nothing passes to the gate once the layers are off
 		return;
 	}
-	job.precedents = precedentsFor(home, job, readsEnvironment);
+	job.precedents = precedentsFor(home, job, readsEnvironment, inSandbox(job));
 	if (job.precedents.granted.length) step.precedents = job.precedents.granted;
 	else delete step.precedents;
 }
