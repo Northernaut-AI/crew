@@ -31,6 +31,7 @@ src/
   job-lock.ts       one process per job
   lock-wait.ts      waits for a lock while its holder beats (start lock, spending reservations)
   engine.ts         runs Pi
+  pi-json.ts        reads Pi's JSON event stream (PiJsonCollector)
   engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
@@ -459,6 +460,13 @@ The one wait for a lock that another crew process may hold (#225): the checkout 
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
 | `SANDBOX_UNPROVEN` | Why `PiEngine` refuses a step that has a sandbox when `sandboxBashProven` fails in the step's folder (#186 review C1), for an explicit or a default sandbox: the step never falls back to the host, where bash would run with the allowed list. |
+
+## src/pi-json.ts
+
+Reads Pi's JSON event stream (moved from `src/engine.ts`, which re-exports `PiJsonCollector` and `parsePiJson`).
+
+| Name | Purpose |
+| --- | --- |
 | `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
