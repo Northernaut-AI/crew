@@ -62,6 +62,7 @@ src/
   board.ts          GitHub board
   board-cli.ts      crew board: a pass, one issue, a list run
   list-run.ts       list runs (#96): the driver, the PR loop
+  list-claims.ts    list runs: assign each picked issue to the user, skip one another person took, release (#275)
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
   list-stops.ts     the stop list of every unattended change (#188), and a list run's table
@@ -993,6 +994,16 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `finishCancel` | Ends a cancelled run: rejects its current job, then marks the run cancelled. Only the process that holds the run's lock runs it: the driver, or `cancelList` once the driver let go. `cancelList`'s wait is the guard (#138). |
 | `cancelAsked` | A cancel request, or a run file another process marked cancelled, read again from disk. `startNext` checks it just before the start (then no job starts) and right after; a cancel that came while it created the job makes the driver ask that job to stop (`askToStop`, then cleared), wait for it to settle, end the run, and give the issue back (card to Todo, `giveBack`) (#138). A start that threw does all of this too, and its error goes in the issue's note. |
 | `nap`, `pause`, `skip`, `waited` | Helpers: sleep until the next poll (woken by a cancel), and the three ways a step ends. |
+
+## src/list-claims.ts
+
+A list run's claims on GitHub (#275).
+
+| Name | Purpose |
+| --- | --- |
+| `takenNote` | The note `#n is taken by @x: skipped` when an assignee other than the user is on the issue, else undefined. `startNext` and `claimAll` use it. |
+| `claimAll` | At the run's creation: assigns the user to each issue, skips one taken by another login or one that cannot be assigned, and sets `assignedByCrew` only when crew added the assignment. |
+| `releaseClaims` | Removes the user from issues the run gave up (skipped, rejected, or not merged in a cancelled run) that crew assigned. A failure keeps the flag and says so in the note. |
 
 ## src/list-state.ts
 
