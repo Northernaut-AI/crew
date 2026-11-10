@@ -18,8 +18,8 @@ describe("the rules and their order (#272)", () => {
 	test("the order sentence is one plain sentence in the issue's order: gate, then AGENTS.md, then house rules", () => {
 		assert.equal(ORDER_SENTENCE, "If two rules conflict, follow the one that comes first in this order: crew's gate and Tier 2 rules, then the repo's AGENTS.md, then the user's house rules.");
 		assert.equal(ORDER_SENTENCE.match(/[.!?](\s|$)/g)?.length, 1, "one sentence");
-		const block = houseRulesBlock("  Write tests first.  ");
-		assert.ok(block?.includes(ORDER_SENTENCE) && block.endsWith("Write tests first."), block);
+		const block = houseRulesBlock("  Write tests first.  ") ?? assert.fail("no block");
+		assert.ok(block.includes(ORDER_SENTENCE) && block.endsWith("Write tests first."), block);
 		assert.ok(block.indexOf(ORDER_SENTENCE) < block.indexOf("Write tests first."), "the order comes before the rules");
 	});
 
@@ -156,7 +156,8 @@ describe("Pi (default): the rules go in a system prompt file (#272, ADR 0029)", 
 
 	test("the block is in a file named by --append-system-prompt, after the order sentence; the text is not on the command line; the file is gone after the step", async () => {
 		const seen = await run({ houseRules: "Commit style: say why.\nUse 'quotes' & $(things)." });
-		assert.ok(seen.file?.includes(ORDER_SENTENCE) && seen.file.includes("Commit style: say why."), seen.file);
+		const file = seen.file ?? assert.fail("Pi was given no file");
+		assert.ok(file.includes(ORDER_SENTENCE) && file.includes("Commit style: say why."), file);
 		assert.ok(!seen.args.join(" ").includes("Commit style"), "never an argument");
 		assert.ok(seen.dir && !existsSync(seen.dir), "removed when the step ended");
 	});

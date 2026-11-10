@@ -18,6 +18,7 @@ import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
+import { houseRulesApi } from "./house-rules-api.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
 import { benchEstimate } from "./bench-command.ts";
@@ -107,7 +108,6 @@ const GLOBS_BODY_MAX = MAX_TIER2_GLOBS * (MAX_GLOB_LENGTH + 3) * 6;
 const LOCAL_HOST = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost\.?|\[::1\])(:\d+)?$/i;
 
 /** Starts the control panel. Binds to 127.0.0.1 unless `host` is given on purpose. */
-
 export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 	const home = o.home;
 	const host = o.host ?? "127.0.0.1";
@@ -199,6 +199,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			const q = path === "/api/events" ? (url.searchParams.get("token") ?? undefined) : undefined;
 			if (!sameToken(given, token) && !sameToken(q, token)) return sendJson(res, 401, { error: "token required" });
 		} else return sendJson(res, 405, { error: "method not allowed" });
+		const rules = houseRulesApi(req.method, path, url.searchParams, home); // after the token: the rules view and the Import button (#272)
+		if (rules) return sendJson(res, rules.status, rules.body);
 
 		if (req.method === "POST") {
 			if (!["/api/actions", "/api/settings", "/api/globs", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
@@ -253,10 +255,8 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				clients.add(res);
 				req.on("close", () => clients.delete(res));
 				return;
-			case "/api/config": {
-				const repos = [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))];
-				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos });
-			}
+			case "/api/config":
+				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos: [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))] });
 			case "/api/settings": {
 				const repo = s.get("repo") || undefined;
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
