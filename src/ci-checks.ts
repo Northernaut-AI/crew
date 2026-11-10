@@ -256,3 +256,32 @@ export function plannedTier2(plan: string, globs: string[]): string[] {
 	}
 	return [...hits];
 }
+
+const PLAN_COLUMNS = "| # | Step | Files | Test | Tier | Done when |";
+export const PLAN_LINES: [name: string, line: RegExp][] = [["Out of scope:", /^\W*out of scope\W*:/im], ["Verify:", /^\W*verify\W*:/im]];
+
+/**
+ * Why crew cannot read a local job's plan as the planner skill's template (#231), or none: at least one numbered row of PLAN_COLUMNS,
+ * 6 cells in each, a Tier of 0, 1 or 2 (the skill's tiers), Files, Test and Done when filled in, and the `Out of scope:` and `Verify:` lines.
+ * `plannedTier2` and `planChanges` read the Files and Tier cells by position: a plan of another shape gives them nothing to read.
+ */
+export function planShapeErrors(plan: string): string[] {
+	const errors: string[] = [];
+	let rows = 0;
+	for (const line of plan.split(/\r?\n/)) {
+		if (!line.trim().startsWith("|")) continue;
+		const cells = line.split("|").slice(1, -1).map((c) => c.trim()); // as plannedTier2 reads a row
+		if (!/^\d+$/.test(cells[0] ?? "")) continue;
+		rows++;
+		const step = `step ${cells[0]}`;
+		if (cells.length !== 6) {
+			errors.push(`${step} has ${cells.length} cells, not the 6 of ${PLAN_COLUMNS}`);
+			continue;
+		}
+		if (!/^[012]\b/.test(cells[4])) errors.push(`${step}: the Tier cell is "${cells[4].slice(0, 40)}", not 0, 1 or 2`);
+		for (const [i, name] of [[2, "Files"], [3, "Test"], [5, "Done when"]] as const) if (!cells[i]) errors.push(`${step}: the ${name} cell is empty`);
+	}
+	if (!rows) errors.push(`no numbered step rows: the plan needs the table ${PLAN_COLUMNS} with rows numbered 1, 2, ...`);
+	for (const [name, re] of PLAN_LINES) if (!re.test(plan)) errors.push(`no "${name}" line`);
+	return errors;
+}
