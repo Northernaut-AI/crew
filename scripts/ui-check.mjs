@@ -351,7 +351,10 @@ try {
 					await page.fill("#s-worker-model", "anthropic/claude-sonnet-5-5");
 					await page.selectOption("#s-scope", repo);
 					await page.getByText("were for the folder you left").waitFor({ timeout: 10_000 });
-					if ((await page.inputValue("#s-worker-model")) !== "") throw new Error("a model typed for one folder went to the next");
+					// The toast comes before the redraw, so wait for the other folder's page rather than read the field at once.
+					await page.waitForFunction(() => document.querySelector("#s-worker-model")?.value === "", null, { timeout: 10_000 }).catch(() => {
+						throw new Error("a model typed for one folder went to the next");
+					});
 				});
 			} finally {
 				rmSync(join(home, "decisions.jsonl"), { force: true });
