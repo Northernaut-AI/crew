@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
@@ -241,7 +241,9 @@ describe("the key lookups run in a trusted folder (#253)", () => {
 	test("the spawn options carry the trusted cwd, and on win32 NoDefaultCurrentDirectoryInExePath", () => {
 		const home = tempDir("crew-home-", tmp);
 		assert.equal(trustedCwd({ CREW_HOME: home }), home);
-		assert.notEqual(trustedCwd({ CREW_HOME: join(home, "gone") }), process.cwd(), "a missing CREW_HOME: the home folder");
+		assert.equal(trustedCwd({ CREW_HOME: join(home, "gone") }), homedir(), "a missing CREW_HOME: the home folder");
+		assert.equal(trustedCwd({ CREW_HOME: "rel-home" }), existsSync(join(homedir(), "rel-home")) ? join(homedir(), "rel-home") : homedir(), "a relative CREW_HOME is under the home folder, never crew's working folder");
+		assert.equal(trustedCwd({}), existsSync(join(homedir(), ".crew")) ? join(homedir(), ".crew") : homedir(), "no CREW_HOME: ~/.crew, else the home folder");
 		const [, , opts] = piSpawn("pi.cmd", ["auth"], { CREW_HOME: home, PATH: "p" }, "win32");
 		assert.equal(opts.cwd, home);
 		assert.equal(opts.env.NoDefaultCurrentDirectoryInExePath, "1");

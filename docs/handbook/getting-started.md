@@ -53,7 +53,7 @@ case "$1" in auth) exec /absolute/path/to/pi "$@";; esac
 On Windows, in a `.cmd` wrapper:
 
 ```bat
-@if /i "%~1"=="auth" ("C:\path\to\pi.cmd" %* & exit /b %errorlevel%)
+@if /i "%~1"=="auth" (call "C:\path\to\pi.cmd" %* & exit /b)
 ```
 
 Call Pi by its absolute path: a wrapper that is itself named `pi` and comes first on `PATH` would call itself again and loop.

@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { ClassifierOptions } from "@earendil-works/pi-ai";
 import { defaultPiCommand } from "../engine.ts";
 import type { StepResult } from "../types.ts";
@@ -68,7 +69,11 @@ export async function askJev(classify: Classify, command: string, timeoutMs = JE
 export type RunPi = (command: string, args: string[]) => Promise<{ code: number | null; out: string } | { error: string }>;
 
 /** Where the key lookups run (#253): never crew's working folder or a job checkout, where a `pi.cmd` or `pi` could have been planted. */
-export const trustedCwd = (env: NodeJS.ProcessEnv = process.env): string => (env.CREW_HOME && existsSync(env.CREW_HOME) ? env.CREW_HOME : homedir());
+export const trustedCwd = (env: NodeJS.ProcessEnv = process.env): string => {
+	// Crew's home as every module finds it (CREW_HOME, else ~/.crew), made absolute so a relative CREW_HOME never means crew's working folder.
+	const crewHome = resolve(homedir(), env.CREW_HOME ?? join(homedir(), ".crew"));
+	return existsSync(crewHome) ? crewHome : homedir();
+};
 
 type PiSpawnOptions = { windowsHide: true; windowsVerbatimArguments: boolean; stdio: ["ignore", "pipe", "ignore"]; cwd: string; env: NodeJS.ProcessEnv };
 
