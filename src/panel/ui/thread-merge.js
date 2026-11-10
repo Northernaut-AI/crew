@@ -10,20 +10,24 @@ const short = (sha) => String(sha ?? "").slice(0, 7);
 /** The number in the job's PR link (`https://host/owner/repo/pull/12`), or 0 when it has none. */
 export const prNumber = (job) => Number(/^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/(\d+)$/.exec(job.prUrl ?? "")?.[1]) || 0;
 
+/** `/owner/repo/pull/12` of a PR link: owner, repo and number, so a PR of the same number in another repo is not this one. */
+const prPath = (url) => /^https:\/\/[^/]+(\/[^/]+\/[^/]+\/pull\/\d+)$/.exec(url ?? "")?.[1];
+
 /**
  * Why the PR cannot be merged from here, each as a sentence, and the PR when it is open. `board`: the `github` part of GET /api/board.
- * The block names: GitHub could not be read, the PR is not open (merged or closed), auto merge waits on it, `crew:hold`, a head that moved
+ * The block names: GitHub could not be read, the PR is not among the folder's open PRs (merged, closed or another repo), a review was never recorded, auto merge waits on it, `crew:hold`, a head that moved
  * since the review, a review the repo requires, and what the Board shows (`blockers`: a red or pending check, a conflict, a draft...).
  * @returns {{ reasons: string[], pr?: object }}
  */
-export function mergeWhy(job, board, n) {
+export function mergeWhy(job, board) {
 	if (board.error) return { reasons: [String(board.error)] };
-	const pr = board.prs.find((p) => p.number === n);
-	if (!pr) return { reasons: [`PR #${n} is not open: it is merged or closed.`] };
+	const path = prPath(job.prUrl);
+	const pr = path && board.prs.find((p) => prPath(p.url) === path);
+	if (!pr) return { reasons: ["PR not found in this folder's open PRs"] };
 	const reasons = [
 		...(job.autoMerge?.phase === "checks" ? ["Auto merge is already waiting on this PR."] : []),
 		...(pr.hold ? ["The crew:hold label is on it."] : []),
-		...(job.reviewedSha && pr.sha !== job.reviewedSha ? [`The head moved since the review (reviewed ${short(job.reviewedSha)}, now ${short(pr.sha)}). Review it again.`] : []),
+		...(!job.reviewedSha ? ["no reviewed commit recorded for this job"] : pr.sha !== job.reviewedSha ? [`The head moved since the review (reviewed ${short(job.reviewedSha)}, now ${short(pr.sha)}). Review it again.`] : []),
 		...(pr.review === "REVIEW_REQUIRED" ? ["The repo needs an approving review first."] : []),
 		...pr.blockers.map((b) => `${b}.`),
 	];
@@ -41,7 +45,7 @@ export function mergeHtml(job, live, method = "") {
 	const n = prNumber(job);
 	if (!n) return "";
 	if (!live?.board) return `<p class="meta">Reading the PR on GitHub...</p>${autoLine(job)}`;
-	const { reasons, pr } = mergeWhy(job, live.board, n);
+	const { reasons, pr } = mergeWhy(job, live.board);
 	const methods = live.board.methods ?? [];
 	const review = pr?.review === "REVIEW_REQUIRED" && httpsUrl(pr.url) ? `<p class="pr-step"><b>First:</b> this repo needs an approving review. <a href="${esc(`${pr.url}/files`)}" target="_blank" rel="noopener noreferrer">Review PR #${n} on GitHub</a></p>` : "";
 	return `<div class="pr-merge" role="group" aria-label="Merge the pull request">${review}

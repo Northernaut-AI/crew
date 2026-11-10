@@ -625,7 +625,7 @@ try {
 			await visit("thread-merge-merged", async () => {
 				const { button, text } = await mergeBox("merged");
 				if (!(await button.isDisabled())) throw new Error("Merge is enabled for a merged PR");
-				if (!text.includes("PR #14 is not open: it is merged or closed.")) throw new Error(`the reason in words: ${text}`);
+				if (!text.includes("PR not found in this folder's open PRs")) throw new Error(`the reason in words: ${text}`);
 				if (!text.includes("Auto merge: merged PR #14 (squash) at the reviewed commit")) throw new Error(`what auto merge recorded: ${text}`);
 			});
 			// Ruling: a typed note goes only with a button answer. It must reach the Deny sheet's reason, and Allow once must start on Only this job.
