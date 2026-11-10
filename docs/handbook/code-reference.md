@@ -1292,9 +1292,12 @@ Clear finished on the Jobs tab (#228): the panel's own list of hidden job ids, `
 
 | Name | Purpose |
 | --- | --- |
-| `archivedIds` | The archived ids. A file that is not a list of job ids is an error that says to fix or remove it. |
-| `markArchived` | `GET /api/jobs`: each archived job with `archived: true`. |
-| `setArchived` | `POST /api/archive`: archive finished jobs (`next` is `none`), or put jobs back; the file is written through a rename. |
+| `ARCHIVE_BODY_MAX` | `POST /api/archive`'s body limit: room for its 2000 ids (the default 16 KB holds about 800). |
+| `clearable` | What Clear finished may hide: `next` is `none`, or a failed or over-budget job; never one that waits on a decision. `ui/jobs.js` has the same rule. |
+| `archivedIds` | The archived ids. A file that is not a list of job ids (or not JSON) is an error that says to fix or remove it. |
+| `markArchived` | `GET /api/jobs`: each archived job with `archived: true`. A broken file hides nothing. |
+| `archiveChecks` | The failed check **Cleared jobs list** for a broken file, added to `/api/health` and `/api/system`; none when it reads. |
+| `setArchived` | `POST /api/archive`: archive `clearable` jobs, put jobs back, or all of them (`all: true`); drops ids whose job file is gone; writes through a rename. |
 
 ## src/panel/list-command.ts
 
@@ -1343,7 +1346,8 @@ The panel's `list` action (#96), and Start job's `board --issue` (#123).
 | `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
 | `claudePluginsCheck` | The System tab's `claude-plugins` row (#195): `allowedSkills` (with no project) and `copyAllowedSkills` into a folder deleted after, with every crew tool; `ok` with your skills' names, or `fail` with the reason every step would refuse. |
 | `HealthCache` | Keeps the results for 30 seconds. |
-| `firstLine`, `readJson` | Helpers. |
+| `firstLine` | The first line with text, at most 120 characters. `server.ts` uses it for `modelsError`, so the cause (EINVAL, "not recognized") reaches Settings. |
+| `readJson` | Helper. |
 
 ## src/panel/pi.ts
 
@@ -1372,8 +1376,8 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `canRaiseCap` | True if a job can continue with a higher cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
-| `stopText` | Why a job failed: its note, else the error of its newest step that has one, else "no error text" (#228). |
-| `isWaiting` | True when the job's `next` says that a person must act. |
+| `stopText` | Why a job failed: its note, else the error of its last step, else "no error text" (#228). |
+| `isWaiting` | True when the job's `next` says that a person must act, and the job is not archived (a cleared failed job is out of Needs you and the count). |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
 | `STATUSES` | Every job status, for the status filter. A test keeps it equal to `JobStatus`. |

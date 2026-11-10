@@ -9,7 +9,7 @@ import { redact } from "../ci-pr-body.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry, saveSettings, updateSettings } from "../settings.ts";
 import { type BoardData, boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, readBoard, runningSteps, timeline } from "./data.ts";
-import { type Exec, HealthCache, defaultPiDir, piCommandArgs, realExec } from "./health.ts";
+import { type Exec, HealthCache, defaultPiDir, firstLine, piCommandArgs, realExec } from "./health.ts";
 import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { defaultGateProven, gateProofs, parseModelList, proofEngine, systemData } from "./pi.ts";
@@ -20,7 +20,7 @@ import { riskMap, saveAnswer } from "./risk-map.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
 import { benchEstimate } from "./bench-command.ts";
-import { markArchived, setArchived } from "./archive.ts";
+import { ARCHIVE_BODY_MAX, archiveChecks, markArchived, setArchived } from "./archive.ts";
 
 export { riskMap };
 export { loadToken } from "./token.ts";
@@ -140,7 +140,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		// Through cmd.exe for a .cmd, as the health checks: Node refuses to start a .cmd with no shell (#227). Any failure leaves Settings usable.
 		const r = await exec(...piCommandArgs(process.env.CREW_PI ?? piCommand("pi"), ["--list-models"])).catch((e: unknown) => ({ code: -1, out: e instanceof Error ? e.message : String(e) }));
 		const found = r.code === 0 ? parseModelList(r.out) : [];
-		if (!found.length) return { modelChoices: [], modelsError: `pi --list-models gave no models (exit ${r.code})` };
+		if (!found.length) return { modelChoices: [], modelsError: `pi --list-models gave no models (exit ${r.code}): ${firstLine(redact(r.out))}` }; // the cause (EINVAL, "not recognized") reaches the page
 		modelChoices = found;
 		return { modelChoices };
 	};
@@ -203,7 +203,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			if (!["/api/actions", "/api/settings", "/api/globs", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
-				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : undefined));
+				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
 				if (!body || typeof body !== "object") throw new Error("not an object");
 			} catch {
 				return sendJson(res, 400, { error: "invalid JSON body" });
@@ -304,9 +304,9 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			case "/api/bench": // the Run benchmark sheet's estimate (#228)
 				return sendJson(res, 200, benchEstimate(home));
 			case "/api/health": // the System checks alone, for the Jobs page's banner (#228): no skills, sessions or metrics
-				return sendJson(res, 200, { checks: await health.get() });
+				return sendJson(res, 200, { checks: [...(await health.get()), ...archiveChecks(home)] });
 			case "/api/system": // and the outcome metrics (#177)
-				return sendJson(res, 200, await systemData({ checks: health.get(), piDir, piRepo, exec, home, jobs: listJobs(home) }));
+				return sendJson(res, 200, await systemData({ checks: health.get().then((c) => [...c, ...archiveChecks(home)]), piDir, piRepo, exec, home, jobs: listJobs(home) }));
 			case "/api/runs":
 				return sendJson(res, 200, runner.list());
 			case "/api/folders":

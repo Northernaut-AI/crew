@@ -115,7 +115,7 @@ const JEV_HINT = "Set TYPESAFE_API_KEY, or log in to TypeSafe in Pi (`pi`, then 
 const claudeJevCheck = (from: string | undefined): Check => from ? { id: "claude-jev", name: "Claude Code Jev", status: "ok", detail: `Jev: from ${from}` }
 	: { id: "claude-jev", name: "Claude Code Jev", status: "warn", detail: "Jev: not available (steps park on unchecked commands)", hint: JEV_HINT };
 
-const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
+export const firstLine = (s: string) => s.split(/\r?\n/).find((l) => l.trim())?.trim().slice(0, 120) ?? "";
 
 function readJson(file: string): Record<string, unknown> | undefined {
 	try {
