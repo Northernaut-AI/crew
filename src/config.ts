@@ -47,6 +47,10 @@ export interface SandboxConfig {
 /** The sandbox a local job gets with no `.crew.json` `sandbox` (#186, settings `sandbox`): the README's image, no network. */
 export const DEFAULT_SANDBOX: SandboxConfig = { image: "node:24-bookworm-slim", network: "none" };
 
+/** How to turn a sandbox off where it was set (#186 review M1): settings `on`, crew's default, or (absent) the repo's `.crew.json`. */
+export const sandboxSetBy = (from?: "default" | "settings"): string =>
+	from === "settings" ? `remove "sandbox": "on" from crew's settings.json` : from === "default" ? `set "sandbox": "off" in crew's settings.json` : "remove `sandbox` from .crew.json";
+
 /**
  * Arc UI library tools (MCP server "arc" in ~/.pi/agent/mcp.json). All read-only:
  * search, docs, Arc's rule files, and the text of an install command (never runs it).

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { piRepoDir } from "../config.ts";
+import { piRepoDir, sandboxSetBy } from "../config.ts";
 import { stepEnv } from "../engine.ts";
 import { gateRulesRepo } from "../gate-proof.ts";
 // shortcut: chord is a transitive dependency of pi-durable 1.5.0, resolved through npm hoisting; declare it exactly once pi-durable stops hoisting it or crew imports more of it.
@@ -78,7 +78,7 @@ export class DurableEngine implements Engine {
 	}
 
 	async runStep(req: StepRequest): Promise<StepResult> {
-		if (req.sandbox) throw new Error("DurableEngine does not support the sandbox yet; remove `sandbox` from .crew.json or use the default engine");
+		if (req.sandbox) throw new Error(`DurableEngine does not support the sandbox yet; ${sandboxSetBy(req.sandbox.from)}, or use the default engine`);
 		const slash = req.model.indexOf("/");
 		const model = { provider: req.model.slice(0, slash), modelId: req.model.slice(slash + 1) };
 		const models = this.models ?? builtinModels();

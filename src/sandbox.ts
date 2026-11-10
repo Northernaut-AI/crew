@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { run } from "./actions.ts";
-import { DEFAULT_SANDBOX, SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, TEST_TIMEOUT_MS } from "./config.ts";
+import { DEFAULT_SANDBOX, SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, sandboxSetBy, TEST_TIMEOUT_MS } from "./config.ts";
 import { extensionArgs } from "./engine.ts";
 import { sandboxBashProven } from "./gate-proof.ts";
 import type { Engine, Job, TestRunner } from "./types.ts";
@@ -123,9 +123,9 @@ export function hostUser(): string | undefined {
 	return process.platform !== "win32" && process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
 }
 
-/** Before any container starts (`docker run` may pull an image for minutes): an engine that cannot use the sandbox fails here. */
-export function assertSandboxEngine(engine: Engine): void {
-	if (engine.sandbox === false) throw new Error(`${engine.constructor.name} does not support the sandbox yet; remove \`sandbox\` from .crew.json or use the default engine`);
+/** Before any container starts (`docker run` may pull an image for minutes): an engine that cannot use the sandbox fails here. `from`: who chose it (`sandboxSetBy`). */
+export function assertSandboxEngine(engine: Engine, from?: Job["sandboxFrom"]): void {
+	if (engine.sandbox === false) throw new Error(`${engine.constructor.name} does not support the sandbox yet; ${sandboxSetBy(from)}, or use the default engine`);
 }
 
 /** Why Docker cannot run a sandbox, from `docker info`'s exit code and error output, or undefined when it can. The Health row says the same. */
@@ -217,7 +217,7 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
 		delete job.sandboxOff;
 	}
-	if (engine) assertSandboxEngine(engine);
+	if (engine) assertSandboxEngine(engine, job.sandboxFrom);
 	job.sandbox = await ensureSandbox(job, job.sandboxCfg, docker);
 }
 

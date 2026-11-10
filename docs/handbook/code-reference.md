@@ -626,7 +626,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 | `sandboxRunArgs` | The arguments of `docker run`. |
 | `isGitDirName`, `nestedGitDirs` | Find a git repository below the checkout, in any spelling that opens as `.git`. |
 | `hostUser` | Your user id for the container. |
-| `assertSandboxEngine`, `assertDocker` | Refuse a sandbox job if the engine or Docker cannot run it. |
+| `assertSandboxEngine`, `assertDocker` | Refuse a sandbox job if the engine or Docker cannot run it; the engine's refusal names where the sandbox was set (`sandboxSetBy`). |
 | `dockerProblem` | Why Docker cannot run a sandbox, from `docker info`'s exit code and error ("Docker is not installed" for ENOENT, else "Docker is not running"), or nothing. The System tab's Sandbox row uses it too. |
 | `probeDocker` | Docker's server version, or `dockerProblem`: `docker info --format {{.ServerVersion}}` within 5 seconds, asked once per process for each `DockerCli` (#186). |
 | `sandboxRoot` | The host folder of the sandbox. |
@@ -856,7 +856,8 @@ The base branch (#131), for `src/actions.ts`.
 | --- | --- |
 | `CrewConfig` | The settings type. |
 | `SandboxConfig` | The type of the `sandbox` key. |
-| `DEFAULT_SANDBOX` | The default sandbox (#186): `node:24-bookworm-slim`, no network. `CrewConfig.sandboxDefault` (`auto` or `off`) comes only from crew's settings, never `.crew.json`. |
+| `DEFAULT_SANDBOX` | The default sandbox (#186): `node:24-bookworm-slim`, no network. `CrewConfig.sandboxDefault` (`auto` or `off`) and `CrewConfig.sandboxFrom` (`settings`: settings `on` set the sandbox) come only from crew's settings, never `.crew.json`. |
+| `sandboxSetBy` | How to turn a sandbox off where it was set (#186 review M1): settings `on`, crew's default, or the repo's `.crew.json`. Every refusal of an engine that cannot use the sandbox says it. |
 | `RoleModels` | A model for each role that it names. |
 | `ModelSetting`, `ModelSettings` | A role's model in the settings or `.crew.json`: a name, or `{ model, fallback }` (#117). |
 | `checkModelSetting` | One role's model setting as written: a safe name, or exactly `{ model, fallback }` with two safe names that are not the same model (the reasoning level does not count). |
@@ -870,7 +871,7 @@ The base branch (#131), for `src/actions.ts`.
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
 | `validateConfig` | Checks settings, tools, model names, fallbacks and limits. |
 | `repoConfig` | Reads `.crew.json`, with no checks. |
-| `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. `layers.sandbox` (settings `sandbox`, #186): `on` sets `DEFAULT_SANDBOX` where `.crew.json` has no `sandbox`; `auto` or `off` goes to `sandboxDefault`; a `sandboxDefault` key in `.crew.json` is dropped. |
+| `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. `layers.sandbox` (settings `sandbox`, #186): `on` sets `DEFAULT_SANDBOX` (with `sandboxFrom: "settings"`) where `.crew.json` has no `sandbox`; `auto` or `off` goes to `sandboxDefault`; `sandboxDefault` and `sandboxFrom` keys in `.crew.json` are dropped. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
 | `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1). |
 | `validModelName` | Is this a model name that crew can pass to Pi? |

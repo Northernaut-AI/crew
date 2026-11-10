@@ -349,7 +349,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		...(repo.length ? { scriptShell: true } : {}),
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(exclude.length ? { tier2Exclude: exclude } : {}),
-		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo) } } : {}),
+		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo), ...(job.sandboxFrom ? { from: job.sandboxFrom } : {}) } } : {}),
 	};
 }
 

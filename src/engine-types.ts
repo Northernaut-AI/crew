@@ -27,8 +27,8 @@ export interface StepRequest {
 	tier2Globs?: string[];
 	/** Built-in Tier 2 entries the settings leave out (#143), passed to Pi as CREW_TIER2_EXCLUDE: the gate drops them only with no risk-map.yml. */
 	tier2Exclude?: string[];
-	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT). */
-	sandbox?: { name: string; root: string };
+	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT); `from`: who chose it (the job's `sandboxFrom`), for error texts. */
+	sandbox?: { name: string; root: string; from?: "default" | "settings" };
 	/** What the step may still spend (`remainingUsd`, reserved while it runs when the engine `holdsBudget`, #200): Claude Code's --max-budget-usd (#172). */
 	budgetUsd?: number;
 	/** The judge's one call (#208): no AGENTS.md, CLAUDE.md or other context file of a folder (Pi's --no-context-files; the other engines leave theirs out). */

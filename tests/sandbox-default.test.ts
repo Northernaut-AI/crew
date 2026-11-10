@@ -10,7 +10,8 @@ import { allowedFor } from "../src/flow-steps.ts";
 import { gateProven, sandboxBashProven } from "../src/gate-proof.ts";
 import { sandboxCheck, type Exec } from "../src/panel/health.ts";
 import { sandboxText } from "../src/panel/ui/thread.js";
-import { type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
+import { newJob } from "../src/flow-new-job.ts";
+import { assertSandboxEngine, type DockerCli, dockerProblem, prepareSandbox, probeDocker } from "../src/sandbox.ts";
 import { checkSettings, settingsConfigFor, updateSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepResult } from "../src/types.ts";
@@ -170,6 +171,19 @@ describe("the default sandbox (#186)", () => {
 		writeFileSync(join(repoChose.repo, ".crew.json"), JSON.stringify({ sandbox: { image: "node:24-bookworm-slim" } }));
 		await prepareSandbox(repoChose, loadConfig(repoChose.repo, undefined, { sandbox: "on" }), docker, engineWith());
 		assert.deepEqual([repoChose.sandboxFrom, allowedFor(repoChose)], [undefined, ["npm test"]], "the repo's .crew.json: as before #186");
+	});
+
+	test("a refusal says where the sandbox was set: .crew.json, settings on, or the default (review M1)", () => {
+		const router = Object.assign(engineWith(false), { constructor: { name: "RouterEngine" } });
+		assert.throws(() => assertSandboxEngine(router), /RouterEngine does not support the sandbox yet; remove `sandbox` from \.crew\.json, or use the default engine/);
+		assert.throws(() => assertSandboxEngine(router, "settings"), /; remove "sandbox": "on" from crew's settings\.json, or use/);
+		assert.throws(() => assertSandboxEngine(router, "default"), /; set "sandbox": "off" in crew's settings\.json, or use/);
+		const home = tmp("crew-sbxdef-m1-");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ engine: "claude" }));
+		const repo = checkout();
+		assert.throws(() => newJob("t", repo, loadConfig(repo, undefined, { sandbox: "on" }), {}, home), /Claude Code engine does not support the sandbox; remove "sandbox": "on" from crew's settings\.json/);
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ sandbox: { image: "x/y" } }));
+		assert.throws(() => newJob("t", repo, loadConfig(repo, undefined, { sandbox: "on" }), {}, home), /remove `sandbox` from \.crew\.json/, "the repo's own sandbox wins, so the repo's file is named");
 	});
 
 	test("only crew's settings choose the default: never .crew.json, never the panel; the value is on or off", () => {
