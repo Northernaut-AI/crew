@@ -1,6 +1,6 @@
 import { MAX_ASK_CHARS, Refusals, splitRule } from "./engines/durable-gate.ts";
 import type { StepError } from "./engine.ts";
-import { Markers, type MarkerExpect } from "./pi-markers.ts";
+import { listRunNote, Markers, type MarkerExpect, type RulesSent } from "./pi-markers.ts";
 import type { StepResult } from "./types.ts";
 
 interface PiEvent {
@@ -70,6 +70,10 @@ export class PiJsonCollector {
 	gateAdvice(sent: Readonly<Record<string, number>>): string | undefined {
 		const why = Object.keys(sent).length ? this.markers.problem({ sandbox: false, restricting: sent }) : undefined;
 		return why && `${why.replace(/^crew refuses this step: /, "crew: ")} The step ran: a gate that drops it only asks more.`;
+	}
+	/** A `list` or `run` the gate did not echo as crew sent it (src/pi-markers.ts `listRunNote`): a text to warn with, never a refusal. */
+	rulesNote(sent: RulesSent | undefined): string | undefined {
+		return sent && listRunNote(this.markers.gateDetails, sent);
 	}
 	private checked(): void {
 		if (this.expect && this.markers.checkpoint) this.violation ??= this.markers.problem(this.expect);

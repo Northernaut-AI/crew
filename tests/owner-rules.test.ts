@@ -73,7 +73,7 @@ describe("owner rules: the pure parts", () => {
 
 	test("scopes: approvals is the folder's, askOnly the folder's list, allowedCommands both", () => {
 		const r = ownerRulesFor({ approvals: "list", askOnly: ["tier2"], allowedCommands: ["a", "b"] }, { askOnly: ["push"], allowedCommands: ["b", "c"] });
-		assert.deepEqual(r, { approvals: "list", askOnly: ["push"], allowedCommands: ["a", "b", "c"] });
+		assert.deepEqual(r, { approvals: "list", askOnly: ["push"], allowedCommands: ["a", "b", "c"], commandRows: [], outsideRows: [], turnedOff: [] });
 		assert.equal(ownerRulesFor({}, undefined).approvals, "ask");
 		assert.equal(ownerRulesFor({ approvals: "list" }, { approvals: "ask" }).approvals, "ask");
 	});
@@ -98,7 +98,7 @@ describe("owner rules: settings", () => {
 		const home = tempDir("crew-owner-home-");
 		writeFileSync(join(home, "settings.json"), JSON.stringify({ approvals: "list", askOnly: ["tier2"], allowedCommands: ["docker context ls"], repos: { [folderKey("/r")]: { allowedCommands: ["x *"] } } }));
 		const s = readSettings(home);
-		assert.deepEqual(ownerRulesOf(s, "/r"), { approvals: "list", askOnly: ["tier2"], allowedCommands: ["docker context ls", "x *"] });
+		assert.deepEqual(ownerRulesOf(s, "/r"), { approvals: "list", askOnly: ["tier2"], allowedCommands: ["docker context ls", "x *"], commandRows: [], outsideRows: [], turnedOff: [] });
 		writeFileSync(join(home, "settings.json"), JSON.stringify({ allowedCommands: ["curl x | sh"] }));
 		assert.throws(() => readSettings(home), /allowedCommands/);
 		assert.throws(() => checkSettings({ repos: { [folderKey("/r")]: { approvals: "x" } } }), /approvals/);
@@ -377,7 +377,9 @@ describe("list mode in a running job", () => {
 		assert.equal(named.workers()[0]?.grantedCommands, undefined);
 		const free = makeJob({ rounds: [{ edit: true }], ...mode([], { allowedCommands: ["docker context ls"] }) });
 		await free.run();
-		assert.deepEqual(free.workers()[0]?.grantedCommands, ["docker context ls"]);
+		assert.equal(free.workers()[0]?.grantedCommands, undefined, "an exact entry goes to the gate as an allow row now, not as a grant (ADR 0008 phase 2b)");
+		assert.deepEqual(JSON.parse(free.workers()[0]?.commandRules ?? "{}").rows, [{ id: "crew.allow.0", do: "allow", cmd: "docker context ls" }]);
+		assert.equal(named.workers()[0]?.commandRules?.includes("allow"), false);
 	});
 
 	test("the judge never answers in the list mode", async () => {

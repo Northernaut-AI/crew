@@ -43,6 +43,8 @@ export interface StepRequest {
 	countedUsd?: number;
 	/** The job's gate log (CREW_GATE_LOG, northernaut-pi c189c06): an absolute path in the crew home, never in the worktree. Only the Pi engine sets it. */
 	gateLog?: string;
+	/** The owner's command rows as CREW_COMMAND_RULES v1 (northernaut-pi c189c06, src/owner-rows.ts), validated by the gate's own parser before they get here. Only the Pi engine sends them: another engine's gate cannot read them, so it refuses a step that has them. */
+	commandRules?: string;
 }
 
 export interface StepResult {

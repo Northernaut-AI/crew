@@ -9,7 +9,7 @@ import { removeOnExit } from "./exit-cleanup.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
 import { sandboxBashProven, sandboxExtensionArgs } from "./gate-proof.ts";
-import { ADVISORY_VARS, restrictingSent, warnNoGateMarker, warnOnce } from "./pi-markers.ts";
+import { ADVISORY_VARS, commandRulesSent, restrictingSent, warnNoGateMarker, warnOnce } from "./pi-markers.ts";
 import { STEP_VARS } from "./step-guard.ts";
 import { PiJsonCollector } from "./pi-json.ts";
 export { parsePiJson, PiJsonCollector } from "./pi-json.ts";
@@ -151,7 +151,8 @@ export class PiEngine implements Engine {
 			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
 		}
 		const env = stepEnv(req, process.env, this.dropEnv);
-		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env) };
+		const rulesSent = commandRulesSent(env);
+		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env), ...(rulesSent ? { rules: rulesSent } : {}) };
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
 		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.
@@ -203,6 +204,8 @@ export class PiEngine implements Engine {
 					if (code !== 0) return fail(new Error(collector.refused ?? `pi exited ${code}: ${err.slice(-500) || collector.tail}`));
 					const result = collector.result();
 					const advice = collector.gateAdvice(restrictingSent(env, ADVISORY_VARS));
+					const note = collector.rulesNote(rulesSent);
+					if (note) warnOnce(note);
 					if (advice) warnOnce(advice);
 					else if (!collector.gateMarked) warnNoGateMarker();
 					resolve(logs() || !result.gateLog ? result : { ...result, gateLog: undefined });
@@ -290,6 +293,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
 		...(req.gateLog ? { CREW_GATE_LOG: req.gateLog } : {}),
+		...(req.commandRules ? { CREW_COMMAND_RULES: req.commandRules } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 		...(req.scriptShell ? { npm_config_script_shell: npmScriptShell(platform, comSpec) } : {}),
 	};
