@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
-import { stepEnv } from "../src/engine.ts";
+import { PiEngine, stepEnv } from "../src/engine.ts";
+import { runCounted } from "../src/flow-steps.ts";
+import { tier2BlockNote } from "../src/flow-stops.ts";
 import { Refusals, needsJev, splitRule, tier2Refused, type GateRules } from "../src/engines/durable-gate.ts";
 import { GATE_LOG_CAP, gateLogPath, jobGateCounts, prepareGateLog, readGateLog, ruleParkRate } from "../src/gate-log.ts";
 import { formatMetrics, outcomeMetrics } from "../src/metrics.ts";
@@ -92,13 +95,13 @@ describe("the gate's ` [rule <id>]` suffix (northernaut-pi c189c06, ADR 0008 pha
 		assert.equal(r.result().asks?.[0].rule, "jev");
 	});
 
-	test("needsJev compares the note without the suffix", () => {
+	test("needsJev compares crew's own reason exactly, as before: a command that ends in a rule suffix still goes to Jev", () => {
 		const gate = rules as unknown as GateRules;
-		const note = rules.askVerdict("Unchecked command", "echo a > f", "jev").note!;
-		const bare = "Unchecked command (blocked: no UI to confirm): echo a > f";
-		assert.equal(needsJev(note, "echo a > f", gate, cwd), needsJev(bare, "echo a > f", gate, cwd));
-		assert.equal(needsJev(note, "echo a > f", gate, cwd), true);
-		assert.equal(needsJev(note, "echo b > f", gate, cwd), false, "another command's refusal");
+		const own = (command: string) => `Unchecked command (blocked: no UI to confirm): ${command}`;
+		assert.equal(needsJev(own("echo a > f"), "echo a > f", gate, cwd), true);
+		assert.equal(needsJev(own("echo a > f [rule danger:rm-rf]"), "echo a > f [rule danger:rm-rf]", gate, cwd), true, "crew's own reason never carries the suffix");
+		assert.equal(needsJev(own("echo a > f"), "echo b > f", gate, cwd), false, "another command's refusal");
+		assert.equal(needsJev(`${own("echo a > f")} [rule jev]`, "echo a > f", gate, cwd), false, "a note with a suffix is not crew's reason");
 		assert.equal(needsJev(undefined, "ls", gate, cwd), false);
 	});
 });
@@ -238,7 +241,10 @@ describe("reading a gate log: unknown, never zero", () => {
 		writeLog(home, ID, text);
 		assert.equal(jobGateCounts(job(ID), home)?.commands, 6);
 		assert.equal(jobGateCounts(job(ID, { steps: [step(), step({ role: "reviewer", gateLog: undefined })] }), home), undefined, "an older gate wrote nothing for that step");
-		assert.equal(jobGateCounts(job(ID, { steps: [step(), step({ status: "failed", gateLog: undefined })] }), home)?.commands, 6, "a step that failed is no finished step");
+		assert.equal(jobGateCounts(job(ID, { steps: [step(), step({ status: "failed", gateLog: undefined })] }), home), undefined, "one failed step with no evidence");
+		assert.equal(jobGateCounts(job(ID, { steps: [step({ status: "failed", gateLog: undefined })] }), home), undefined, "all steps failed under an older gate: the empty file proves nothing");
+		assert.equal(jobGateCounts(job(ID, { steps: [step({ status: "running", gateLog: undefined })] }), home), undefined, "a running step has not ended");
+		assert.equal(jobGateCounts(job(ID, { steps: [step({ status: "failed" }), step({ status: "done" })] }), home)?.commands, 6, "every step, failed too, carries the evidence");
 		writeLog(home, "../x", text);
 		assert.ok(existsSync(join(home, "x", "gate.log")), "a log the id would reach");
 		assert.equal(jobGateCounts(job("../x"), home), undefined);
@@ -286,5 +292,87 @@ describe("crew stats: the gate's commands by rule, per job and in total", () => 
 		assert.equal(rows["Allowed by a rule"], "1");
 		assert.equal(rows["Judged by Jev"], "1 (1 asked)");
 		assert.equal(rows["· rule jev"], "0 allowed, 1 judged, 0 refused, park rate 100%");
+	});
+});
+
+describe("a corrupt log never breaks crew stats or the panel", () => {
+	test("a line that is JSON but no object, or half a line, makes the job unknown and throws nothing", () => {
+		const home = tempDir("crew-gl-home-");
+		const good = logLine("allow", "readonly");
+		for (const bad of ["null\n", "[]\n", '"x"\n', "7\n", "true\n", '{"decision":"allow"', '{"decision":"all']) {
+			writeLog(home, ID, good + bad);
+			assert.equal(readGateLog(gateLogPath(home, ID)), undefined, JSON.stringify(bad));
+			const m = outcomeMetrics([job(ID)], home, { now: NOW });
+			assert.equal(m.all.gate, undefined);
+			assert.match(formatMetrics(m), /gate commands: unknown/);
+			assert.deepEqual(outcomeRows(m.all).filter(([k]) => k === "Gate commands"), [["Gate commands", "unknown"]]);
+		}
+	});
+});
+
+describe("the evidence that the gate wrote a step's log (round 2)", () => {
+	const marker = JSON.stringify({ type: "message_end", message: { role: "custom", customType: GATE_MARKER, details: { v: 1, schema: 3, vars: {} } } });
+	const answer = JSON.stringify({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "ok" }], usage: { cost: { total: 0 } } } });
+	/** A PiEngine whose Pi is a script that prints `lines` and exits with `code`. */
+	const engine = (lines: string[], code: number) =>
+		new PiEngine(process.execPath, 60_000, [], ((_c: string, _a: string[], o: object) => spawn(process.execPath, ["-e", `console.log(${JSON.stringify(lines.join("\n"))}); process.exit(${code})`], o)) as typeof spawn);
+	const req = (gateLog?: string) => ({ role: "worker" as const, sessionId: "j1-worker-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd: tempDir("crew-gl-cwd-"), resume: false, ...(gateLog ? { gateLog } : {}) });
+	const failure = async (p: Promise<unknown>) => (await p.then(() => assert.fail("expected a failure"), (e: unknown) => e)) as { gateLog?: true };
+
+	test("a finished step has it only when crew gave the step a log and the gate marker says schema 3", async () => {
+		const file = gateLogPath(tempDir("crew-gl-home-"), ID);
+		assert.equal((await engine([marker, answer], 0).runStep(req(file))).gateLog, true);
+		assert.equal((await engine([marker, answer], 0).runStep(req())).gateLog, undefined, "no log was given: the gate wrote none for crew");
+		assert.equal((await engine([answer], 0).runStep(req(file))).gateLog, undefined, "no marker");
+	});
+
+	test("a failed step has it on its error under the same conditions", async () => {
+		const file = gateLogPath(tempDir("crew-gl-home-"), ID);
+		assert.equal((await failure(engine([marker], 1).runStep(req(file)))).gateLog, true);
+		assert.equal((await failure(engine([marker], 1).runStep(req()))).gateLog, undefined);
+		assert.equal((await failure(engine([], 1).runStep(req(file)))).gateLog, undefined);
+	});
+
+	test("a log crew could not create is not claimed: the step runs with no CREW_GATE_LOG", async (t) => {
+		t.mock.method(console, "error", () => undefined);
+		const home = tempDir("crew-gl-home-");
+		writeFileSync(join(home, "jobs"), "a file where the folder should be");
+		assert.equal((await engine([marker, answer], 0).runStep(req(gateLogPath(home, ID)))).gateLog, undefined);
+	});
+
+	test("runCounted keeps the evidence on a step that failed", async () => {
+		const j = job(ID, { steps: [], status: "working" });
+		const s = step({ status: "running", gateLog: undefined });
+		j.steps.push(s);
+		const failing = { runStep: () => Promise.reject(Object.assign(new Error("boom"), { gateLog: true })) };
+		await assert.rejects(runCounted(failing, tempDir("crew-gl-locks-"), j, s, req(), () => undefined), /boom/);
+		assert.equal(s.gateLog, true);
+		const plain = step({ status: "running", gateLog: undefined });
+		await assert.rejects(runCounted({ runStep: () => Promise.reject(new Error("x")) }, tempDir("crew-gl-locks-"), j, plain, req(), () => undefined), /x/);
+		assert.equal(plain.gateLog, undefined);
+	});
+});
+
+describe("round 2 minors", () => {
+	test("prepareGateLog does not write through a link", { skip: process.platform === "win32" }, () => {
+		const dir = tempDir("crew-gl-");
+		const target = join(dir, "target");
+		const file = join(dir, "gate.log");
+		symlinkSync(target, file);
+		assert.equal(prepareGateLog(file), false);
+		assert.equal(existsSync(target), false, "the link's target was not created");
+	});
+
+	test("a Tier 2 path that ends in the suffix text is kept whole, and read once", () => {
+		const r = new Refusals();
+		r.add("write", rules.ruleNote("Tier 2 file (blocked: no UI to confirm): odd [rule x]", "tier2"));
+		assert.deepEqual(r.result().tier2Blocked, ["odd [rule x]"]);
+		assert.deepEqual(tier2Refused(rules.ruleNote("Tier 2 file (blocked: no UI to confirm): [rule x]", "tier2")), ["[rule x]"]);
+	});
+
+	test("a refusal text that names an Object property has no rule of its own", () => {
+		const step: Step = { ...(job(ID).steps[0]), tier2Blocked: ["constructor"], refusalRules: { "web/x.txt": "tier2" } };
+		assert.doesNotMatch(tier2BlockNote(step) ?? "", /rule: function/);
+		assert.match(tier2BlockNote({ ...step, tier2Blocked: ["web/x.txt"] }) ?? "", /web\/x\.txt \(rule: tier2\)/);
 	});
 });

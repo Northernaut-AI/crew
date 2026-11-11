@@ -12,7 +12,6 @@
 
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { splitRule } from "./refusals.ts";
 import { readsEnv } from "./env-readers.ts";
 import { checksCredentialLeaks, CREDENTIAL_RULE_NAMES, takesBash, takesCrew, takesResolver, takesTier2Exclude } from "./gate-probes.ts";
 
@@ -254,7 +253,7 @@ export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegmen
  * one knows never reaches Jev. Rules without step 6, or a check that cannot run, never reach Jev either (fails closed).
  */
 export function needsJev(reason: string | undefined, command: string, rules: JevRules | undefined, cwd: string): boolean {
-	if (reason === undefined || splitRule(reason).note !== ask("Unchecked command", command).reason) return false; // the gate's note ends with its rule id (c189c06)
+	if (reason !== ask("Unchecked command", command).reason) return false;
 	try {
 		return !readsEnv(command) && !(typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command)) && !readsEnvironFiles(rules, command, cwd);
 	} catch {

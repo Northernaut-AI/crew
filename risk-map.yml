@@ -60,6 +60,7 @@ tier2:
   - "src/merge-gh.ts"
   - "src/revert-net.ts"
   - "src/gate-proof.ts"
+  - "src/gate-log.ts"
   - "src/ci-refs.ts"
   - "src/gh-hosts.ts"
   - "src/git-push.ts"

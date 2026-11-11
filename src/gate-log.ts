@@ -1,4 +1,4 @@
-import { closeSync, constants, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Job } from "./types.ts";
 
@@ -23,7 +23,9 @@ export const gateLogPath = (home: string, jobId: string): string => join(home, "
 export function prepareGateLog(file: string): boolean {
 	try {
 		mkdirSync(dirname(file), { recursive: true });
-		closeSync(openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT, 0o600));
+		const noFollow = constants.O_NOFOLLOW ?? 0;
+		if (!noFollow && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return false; // Windows has no O_NOFOLLOW: a link (a junction too) is not written through
+		closeSync(openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | noFollow, 0o600));
 		return true;
 	} catch {
 		return false;
@@ -75,12 +77,13 @@ export function readGateLog(file: string): GateCounts | undefined {
 	let commands = 0;
 	for (const line of text.split("\n")) {
 		if (!line) continue;
-		let v: { decision?: unknown; rule?: unknown };
+		let v: { decision?: unknown; rule?: unknown } | null;
 		try {
 			v = JSON.parse(line) as typeof v;
 		} catch {
 			return undefined;
 		}
+		if (v === null || typeof v !== "object" || Array.isArray(v)) return undefined; // null, a list, a number or a string: no line of the gate's
 		const field = typeof v.decision === "string" && Object.hasOwn(FIELD, v.decision) ? FIELD[v.decision as keyof typeof FIELD] : undefined;
 		if (!field || typeof v.rule !== "string" || !RULE_ID.test(v.rule)) return undefined;
 		const c = rules.get(v.rule) ?? { allow: 0, judgeAllow: 0, judgeAsk: 0, refuse: 0 };
@@ -92,10 +95,11 @@ export function readGateLog(file: string): GateCounts | undefined {
 }
 
 /**
- * A job's gate counts: its log, when every finished step ran under a gate that writes one (its gate marker said schema 3 or later, `step.gateLog`).
- * A step of an older gate or another engine wrote no line, so a log of the rest would undercount: unknown.
+ * A job's gate counts: its log, when every step that ran (done, failed or still running) ran under a gate that writes one: its gate marker said schema
+ * 3 or later (`step.gateLog`, kept for a failed step too, from the error). A step of an older gate or another engine wrote no line, and a running step
+ * has not finished its lines, so counts of the rest would undercount: unknown. Crew creates the empty file before every step, so an empty file alone proves nothing.
  */
 export function jobGateCounts(job: Pick<Job, "id" | "steps">, home: string): GateCounts | undefined {
-	if (!/^j\d{12}[a-z0-9]{4}$/.test(job.id) || job.steps.some((s) => s.status === "done" && !s.gateLog)) return undefined;
+	if (!/^j\d{12}[a-z0-9]{4}$/.test(job.id) || job.steps.some((s) => !s.gateLog)) return undefined;
 	return readGateLog(gateLogPath(home, job.id));
 }

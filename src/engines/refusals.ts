@@ -93,7 +93,7 @@ export class Refusals {
 		const keep = (text: string) => {
 			if (rule && this.rules.size < 3 * MAX_BLOCKED) this.rules.set(text, rule);
 		};
-		for (const p of tier2Refused(reason)) {
+		for (const p of tier2Refused(refusal)) {
 			if (this.tier2.size >= MAX_BLOCKED) continue;
 			this.tier2.add(p);
 			keep(p);

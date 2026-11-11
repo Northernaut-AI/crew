@@ -91,7 +91,7 @@ export async function unattendedPushStop(actions: Actions, job: Job, headSha: st
 export function tier2BlockNote(step: Step): string | undefined {
 	const paths = step.tier2Blocked ?? [];
 	if (!paths.length) return undefined;
-	return `the permission gate refused the worker's change to, or command on, Tier 2 file${paths.length === 1 ? "" : "s"} (${paths.slice(0, 5).map((p) => (step.refusalRules?.[p] ? `${p} (rule: ${step.refusalRules[p]})` : p)).join(", ")}): a crew step cannot change Tier 2 files. Make those changes yourself, then approve; or reject`;
+	return `the permission gate refused the worker's change to, or command on, Tier 2 file${paths.length === 1 ? "" : "s"} (${paths.slice(0, 5).map((p) => (step.refusalRules && Object.hasOwn(step.refusalRules, p) ? `${p} (rule: ${step.refusalRules[p]})` : p)).join(", ")}): a crew step cannot change Tier 2 files. Make those changes yourself, then approve; or reject`;
 }
 
 /**

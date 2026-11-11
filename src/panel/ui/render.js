@@ -93,7 +93,7 @@ export function explainStop(job) {
 	const gated = steps.findLast((s) => s.role === "worker" && s.blocked?.length);
 	if (gated) {
 		const n = gated.blocked.length;
-		const shown = gated.blocked.slice(0, 3).map((c) => `"${c}"${gated.refusalRules?.[c] ? ` (rule: ${gated.refusalRules[c]})` : ""}`).join(", ");
+		const shown = gated.blocked.slice(0, 3).map((c) => `"${c}"${gated.refusalRules && Object.hasOwn(gated.refusalRules, c) ? ` (rule: ${gated.refusalRules[c]})` : ""}`).join(", ");
 		points.push(`The permission gate stopped the worker (round ${gated.round}) from running ${n} command${n === 1 ? "" : "s"}: ${shown}${n > 3 ? ` and ${n - 3} more` : ""}. Nobody can answer the gate during a run, so it denies what needs a person: an edit to a Tier 2 path, or a command outside the allowed list. The worker's report says what it could not finish.`);
 		todo.push(`Do the blocked work by hand in ${job.repo}, or reject this job and start a new one.`);
 	}

@@ -359,6 +359,7 @@ export async function runCounted(engine: Engine, dir: string, job: Job, step: St
 		endGrant(job, step); // only once the step finished: a failed or killed step resumes with its grant (#101)
 	} catch (e) {
 		const cost = (e as StepError).cost ?? 0;
+		if ((e as StepError).gateLog) step.gateLog = true; // a failed step ran under a gate that wrote its log too
 		if (cost > 0) {
 			step.cost += cost;
 			job.costTotal += cost;

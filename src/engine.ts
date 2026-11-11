@@ -53,7 +53,7 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  * A step's error, with the cost the step reported before it failed (#54). A run Pi ended itself also carries Pi's `stopReason` and,
  * from the provider, `modelError` (Pi's `errorMessage`): src/flow-fallback.ts reads them to tell "this model cannot serve" (#117).
  */
-export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string };
+export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string; gateLog?: true };
 
 /** `e` as an Error that carries `cost` (when above 0), counted toward the job's cap. */
 export function withCost(e: unknown, cost: number): StepError {
@@ -169,7 +169,8 @@ export class PiEngine implements Engine {
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
 			const collector = new PiJsonCollector(expect);
 			// A failed or cut-off step has spent model money too: the error carries what Pi reported so far (#54).
-			const fail = (e: unknown) => reject(withCost(e, collector.spent));
+			const logs = () => !!req.gateLog && collector.gateLogs; // the gate wrote this step's log: the gate says so, and crew gave it a file
+			const fail = (e: unknown) => reject(Object.assign(withCost(e, collector.spent), logs() ? { gateLog: true as const } : {}));
 			// A reject from another process: stop this step's whole process group (#55).
 			req.signal?.addEventListener("abort", () => {
 				killTree(child.pid);
@@ -204,7 +205,7 @@ export class PiEngine implements Engine {
 					const advice = collector.gateAdvice(restrictingSent(env, ADVISORY_VARS));
 					if (advice) warnOnce(advice);
 					else if (!collector.gateMarked) warnNoGateMarker();
-					resolve(result);
+					resolve(logs() || !result.gateLog ? result : { ...result, gateLog: undefined });
 				} catch (e) {
 					fail(e);
 				}
