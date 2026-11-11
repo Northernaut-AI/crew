@@ -110,7 +110,9 @@ function folderProblem(store: Store, folder: string): string | undefined {
 /** The chat reads only its own git top level (a repo or a job's worktree): a job saved on `/` or the home folder must not widen it (review I1b). */
 function cwdProblem(cwd: string): string | undefined {
 	const real = realpathSync.native(cwd);
-	if (real === parse(real).root || folderKey(real) === folderKey(homedir())) return `${cwd} is the top or home folder: a chat reads only a repo`;
+	// Both sides real: on Windows a short (8.3) temp or home spelling is the same folder as its long name.
+	const home = existsSync(homedir()) ? realpathSync.native(homedir()) : homedir();
+	if (real === parse(real).root || folderKey(real) === folderKey(home)) return `${cwd} is the top or home folder: a chat reads only a repo`;
 	let top = "";
 	try {
 		top = execFileSync("git", ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"], { cwd: real, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
