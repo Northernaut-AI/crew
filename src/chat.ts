@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, parse, resolve } from "node:path";
-import { spendingLeftUsd, storeCapReached } from "./budget.ts";
-import { appendChat, appendSpent, readChat } from "./chat-store.ts";
+import { reserveChat, storeCapReached } from "./budget.ts";
+import { appendChat, appendSpent, readChat, withChatLock } from "./chat-store.ts";
 import { redact } from "./ci-pr-body.ts";
 import { type CrewConfig, DEFAULT_CHAT_BUDGET_USD } from "./config.ts";
 import type { StepError } from "./engine.ts";
@@ -87,17 +87,11 @@ export function messageProblem(message: string): string | undefined {
 	return undefined;
 }
 
-/**
- * What one answer may spend: `chatBudget` (settings). Throws when the cap is reached, or when less than that is left under crew's spending
- * cap (what other steps reserved is counted): the whole budget must fit, so a chat never starts a step the cap could not pay for.
- */
+/** What one answer may spend: `chatBudget` (settings). Throws when the spending cap is reached; `reserveChat` then checks that the whole budget fits. */
 function budgetFor(store: Store): number {
-	const budget = readSettings(dirname(store.dir)).chatBudget ?? DEFAULT_CHAT_BUDGET_USD;
 	const capped = storeCapReached(store);
 	if (capped) throw new Error(`no chat: ${capped}`);
-	const left = spendingLeftUsd(store);
-	if (left < budget) throw new Error(`no chat: an answer may cost up to $${budget} (chatBudget) and only $${Math.max(left, 0).toFixed(2)} is left under crew's spending cap (what other steps reserved is counted)`);
-	return budget;
+	return readSettings(dirname(store.dir)).chatBudget ?? DEFAULT_CHAT_BUDGET_USD;
 }
 
 /** A folder chat only for a folder crew knows: a `repos` entry in the settings, or the folder of a job. Never `/`, the home folder or any other directory. */
@@ -131,15 +125,25 @@ async function saveInJob(store: Store, id: string, message: Parameters<typeof ch
 	});
 }
 
+/** Why a folder chat cannot start, or undefined: a folder crew does not know, or not the top folder of a git repo. The panel asks before it starts the run, so the chat box shows the reason (#303). */
+export function folderRefusal(store: Store, folder: string): string | undefined {
+	return folderProblem(store, folder) ?? (existsSync(folder) ? cwdProblem(folder) : undefined);
+}
+
 /**
- * One question, one answer. Refused before anything is saved or started when the spending cap is reached, the job is a CI job, the job has
- * no `events` (saved before #177) or its chat is full. The person's message is saved first; the answer, or the reason there is none (a
- * failed step, a folder that is gone), is saved as crew's, with the cost the step reported. Returns that text.
+ * One question, one answer, the only chat of this crew home at a time (`withChatLock`: a second one, from the CLI or the panel, is refused with
+ * "a chat is already answering"). Refused before anything is saved or started when the spending cap is reached or has less left than
+ * `chatBudget` (reserved while the chat runs, so other steps see it), the job is a CI job, the job has no `events` (saved before #177) or
+ * its chat is full. The person's message is saved first; the answer, or the reason there is none (a failed step, a folder that is gone), is
+ * saved as crew's, with the cost the step reported. Returns that text.
  */
 export async function askChat(d: ChatDeps, target: { jobId: string } | { folder: string }, message: string): Promise<string> {
 	const problem = messageProblem(message);
 	if (problem) throw new Error(problem);
-	const home = dirname(d.store.dir);
+	return withChatLock(dirname(d.store.dir), () => answer(d, target, message));
+}
+
+async function answer(d: ChatDeps, target: { jobId: string } | { folder: string }, message: string): Promise<string> {
 	const job = "jobId" in target ? d.store.load(target.jobId) : undefined;
 	if (job?.ci) throw new Error(`job ${job.id} is a CI job: it has no chat`);
 	if (job && !job.events) throw new Error(`job ${job.id} was saved before the chat existed and has no place for it: ask in the folder's chat`);
@@ -151,6 +155,18 @@ export async function askChat(d: ChatDeps, target: { jobId: string } | { folder:
 	const outside = existsSync(cwd) ? cwdProblem(cwd) : undefined;
 	if (outside) throw new Error(outside);
 	const budgetUsd = budgetFor(d.store);
+	const sessionId = `chat-${job?.id ?? "folder"}-${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
+	const reservation = await reserveChat(d.store, budgetUsd, sessionId);
+	try {
+		return await converse(d, { job, folder, cwd, budgetUsd, sessionId }, message);
+	} finally {
+		await reservation.release(); // after the answer's cost is saved: the cap counts the one or the other
+	}
+}
+
+async function converse(d: ChatDeps, o: { job: Job | undefined; folder: string; cwd: string; budgetUsd: number; sessionId: string }, message: string): Promise<string> {
+	const { job, folder, cwd, budgetUsd, sessionId } = o;
+	const home = dirname(d.store.dir);
 	const history = job ? (job.events ?? []).filter((e) => e.kind === "chat").map((e) => ({ from: e.from ?? "crew", text: e.text ?? "" })) : readChat(home, folder).map((e) => ({ from: e.from, text: e.text }));
 	if (job) await saveInJob(d.store, job.id, { from: "person", text: message });
 	else appendChat(home, folder, { from: "person", text: message });
@@ -158,7 +174,7 @@ export async function askChat(d: ChatDeps, target: { jobId: string } | { folder:
 	let cost = 0;
 	try {
 		if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`the folder ${cwd} is not on this machine`);
-		const req = chatRequest(d.cfg, { sessionId: `chat-${job?.id ?? "folder"}-${Date.now().toString(36)}${randomBytes(3).toString("hex")}`, prompt: chatPrompt({ ...(job ? { job } : {}), folder, history, message }), cwd, budgetUsd });
+		const req = chatRequest(d.cfg, { sessionId, prompt: chatPrompt({ ...(job ? { job } : {}), folder, history, message }), cwd, budgetUsd });
 		const result = await (job ? runWatched(d.engine, d.store.dir, job.id, req) : d.engine.runStep(req));
 		cost = result.cost;
 		text = redact(result.text.trim()).slice(0, MAX_ANSWER_CHARS) || "crew gave no answer";

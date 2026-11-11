@@ -194,8 +194,8 @@ export class PiEngine implements Engine {
 	}
 }
 
-/** A write to a Pi that already exited: EPIPE, or on Windows often EOF or ECONNRESET (#82). The exit code says why, so this is no error of its own. */
-export const isClosedPipe = (e: NodeJS.ErrnoException): boolean => e.code === "EPIPE" || e.code === "EOF" || e.code === "ECONNRESET";
+/** A write to a Pi that already exited: EPIPE, on Windows often EOF or ECONNRESET (#82), on macOS ENOTCONN (its stdio is a socket pair). The exit code says why, so this is no error of its own. */
+export const isClosedPipe = (e: NodeJS.ErrnoException): boolean => e.code === "EPIPE" || e.code === "EOF" || e.code === "ECONNRESET" || e.code === "ENOTCONN";
 
 const HOUSE_RULES_FILE = "house-rules.md";
 /** A new folder with the rules block in a file (Pi's `--append-system-prompt` takes a file's contents). Only crew can write it (mode 0700 folder); the step removes it when it ends, before it returns. */

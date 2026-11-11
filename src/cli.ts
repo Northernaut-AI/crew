@@ -35,7 +35,7 @@ import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine,
 import { proofOnlySkips } from "./run-options.ts";
 import { benchMain, realBench, statsMain } from "./stats-cli.ts";
 import { dropSentCap, dropUndenies, withJobLock } from "./job-lock.ts";
-import { DELETABLE, holdsIssue, Store } from "./store.ts";
+import { crewHome, DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
@@ -78,7 +78,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
   crew chat <job> [--] "<question>" | crew chat --repo <path> [--] "<question>"   one read-only answer about a job or a folder, saved in its chat; costs a few cents, counted toward the spending cap
-  crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <n,m> --repo <folder> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
+  crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <key,key> --repo <folder> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
                                       --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
@@ -235,6 +235,7 @@ async function main(argv: string[]) {
 	const [cmd, ...rest] = argv;
 	const refused = refusedInStep(cmd, rest);
 	if (refused) throw new Error(refused);
+	if (cmd === "retro") return void console.log(await retroMain(rest, join(crewHome(), "jobs"), new GitActions())); // read only: no Store, which would create the jobs folder
 	const store = new Store();
 	const home = dirname(store.dir);
 	// Each job's engine is built when its step runs (#195), so `crew status` and friends never need CREW_ENGINE to be valid.
@@ -337,8 +338,6 @@ async function main(argv: string[]) {
 		}
 		case "log":
 			return logMain(rest, store);
-		case "retro":
-			return void console.log(await retroMain(rest, store, new GitActions()));
 		case "improve":
 			return improveMain(rest, store, home);
 		case "chat":

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
@@ -16,7 +16,7 @@ let n = 0;
 const step = (role: Role, extra: Partial<Step> = {}): Step => ({ role, round: 1, sessionId: "s", model: "m1", status: "done", startedAt: "2026-11-01T00:00:00Z", cost: 0.1, ...extra });
 const job = (extra: Partial<Job> = {}): Job => {
 	n++;
-	return { id: `j2026110100${String(n).padStart(2, "0")}ab${String(n % 10)}c`, task: "t", repo: REPO, branch: "b", status: "done", round: 1, steps: [step("worker")], costTotal: 1, costCap: 5, createdAt: `2026-11-${String(n).padStart(2, "0")}T10:00:00Z`, updatedAt: "2026-11-30T00:00:00Z", ...extra } as Job;
+	return { id: `j${202611010000 + n}ab${n % 10}c`, task: "t", repo: REPO, branch: "b", status: "done", round: 1, steps: [step("worker")], costTotal: 1, costCap: 5, createdAt: new Date(Date.UTC(2026, 10, 1, 10) + n * 3_600_000).toISOString(), updatedAt: "2026-11-30T00:00:00Z", ...extra } as Job;
 };
 const failed = (error: string, repo = REPO) => job({ repo, status: "failed", steps: [step("worker", { status: "failed", error })] });
 const store = (jobs: Job[]) => {
@@ -93,30 +93,32 @@ describe("choosing jobs and output", () => {
 
 	test("the command reads --jobs and --since, and --json gives parseable output", async () => {
 		const s = store([failed("same"), failed("same"), failed("same")]);
-		const all = JSON.parse(await retroMain(["--json"], s, noGh)) as { jobs: number; findings: { count: number }[] };
+		const all = JSON.parse(await retroMain(["--json"], s.dir, noGh)) as { jobs: number; findings: { count: number }[] };
 		assert.deepEqual([all.jobs, all.findings[0].count], [3, 3]);
-		const two = JSON.parse(await retroMain(["--json", "--jobs", "2"], s, noGh)) as { jobs: number; findings: { count: number }[] };
+		const two = JSON.parse(await retroMain(["--json", "--jobs", "2"], s.dir, noGh)) as { jobs: number; findings: { count: number }[] };
 		assert.deepEqual([two.jobs, two.findings[0].count], [2, 2]);
-		const none = JSON.parse(await retroMain(["--json", "--since", "2030-01-01"], s, noGh)) as { jobs: number; findings: unknown[] };
+		const none = JSON.parse(await retroMain(["--json", "--since", "2030-01-01"], s.dir, noGh)) as { jobs: number; findings: unknown[] };
 		assert.deepEqual([none.jobs, none.findings.length], [0, 0]);
-		assert.match(await retroMain([], s, noGh), /1\. \[bug\] failure: same\n.*3 jobs x severity 3 = score 9/);
+		assert.match(await retroMain([], s.dir, noGh), /1\. \[[0-9a-f]{8}\] \[bug\] failure: same\n.*3 jobs x severity 3 = score 9/);
 	});
 
 	test("bad arguments are refused", async () => {
 		const s = store([]);
-		for (const args of [["--since", "soon"], ["--jobs", "0"], ["--jobs"], ["--nope"]]) await assert.rejects(retroMain(args, s, noGh), Error, args.join(" "));
-		await assert.rejects(retroMain(["--json", "--file", "1"], store([failed("x"), failed("x")]), noGh), /--json and --file/);
+		for (const args of [["--since", "soon"], ["--jobs", "0"], ["--jobs"], ["--nope"]]) await assert.rejects(retroMain(args, s.dir, noGh), Error, args.join(" "));
+		await assert.rejects(retroMain(["--json", "--file", "1"], store([failed("x"), failed("x")]).dir, noGh), /--json and --file/);
 	});
 });
 
 describe("filing", () => {
 	const jobs = (repo = REPO) => [failed("boom", repo), failed("boom", repo), failed("bang", repo), failed("bang", repo), failed("bang", repo)];
+	/** The key of the nth row of the list (0 is the worst: bang). */
+	const key = (n: number, repo = REPO) => retro(jobs(repo))[n].id;
 
 	test("--file refuses without a pick, with a bad pick, and never files all", async () => {
 		const calls: string[] = [];
 		const actions = { ...noGh, createIssue: async (_r: string, t: string) => (calls.push(t), "u") };
 		const s = store(jobs());
-		for (const args of [["--file"], ["--file", "--yes"], ["--file", "all"], ["--file", "0"], ["--file", "3"], ["--file", "1,x"]]) await assert.rejects(retroMain([...args, "--repo", REPO], s, actions, target), /--file/, args.join(" "));
+		for (const args of [["--file"], ["--file", "--yes"], ["--file", "all"], ["--file", "0"], ["--file", "3"], ["--file", "1,x"], ["--file", "deadbeef"]]) await assert.rejects(retroMain([...args, "--repo", REPO], s.dir, actions, target), /--file/, args.join(" "));
 		assert.deepEqual(calls, []);
 	});
 
@@ -124,12 +126,12 @@ describe("filing", () => {
 		const calls: [string, string, string][] = [];
 		const actions = { ...noGh, createIssue: async (r: string, t: string, _b: string, l?: string) => (calls.push([r, t, l ?? ""]), "https://github.com/o/r/issues/7") };
 		const s = store(jobs());
-		const dry = await retroMain(["--file", "2", "--repo", REPO], s, actions, target);
-		assert.match(dry, /^Target: o\/r\n\n----\n\nTitle: Repeated failure in 2 jobs: boom/);
-		assert.match(dry, /Dry run/);
+		const dry = await retroMain(["--file", "2", "--repo", REPO], s.dir, actions, target);
+		assert.match(dry, /^Target: o\/r\n\n----\n\nTitle: Repeated failure: boom/);
+		assert.ok(dry.includes(`crew retro --file ${key(1)} --repo`), "the dry run names the key to use with --yes");
 		assert.deepEqual(calls, []);
-		const out = await retroMain(["--file", "2", "--yes", "--repo", REPO], s, actions, target);
-		assert.deepEqual(calls, [[resolve(REPO), "Repeated failure in 2 jobs: boom", "bug"]]);
+		const out = await retroMain(["--file", key(1), "--yes", "--repo", REPO], s.dir, actions, target);
+		assert.deepEqual(calls, [[resolve(REPO), "Repeated failure: boom", "bug"]]);
 		assert.match(out, /filed: https:\/\/github.com\/o\/r\/issues\/7/);
 	});
 
@@ -137,10 +139,10 @@ describe("filing", () => {
 		const s = store(jobs());
 		const created: string[] = [];
 		const base = { createIssue: async (_r: string, t: string) => (created.push(t), "new"), searchIssues: async () => [], findIssue: async () => undefined };
-		assert.match(await retroMain(["--file", "1", "--yes", "--repo", REPO], s, { ...base, findIssue: async () => "https://x/issues/3" }, target), /already filed: https:\/\/x\/issues\/3/);
-		const id = retro(jobs())[0].id;
+		assert.match(await retroMain(["--file", key(0), "--yes", "--repo", REPO], s.dir, { ...base, findIssue: async () => "https://x/issues/3" }, target), /already filed: https:\/\/x\/issues\/3/);
+		const id = key(0);
 		const byId = { ...base, searchIssues: async () => [{ kind: "issue" as const, number: 4, title: "other words", url: "https://x/issues/4", state: "closed", body: `text retro-${id}` }] };
-		assert.match(await retroMain(["--file", "1", "--yes", "--repo", REPO], s, byId, target), /already filed: https:\/\/x\/issues\/4/);
+		assert.match(await retroMain(["--file", key(0), "--yes", "--repo", REPO], s.dir, byId, target), /already filed: https:\/\/x\/issues\/4/);
 		assert.deepEqual(created, []);
 	});
 
@@ -155,10 +157,10 @@ describe("filing", () => {
 		const path = process.env.PATH;
 		process.env.PATH = `${dir}${delimiter}${path}`;
 		try {
-			const out = await retroMain(["--file", "2", "--yes", "--repo", dir], s, new GitActions());
+			const out = await retroMain(["--file", key(1, dir), "--yes", "--repo", dir], s.dir, new GitActions());
 			assert.match(out, /already filed: https:\/\/github.com\/o\/r\/issues\/9/);
 			assert.doesNotMatch(readFileSync(calls, "utf8"), /issue create/);
-			const fresh = await retroMain(["--file", "1", "--yes", "--repo", dir], s, new GitActions());
+			const fresh = await retroMain(["--file", key(0, dir), "--yes", "--repo", dir], s.dir, new GitActions());
 			assert.match(fresh, /filed: https:\/\/github.com\/o\/r\/issues\/10/);
 			assert.match(readFileSync(calls, "utf8"), /issue create .*--label bug/);
 		} finally {
@@ -170,7 +172,7 @@ describe("filing", () => {
 		const s = store(jobs());
 		let k = 0;
 		const actions = { ...noGh, createIssue: async () => (++k === 1 ? Promise.reject(new Error("gh exit 1: token=supersecretvalue")) : "https://x/issues/2") };
-		const out = await retroMain(["--file", "1,2", "--yes", "--repo", REPO], s, actions, target);
+		const out = await retroMain(["--file", `${key(0)},${key(1)}`, "--yes", "--repo", REPO], s.dir, actions, target);
 		assert.match(out, /not filed \(gh exit 1: token=\*\*\*\)/);
 		assert.match(out, /filed: https:\/\/x\/issues\/2/);
 	});
@@ -194,7 +196,7 @@ describe("privacy", () => {
 			assert.doesNotMatch(text, /(?<![\w.:/)])\/[\w.-]+\/[\w.-]+/, "an absolute path");
 		}
 		const s = store([leaky(), leaky()]);
-		assert.doesNotMatch(await retroMain(["--file", "1", "--repo", REPO], s, noGh, target), /ghp_|hunter2|alice|STEP-OUTPUT|TASK-PROMPT/);
+		assert.doesNotMatch(await retroMain(["--file", "1", "--repo", REPO], s.dir, noGh, target), /ghp_|hunter2|alice|STEP-OUTPUT|TASK-PROMPT/);
 	});
 
 	test("the text sent to gh passes through redact: a secret-shaped finding title is cleaned", () => {
@@ -206,16 +208,17 @@ describe("privacy", () => {
 
 describe("unreadable job files", () => {
 	const good = () => [failed("same"), failed("same")];
+	const GOOD_ID = "j202611010000ab1c";
 	const bad: Record<string, () => void | string> = {
 		"truncated JSON": () => '{"id": "x", "steps": [',
 		empty: () => "",
 		null: () => "null",
 		array: () => "[]",
-		"no steps": () => JSON.stringify({ id: "a", createdAt: "2026-11-01T00:00:00Z" }),
-		"steps not an array": () => JSON.stringify({ id: "a", createdAt: "2026-11-01T00:00:00Z", steps: "x" }),
-		"a null step": () => JSON.stringify({ id: "a", createdAt: "2026-11-01T00:00:00Z", steps: [null] }),
-		"no createdAt": () => JSON.stringify({ id: "a", steps: [] }),
-		"over the size cap": () => JSON.stringify({ id: "a", createdAt: "2026-11-01T00:00:00Z", steps: [], error: "x".repeat(MAX_JOB_FILE) }),
+		"no steps": () => JSON.stringify({ id: GOOD_ID, createdAt: "2026-11-01T00:00:00Z" }),
+		"steps not an array": () => JSON.stringify({ id: GOOD_ID, createdAt: "2026-11-01T00:00:00Z", steps: "x" }),
+		"a null step": () => JSON.stringify({ id: GOOD_ID, createdAt: "2026-11-01T00:00:00Z", steps: [null] }),
+		"no createdAt": () => JSON.stringify({ id: GOOD_ID, steps: [] }),
+		"over the size cap": () => JSON.stringify({ id: GOOD_ID, createdAt: "2026-11-01T00:00:00Z", steps: [], error: "x".repeat(MAX_JOB_FILE) }),
 	};
 
 	for (const [name, content] of Object.entries(bad)) {
@@ -223,8 +226,8 @@ describe("unreadable job files", () => {
 			const s = store(good());
 			writeFileSync(join(s.dir, "bad.json"), content() as string);
 			assert.deepEqual([readJobs(s.dir, {}).jobs.length, readJobs(s.dir, {}).skipped], [2, 1]);
-			assert.match(await retroMain([], s, noGh), /2 job\(s\) read \(skipped 1 unreadable job files\), 1 repeating/);
-			assert.equal((JSON.parse(await retroMain(["--json"], s, noGh)) as { skipped: number }).skipped, 1);
+			assert.match(await retroMain([], s.dir, noGh), /2 job\(s\) read \(skipped 1 unreadable job files\), 1 repeating/);
+			assert.equal((JSON.parse(await retroMain(["--json"], s.dir, noGh)) as { skipped: number }).skipped, 1);
 		});
 	}
 
@@ -232,11 +235,11 @@ describe("unreadable job files", () => {
 		const s = store(good());
 		mkdirSync(join(s.dir, "x.json"));
 		assert.equal(readJobs(s.dir, {}).skipped, 1);
-		assert.match(await retroMain([], s, noGh), /skipped 1 unreadable/);
+		assert.match(await retroMain([], s.dir, noGh), /skipped 1 unreadable/);
 	});
 
 	test("no skipped files: no skipped text; fields that are not strings count as absent", async () => {
-		assert.doesNotMatch(await retroMain([], store(good()), noGh), /skipped/);
+		assert.doesNotMatch(await retroMain([], store(good()).dir, noGh), /skipped/);
 		const odd = () => job({
 			status: "failed",
 			note: 5 as unknown as string,
@@ -264,12 +267,12 @@ describe("--file target", () => {
 		const a = [failed("same", "/work/a"), failed("same", "/work/a")];
 		const b = [failed("same", "/work/b")];
 		const s = store([...a, ...b]);
-		await assert.rejects(retroMain(["--file", "1"], s, noGh), /--file needs --repo/);
-		await assert.rejects(retroMain(["--file", "1", "--yes"], s, noGh), /--file needs --repo/);
+		await assert.rejects(retroMain(["--file", "1"], s.dir, noGh), /--file needs --repo/);
+		await assert.rejects(retroMain(["--file", "1", "--yes"], s.dir, noGh), /--file needs --repo/);
 		// Three jobs in all repos repeat; the repo's own two still do, and a repo with one job has nothing to file.
-		assert.match(await retroMain(["--file", "1", "--repo", "/work/a"], s, noGh, target), /^Target: o\/r\n/);
-		await assert.rejects(retroMain(["--file", "1", "--repo", "/work/b"], s, noGh, target), /the list has 0 problem/);
-		const shown = JSON.parse(await retroMain(["--json", "--repo", "/work/a"], s, noGh)) as { findings: { jobs: string[] }[] };
+		assert.match(await retroMain(["--file", "1", "--repo", "/work/a"], s.dir, noGh, target), /^Target: o\/r\n/);
+		await assert.rejects(retroMain(["--file", "1", "--repo", "/work/b"], s.dir, noGh, target), /the list has 0 problem/);
+		const shown = JSON.parse(await retroMain(["--json", "--repo", "/work/a"], s.dir, noGh)) as { findings: { jobs: string[] }[] };
 		assert.deepEqual(shown.findings[0].jobs.sort(), a.map((j) => j.id).sort());
 	});
 });
@@ -331,5 +334,94 @@ describe("secrets in every text that leaves", () => {
 		for (const [input, gone] of [[probes[0], "hunter2probe"], [probes[1], "hunter3probe"], [probes[2], "s3cretprobe"], [probes[3], "dXNlcjpw"], [probes[4], "npm_a1b2"], [probes[5], "glpat-a1b2"], [probes[6], "AKIAIOSF"], [jwt, "eyJhbGci"], [probes[8], "outside"], [probes[9], "fileserver"], [probes[10], "internal"]]) {
 			assert.ok(!normalise(input).includes(gone), `${gone} survived: ${normalise(input)}`);
 		}
+	});
+});
+
+describe("follow-ups of #301", () => {
+	const two = () => [failed("boom"), failed("boom"), failed("bang"), failed("bang"), failed("bang")];
+	const keys = async (dir: string) => (JSON.parse(await retroMain(["--json"], dir, noGh)) as { findings: { id: string; text: string }[] }).findings;
+
+	test("1: a key names the same problem whatever the ranking does; a number is refused with --yes and works in a dry run", async () => {
+		const created: string[] = [];
+		const actions = { ...noGh, createIssue: async (_r: string, t: string) => (created.push(t), "u") };
+		const s = store(two());
+		const boom = (await keys(s.dir)).find((f) => f.text === "boom")!;
+		assert.match(await retroMain([], s.dir, noGh), new RegExp(`\\[${boom.id}\\] \\[bug\\] failure: boom`));
+		for (let i = 0; i < 3; i++) s.save(failed("boom")); // boom now ranks first: row 2 is another problem
+		assert.equal((await keys(s.dir))[0].id, boom.id);
+		await assert.rejects(retroMain(["--file", "2", "--yes", "--repo", REPO], s.dir, actions, target), /--yes needs the key of the row, not its number/);
+		await retroMain(["--file", boom.id, "--yes", "--repo", REPO], s.dir, actions, target);
+		assert.deepEqual(created, ["Repeated failure: boom"]);
+		assert.match(await retroMain(["--file", `2,${boom.id}`, "--repo", REPO], s.dir, actions, target), /Title: Repeated failure: bang[\s\S]*Title: Repeated failure: boom/);
+		await assert.rejects(retroMain(["--file", "00000000", "--yes", "--repo", REPO], s.dir, actions, target), /no repeating problem has this key/);
+	});
+
+	test("2: the title has no job count, so the same problem filed later has the same title; the count is in the body", () => {
+		const [a] = retro(two());
+		const more = retro([...two(), failed("bang"), failed("bang")]).find((f) => f.text === "bang")!;
+		assert.equal(issueTitle(a), issueTitle(more));
+		assert.doesNotMatch(issueTitle(a), /\d jobs/);
+		assert.match(issueText(more), /Seen in 5 crew jobs/);
+	});
+
+	test("3: password, passwd, -p<secret> after a database client, x-api-key and authorization forms are scrubbed", () => {
+		const probes: [string, string][] = [
+			["password: hunter2probe", "hunter2probe"],
+			["Password : hunter2probe next", "hunter2probe"],
+			["passwd=hunter2probe", "hunter2probe"],
+			["mysql -u root -phunter2probe appdb", "hunter2probe"],
+			["psql -h db -U bob -phunter2probe", "hunter2probe"],
+			["mysqldump --single-transaction -phunter2probe db", "hunter2probe"],
+			["x-api-key: abcdef12345probe", "abcdef12345probe"],
+			["X-Api-Key=abcdef12345probe", "abcdef12345probe"],
+			["authorization: Bearer abcdef12probe", "abcdef12probe"],
+			["Authorization: Basic dXNlcjpwcm9iZQ==", "dXNlcjpw"],
+			["authorization: rawvalueprobe", "rawvalueprobe"],
+		];
+		for (const [input, gone] of probes) assert.ok(!normalise(input).includes(gone), `${gone} survived: ${normalise(input)}`);
+		assert.equal(normalise("mysql -u root -phunter2probe appdb"), "mysql -u <secret> -p<secret> appdb");
+		assert.equal(normalise("grep -p foo file"), "grep -p foo file", "-p after another command stays");
+	});
+
+	test("4: a URL is not cut by the long-token rule; a token in its path or query still goes; a host outside the list stays as it was", () => {
+		const url = "see https://github.com/Northernaut-AI/crew/pull/301/files for the review";
+		assert.equal(normalise(url), "see https://github.com/Northernaut-AI/crew/pull/<n>/files for the review");
+		assert.ok(normalise("https://api.example.dev/v1/long-readable-slug-for-the-page-2026").includes("long-readable-slug-for-the-page-<n>"));
+		assert.ok(!normalise("https://hooks.example.dev/T0A1B2C3D4E5F6G7H8I9J0K1/x").includes("T0A1B2C3"));
+		assert.ok(!normalise("https://x.example.dev/a?sig=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA&b=1").includes("Zm9vYmFy"));
+		assert.equal(normalise("abcdefghij0123456789klmnopqrstuv"), "<secret>", "a bare long token is still cut");
+		assert.equal(normalise("fetch https://corp.internal/x"), "fetch https://<host>/x");
+	});
+
+	test("5: a job whose id is no job id or whose createdAt is no date is skipped and counted", () => {
+		const s = store(two());
+		const body = (extra: object) => JSON.stringify({ id: "j202611010000ab1c", createdAt: "2026-11-01T00:00:00Z", steps: [], ...extra });
+		for (const [name, extra] of Object.entries({ id: { id: "j1; rm -rf /" }, "id with a newline": { id: "j202611010000ab1c\n## x" }, "createdAt text": { createdAt: "yesterday" }, "createdAt number-like": { createdAt: "5" }, "createdAt impossible": { createdAt: "2026-13-45T00:00:00Z" }, "createdAt not a string": { createdAt: 5 } })) {
+			writeFileSync(join(s.dir, "x.json"), body(extra));
+			assert.deepEqual([readJobs(s.dir, {}).jobs.length, readJobs(s.dir, {}).skipped], [5, 1], name);
+		}
+		writeFileSync(join(s.dir, "x.json"), body({}));
+		assert.deepEqual([readJobs(s.dir, {}).jobs.length, readJobs(s.dir, {}).skipped], [6, 0]);
+	});
+
+	test("6: --jobs keeps the newest by createdAt, not the newest file", () => {
+		const s = store([]);
+		const old = job({ createdAt: "2026-01-01T00:00:00Z" });
+		const fresh = [job({ createdAt: "2026-10-01T00:00:00Z" }), job({ createdAt: "2026-10-02T00:00:00Z" })];
+		for (const j of [...fresh, old]) s.save(j);
+		utimesSync(join(s.dir, `${old.id}.json`), new Date("2026-12-01"), new Date("2026-12-01")); // saved last: the newest file, the oldest job
+		for (const j of fresh) utimesSync(join(s.dir, `${j.id}.json`), new Date("2026-11-01"), new Date("2026-11-01"));
+		assert.deepEqual(readJobs(s.dir, { jobs: 2 }).jobs.map((j) => j.id), fresh.map((j) => j.id));
+	});
+
+	test("7: retro never creates the jobs folder: a missing one is an empty list", async () => {
+		const dir = join(tempDir("crew-retro-none-"), "jobs");
+		assert.deepEqual(readJobs(dir, {}), { jobs: [], skipped: 0 });
+		assert.match(await retroMain([], dir, noGh), /0 job\(s\) read, no repeating problem/);
+		assert.equal(existsSync(dir), false);
+		const home = tempDir("crew-retro-home-");
+		const out = execFileSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "retro"], { env: { ...process.env, CREW_HOME: home }, encoding: "utf8" });
+		assert.match(out, /0 job\(s\) read/);
+		assert.equal(existsSync(join(home, "jobs")), false);
 	});
 });
