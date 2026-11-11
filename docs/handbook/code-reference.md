@@ -120,6 +120,7 @@ scripts/setup.sh    hooks and tests
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. It, `approveArgs`, `rejectArgs`, `prArgs` and `positional` live in `src/cli-args.ts`, and `src/cli.ts` exports them too. |
+| `printable` | GitHub's text (a file name in an auto merge result) as a terminal may show it: ESC sequences (CSI, OSC) and control characters removed, tab and newline kept (#279). `crew status` and `crew run` print the result through it. |
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
 
@@ -624,7 +625,7 @@ The Claude Code step's Jev broker in crew's process (#205, ADR 0022). Only `node
 
 | Name | Purpose |
 | --- | --- |
-| `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. |
+| `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. A socket in the temp folder or `/tmp` is put by `startJevBroker` into a private `crew-jev-*` folder (mode 0700, removed on close, #279). |
 | `MAX_JEV_REQUEST` | 32 KiB: a request over this is refused. |
 | `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back with a `mac` (`jevMac`), never the key. A wrong or missing token, a bad line, a missing nonce, an oversized request or a command over 4000 characters is refused, and Jev is not asked. A connection must send its request within `JEV_ACCEPT_MS` of its accept; Jev then gets its whole 5 s from when the request reaches it, after a wait for a free slot. `requests()`: the requests with the token so far. Rejects when the channel is in use. |
 | `JEV_CONNECTIONS`, `JEV_IN_FLIGHT`, `JEV_MAX_REQUESTS`, `JEV_ACCEPT_MS`, `JEV_CONNECTION_MS` | Per step: 16 open connections, 4 Jev calls at a time (the rest wait their turn, so parallel tool calls do not park for nothing), 200 requests rated (then `{ error: "limit" }`), 5 s to send a request, 30 s at most for a connection. |

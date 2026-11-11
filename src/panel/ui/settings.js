@@ -251,8 +251,17 @@ export async function leaveChoice(choice) {
 /** The sheet's Save: Save changes when a field changed, and the Tier 2 paths when they did, as the sheet named both (#264). A refused path stays on its section. */
 async function saveBoth() {
 	if (changedFields().length && !(await saveSettingsForm())) return false;
-	if (!pathsChanged() || (await saveRiskMapForm())) return true;
-	location.hash = "#settings/tier2";
+	try {
+		if (!pathsChanged() || (await saveRiskMapForm())) return true;
+	} catch (e) {
+		carried = null; // no redraw follows a thrown save: the rows it carried would come back over newer ones (#286)
+		throw e;
+	}
+	// Show the refused paths on their section, in the entry the leave prompt held, not a new one; the redraw puts the carried rows back (#286).
+	const why = $("#rm-error")?.textContent; // the redraw empties the message under Save paths: the toast keeps the reason on screen
+	if (why) notify(why, true);
+	history.replaceState(null, "", "#settings/tier2");
+	dispatchEvent(new HashChangeEvent("hashchange"));
 	return false;
 }
 

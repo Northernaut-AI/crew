@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { askJevBroker, type ClaudeGateContext, claudeDecision, JEV_HOOK_TIMEOUT_MS, jevMac, logRating, withJev } from "../src/engines/claude-gate.ts";
 import { isSecret, withoutSecrets } from "../src/engines/secrets.ts";
@@ -301,6 +301,28 @@ describe("the broker (#205)", () => {
 		assert.equal(jevChannelPath(far, "darwin", "ab", "/var/folders/xx/T"), "/var/folders/xx/T/crew-jev-ab.sock", "the temp folder when it fits");
 		// A temp folder too long as well (#269): the socket goes to /tmp.
 		assert.equal(jevChannelPath(far, "darwin", "ab", `/${"t".repeat(90)}`), "/tmp/crew-jev-ab.sock");
+	});
+
+	test("a socket that falls back to the temp folder sits in a private folder, mode 0700, removed when the broker closes (#279)", { skip: process.platform === "win32" && "Windows uses a named pipe, not a socket in a folder" }, async () => {
+		const far = join(tmp, "a".repeat(100));
+		const b = await startJevBroker(far, fakeJev(0.3).classify);
+		const folder = dirname(b.channel);
+		try {
+			assert.match(basename(folder), /^crew-jev-[A-Za-z0-9]{6}$/);
+			assert.equal(statSync(folder).mode & 0o777, 0o700, "owner only");
+			assert.equal(await askJevBroker(b, "npm test"), 0.3, "it still answers there");
+		} finally {
+			await b.close(); // a failed assertion must leave no open server: the file would never end (#269)
+		}
+		assert.ok(!existsSync(folder), "the folder is gone with the socket");
+		// A step folder that fits (on macOS `tmpdir()` is long, so `dir` may not): under /tmp itself.
+		const near = tempDir("n-", "/tmp");
+		const inStep = await startJevBroker(near, fakeJev(0.3).classify);
+		try {
+			assert.equal(dirname(inStep.channel), near, "a socket in the step's own folder needs no extra folder");
+		} finally {
+			await inStep.close();
+		}
 	});
 
 	test("the exact token gets a rating; a wrong or missing token, a bad line and an oversized request get an error, and Jev is not asked", async (t) => {

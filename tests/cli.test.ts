@@ -7,7 +7,7 @@ import { personEnv } from "./fake-crew.ts";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { approveArgs, rejectArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
+import { approveArgs, rejectArgs, boardIssueArg, exitCodeFor, panelArgs, partsFor, positional, prArgs, printable, refusedInStep, resumeArgs, runArgs, UNFINISHED } from "../src/cli.ts";
 import { boardJobOptions, listArgs } from "../src/board-cli.ts";
 import { piRepoDir } from "../src/config.ts";
 import type { Job } from "../src/types.ts";
@@ -48,6 +48,38 @@ test("runArgs: each skip has its own choice, and a conflict is an error (#77)", 
 	assert.deepEqual(runArgs(["x", "--skip-merge-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: true }, "#267");
 	assert.deepEqual(runArgs(["x", "--no-skip-merge-approval"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: false });
 	for (const name of ["skip-plan-approval", "skip-push-approval", "skip-merge-approval"]) assert.throws(() => runArgs(["x", `--${name}`, `--no-${name}`], "/cwd"), new RegExp(`choose one of --${name} and --no-${name}`));
+});
+
+test("--skip-merge-approval with the duplicate check is refused, by the flag and by Settings (#279)", () => {
+	assert.throws(() => runArgs(["x", "--skip-merge-approval", "--triage"], "/cwd"), /cannot go with the duplicate check/);
+	assert.deepEqual(runArgs(["x", "--skip-merge-approval", "--no-triage"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: true, triage: false });
+	const home = tempDir("crew-skip-triage-");
+	const repo = join(home, "repo");
+	mkdirSync(repo);
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ sandbox: "off", triageNewJobs: true }));
+	const run = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "run", "x", "--repo", repo, "--skip-merge-approval"], { cwd: home, env: { ...personEnv(), CREW_HOME: home, CREW_ENGINE: "" }, encoding: "utf8" });
+	assert.equal(run.status, 1, run.stdout + run.stderr);
+	assert.match(run.stderr, /--skip-merge-approval cannot go with the duplicate check/);
+	assert.doesNotMatch(run.stdout, /Checking|Planning/, "nothing started");
+});
+
+test("printable: GitHub text loses escape sequences and control characters, keeps tab, newline and ordinary text (#279)", () => {
+	assert.equal(printable("a\u001b[31mred\u001b[0m.ts"), "ared.ts");
+	assert.equal(printable("x\u001b]0;owned title\u0007y"), "xy", "an OSC title sequence");
+	assert.equal(printable("x\u001b]8;;http://e\u001b\\link\u001b]8;;\u001b\\"), "xlink", "an OSC link, ended by ESC backslash");
+	assert.equal(printable("a\u009b31mb\u0085\u007f\r\u0000c"), "a31mbc", "C1, DEL, CR and NUL");
+	assert.equal(printable("src/ü file.ts\tx\ny"), "src/ü file.ts\tx\ny");
+});
+
+test("crew status prints a job's auto merge result with no escape sequence from a GitHub file name (#279)", () => {
+	const home = tempDir("crew-status-esc-");
+	mkdirSync(join(home, "jobs"), { recursive: true });
+	const id = "j202611060758esc1";
+	const result = "crew does not merge PR #7 itself: it touches Tier 2: \u001b[2J\u001b]0;pwned\u0007src/auth\u001b[31m.ts";
+	writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({ id, task: "t", repo: "/wt", baseRepo: "/repo", branch: "crew/x", status: "done", round: 1, costTotal: 0.1, costCap: 5, createdAt: "2026-11-06T07:58:00Z", updatedAt: "", steps: [], autoMerge: { result } }));
+	const status = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "status", id], { cwd: home, env: { ...personEnv(), CREW_HOME: home, CREW_ENGINE: "" }, encoding: "utf8" });
+	assert.match(status.stdout, /auto merge: crew does not merge PR #7 itself: it touches Tier 2: src\/auth\.ts/, status.stdout + status.stderr);
+	assert.doesNotMatch(status.stdout, /\u001b|\u0007/);
 });
 
 test("partsFor: a CI job keeps its rules when a later process approves or resumes it", () => {
