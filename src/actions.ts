@@ -20,7 +20,7 @@ export { noFsmonitorEnv, run, scrubbedEnv, withBodyFile } from "./run.ts";
  * `--repo` for gh: origin, where crew pushes. Left alone, gh picks from the remotes or `gh-resolved` (in a fork clone: upstream).
  * Read when filing, not saved on the job: it has the same trust as `git push origin`.
  */
-async function originRepo(repo: string): Promise<string> {
+export async function originRepo(repo: string): Promise<string> {
 	const url = await run("git", ["remote", "get-url", "origin"], repo);
 	const m = url.match(/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/);
 	if (!m) throw new Error("origin is not a GitHub repository");
