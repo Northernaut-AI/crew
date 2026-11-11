@@ -14,7 +14,6 @@ import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, excludePr
 import { BUILTIN_PAIRS } from "../src/panel/ui/riskmap.js";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import * as oldGateRules from "./fixtures/gate-rules-ab2a368.ts";
-import { AHEAD_OF_PIN } from "./helpers/ahead-of-pin.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** #143: `tier2Exclude` leaves built-in Tier 2 entries out, in crew's checks and in the gate (CREW_TIER2_EXCLUDE, northernaut-pi ADR 0004). */
@@ -120,7 +119,7 @@ describe("crew's checks and the gate leave out the same entries (#143)", () => {
 
 	test("the built-in and never-removable lists equal the gate's (tests/fixtures/gate-rules.ts)", () => {
 		const bare = folder();
-		assert.deepEqual(tier2Builtins().defaults.filter((g) => !AHEAD_OF_PIN.includes(g)), gateRules.DEFAULT_TIER2, "less what the pinned gate has not got yet (tests/helpers/ahead-of-pin.ts)");
+		assert.deepEqual(tier2Builtins().defaults, gateRules.DEFAULT_TIER2);
 		// Asked to remove everything, the gate keeps exactly its never-removable entries: crew's ALWAYS_TIER2.
 		assert.deepEqual(gateRules.tier2Globs(bare, { add: [], exclude: [...gateRules.DEFAULT_TIER2] }), [...ALWAYS_TIER2]);
 		for (const g of REMOVABLE) assert.ok(!gateRules.tier2Globs(bare, { add: [], exclude: [g] }).includes(g), `the gate removes ${g}`);

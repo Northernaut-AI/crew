@@ -9,7 +9,6 @@ import { configModels, jobGateProven, LIVE_CHECK_FAILED, runsOnClaudeCode, stepM
 import { DEFAULTS } from "../src/config.ts";
 import type { Engine, Step } from "../src/types.ts";
 import { PLAN6, tinyCrew } from "./fake-crew.ts";
-import { AHEAD_OF_PIN } from "./helpers/ahead-of-pin.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** The interactions of the combined branch (F: #188, #116, #189; B: #177, #178; #220: #195), ADR 0024's last update. */
@@ -353,7 +352,7 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 	test("crew's built-in Tier 2 list is the gate's DEFAULT_TIER2", async () => {
 		const gate = await import("./fixtures/gate-rules.ts");
 		const { DEFAULT_TIER2 } = await import("../src/tier2-lists.ts");
-		assert.deepEqual(DEFAULT_TIER2.filter((g) => !AHEAD_OF_PIN.includes(g)), [...gate.DEFAULT_TIER2], "less what the pinned gate has not got yet (tests/helpers/ahead-of-pin.ts)");
+		assert.deepEqual(DEFAULT_TIER2, [...gate.DEFAULT_TIER2]);
 	});
 
 	test("the Claude Code hook refuses crew bench and crew precedents, however a step wraps them", async () => {

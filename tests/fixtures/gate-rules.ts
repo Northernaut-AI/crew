@@ -1,6 +1,7 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 819a896 (#94: jq read-only, env NAME=value a wrapper, quoted env
-// text, option clusters, PowerShell, cd paths, a tight xargs list; on top of #89 package credential files, unknown wrappers), CI's pin, for crew's
-// pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time. Verbatim apart from these three header lines.
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 7c74211 (#96: a glob that may expand to an option is not read-only,
+// git remote show needs -n; #98: git grep pathspecs read as git reads them, `**/.gitattributes` in Tier 2, shellDrivePath; #99: GATE_RULES_SCHEMA;
+// on top of #94 jq read-only, env NAME=value a wrapper), CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads
+// the real file at run time. Verbatim apart from these three header lines.
 /**
  * Pure rules for the permission gate, kept separate so they can be unit-tested
  * without Pi. See tests/gate-rules.test.ts. Lives in lib/ so Pi does not load it as an extension.
@@ -58,7 +59,8 @@ export function isDangerous(command: string): boolean {
 
 /** `git branch` and `git remote` are read-only only in their listing forms. */
 const GIT_BRANCH_LIST = /^\s*git\s+branch(\s+(-a|-r|-v|-vv|--all|--remotes|--list|--show-current|--merged|--no-merged|--contains\s+\S+))*\s*$/;
-const GIT_REMOTE_LIST = /^\s*git\s+remote(\s+-v)?\s*$|^\s*git\s+remote\s+(show|get-url)\s+\S+\s*$/;
+// `git remote show NAME` asks the remote over the network; `show -n` answers from the local config (#95).
+const GIT_REMOTE_LIST = /^\s*git\s+remote(\s+-v)?\s*$|^\s*git\s+remote\s+get-url\s+\S+\s*$|^\s*git\s+remote\s+show\s+-n\s+\S+\s*$/;
 /** The only redirections a read-only command may have: `2>&1`, `2>/dev/null` and `>/dev/null`, each a word of its own. */
 const HARMLESS_REDIRECT = /(?<=[ \t])(2>&1|2?>[ \t]*\/dev\/null)(?=[ \t\n;&|]|$)/g;
 
@@ -84,16 +86,72 @@ const ENV_DRIVE = /(^|[\s(;|&,=])env:|\benvironment::|\b(hkcu|hklm|hkey_current_
 // The resolver follows `platform`: on win32 a name the folder does not list (an 8.3 `ENV~1`) goes to realpathSync.native, which expands it.
 export function isReadOnly(command: string, cwd?: string, bash = false, platform: NodeJS.Platform = process.platform, fsr = new RealPaths(Infinity, platform), crew = false): boolean {
 	if (NOT_PLAIN.test(command) || readsEnvironmentFile(command) || (!bash && ENV_DRIVE.test(command.replace(/['"`]/g, ""))) || homeCredentialPaths(command, cwd).length) return false;
-	if (!bash) return !SHELL_SYNTAX.test(command) && isSingleReadOnly(command) && !readsLinkedEnviron(cwd, command, fsr, crew);
+	if (!bash) return !SHELL_SYNTAX.test(command) && isSingleReadOnly(command) && !globMayExpandToOption(cwd, command, fsr) && !readsLinkedEnviron(cwd, command, fsr, crew);
 	const parts = readOnlyParts(command.replace(HARMLESS_REDIRECT, " "));
 	if (!parts) return false;
 	for (const part of parts) {
 		const words = shellWords(part);
 		if (words[0] !== "cd") {
-			if (!isSingleReadOnly(part)) return false;
+			if (!isSingleReadOnly(part) || globMayExpandToOption(cwd, part, fsr)) return false;
 		} else if (!cwd || words.length !== 2 || !isProjectRoot(cwd, words[1], platform)) return false;
 	}
 	return !parts.some((part) => readsLinkedEnviron(cwd, part, fsr, crew));
+}
+
+/** The words of `part` (quotes dropped) that hold a `*`, `?` or `[` outside quotes: the shell expands those. */
+function unquotedGlobWords(part: string): string[] {
+	const out: string[] = [];
+	let cur = "";
+	let quote = "";
+	let glob = false;
+	for (const c of part + " ") {
+		if (quote) {
+			if (c === quote) quote = "";
+			else cur += c;
+		} else if (c === "'" || c === '"') quote = c;
+		else if (/\s/.test(c)) {
+			if (glob) out.push(cur);
+			cur = "";
+			glob = false;
+		} else {
+			if (GLOB_CHARS.test(c)) glob = true;
+			cur += c;
+		}
+	}
+	return out;
+}
+
+/**
+ * Whether an unquoted glob in `part` may expand to a word that starts with `-`, which the program then reads as an option (`rg x *` with a file
+ * named `--pre=sh`, #95): a folder the glob reads (its directory part, `.` with none; the first folder too when an earlier segment is a glob)
+ * holds a name that starts with `-`. A folder that cannot be listed, or too many matches, counts (fails closed). Without `cwd` the process folder is read.
+ */
+export function globMayExpandToOption(cwd: string | undefined, part: string, fsr: RealPaths): boolean {
+	const base = cwd ?? process.cwd();
+	// A word whose place gives it a role: jq's first is its program (`jq *` with a file `0|env` prints the environment), xxd's second its
+	// output file, git's a revision (`git show *` with a file `HEAD:.npmrc`). Any expansion there counts (#95 review).
+	if (/^\s*(jq|xxd|git)(\s|$)/.test(part) && unquotedGlobWords(part).length) return true;
+	try {
+		for (const w of unquotedGlobWords(part)) {
+			const first = w.slice(0, w.lastIndexOf("/", w.search(GLOB_CHARS)) + 1);
+			const last = w.slice(0, w.lastIndexOf("/") + 1);
+			if (/^~[^/]/.test(w)) return true; // `~user`: a folder the gate cannot know
+			const dirs = new Set([first, ...(GLOB_CHARS.test(last) ? globPaths(base, last, fsr) : [last])]);
+			for (const d of dirs) {
+				const dir = resolve(base, d.startsWith("~") ? join(homedir(), d.slice(1)) : d || ".");
+				try {
+					if (readdirSync(dir).some((n) => n.startsWith("-"))) return true;
+				} catch (e) {
+					// Not a folder, or one this user cannot list (Windows' `System Volume Information`, a locked `pagefile.sys`): bash expands
+					// nothing there either. Anything else (a link loop) counts.
+					if (!["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) return true;
+				}
+			}
+		}
+	} catch {
+		return true;
+	}
+	return false;
 }
 
 /** Read-only commands that read the files they name (`ls`, `echo` or `git status` do not); xxd's second file is refused (`xxdWrites`). */
@@ -1242,6 +1300,44 @@ function replaceRefs(root: string): boolean {
 }
 
 /**
+ * Where `git grep` ends its revisions and starts its pathspecs, as git reads its arguments (builtin/grep.c): options run to the first word
+ * that is no option, or to a `--`; option values (`-e X`, `-f F`, `--max-depth N`, `-A N`, `-OX`, and the `=` forms) go with their option, so `-e --` is a pattern;
+ * a `--` before any pattern is skipped, and the next word is the pattern; after it the words are revisions up to the next `--`. The index in `args`
+ * of that `--`, -1 for none; undefined when the reading is not sure (an option that may take a value and is not known, an abbreviated long option).
+ */
+function grepSeparator(args: string[]): number | undefined {
+	const valued = ["--regexp", "--file", "--max-depth", "--after-context", "--before-context", "--context", "--max-count", "--threads"];
+	// `(`, `)` and the expression words are options too (git keeps parsing after them), and `-f F` may add no pattern (an empty file): not sure.
+	if (args.some((a) => ["(", ")", "--and", "--or", "--not"].includes(a))) return undefined;
+	let [i, patterns] = [0, false];
+	for (; i < args.length && args[i] !== "--" && args[i].startsWith("-") && args[i] !== "-"; i++) {
+		const w = args[i];
+		if (w.startsWith("--")) {
+			const name = w.split("=")[0];
+			if (name === "--file") return undefined;
+			if (valued.includes(name)) {
+				if (!w.includes("=")) i++;
+				patterns ||= name === "--regexp" || name === "--file";
+			} else if (name.length > 2 && valued.some((v) => v.startsWith(name))) return undefined;
+			continue;
+		}
+		for (let k = 1; k < w.length; k++) {
+			if ("efABCm".includes(w[k])) {
+				if (w[k] === "f") return undefined;
+				patterns ||= w[k] === "e";
+				if (k + 1 >= w.length) i++;
+				break;
+			}
+			if (w[k] === "O") break; // its pager is the rest of the word
+			if (!`${SEARCH_OPTS.git.flags}()rU`.includes(w[k])) return undefined;
+		}
+	}
+	if (i < args.length && args[i] === "--" && !patterns) i += 2; // skipped, then the pattern
+	else if (i < args.length && args[i] !== "--" && !patterns) i++; // the pattern
+	return args.indexOf("--", i);
+}
+
+/**
  * For crew roles (#53): the first credential file (`isCredentialName`, not a template) that git tracks in the repository (`gitFiles`,
  * submodules included, listed once per call on `fsr`), or that any commit added on any ref or reflog (#55) or in a named revision none
  * reaches (`FETCH_HEAD`, #58), and that `git diff`, `show`, `log`, `whatchanged`, `diff-tree`, `diff-index`,
@@ -1256,7 +1352,9 @@ function replaceRefs(root: string): boolean {
  */
 function gitHistoryCredential(cwd: string, words: string[], ci: number, gi: number, fsr: RealPaths, moved = false): string | undefined {
 	const [sub, args] = [words[gi], words.slice(gi + 1)];
-	const dd = args.indexOf("--");
+	// `git grep` has its own separator (`grepSeparator`); `undefined` is a parse that is not sure: no pathspec leaves anything out.
+	const dsep = sub === "grep" ? grepSeparator(args) : args.indexOf("--");
+	const dd = dsep ?? -1;
 	const before = dd < 0 ? args : args.slice(0, dd);
 	// Only `<rev>:<path>` is one blob; `:/text`, `:0:path`, `rev@{date 10:00}` (no `:` outside braces) are not, or name the path elsewhere (#53 review R3).
 	// Split at the first `:` outside `{...}`, as git does (`stash@{0}:src/a.ts`); nested braces fail closed (#53 re-review N4).
@@ -1308,12 +1406,23 @@ function gitHistoryCredential(cwd: string, words: string[], ci: number, gi: numb
 		ops = ops.filter((o) => blobPath(o) === undefined);
 	}
 	// After a `cd` the words are read from another folder (#53 review R10), and an unclear object ignores them: no pathspec leaves anything out.
-	if (moved || unclear || sub === "bundle") flagsOnly = false; // `bundle create <file> <revs>`: no pathspec
-	let specs: string[] | undefined = dd >= 0 && !moved && !unclear ? args.slice(dd + 1) : undefined;
+	if (moved || unclear || dsep === undefined || sub === "bundle") flagsOnly = false; // `bundle create <file> <revs>`: no pathspec
+	// An empty pathspec after `--` limits nothing (`git grep x --` searches the whole tree): no specs, and no word before `--` is one.
+	let specs: string[] | undefined = dd >= 0 && !moved && !unclear && dd < args.length - 1 ? args.slice(dd + 1) : undefined;
 	let revs = ops;
-	const first = !specs && flagsOnly ? ops.findIndex((o) => existsSync(resolve(dir, o))) : -1;
+	const first = !specs && flagsOnly && dd < 0 ? ops.findIndex((o) => existsSync(resolve(dir, o))) : -1;
 	if (first >= 0) [specs, revs] = [ops.slice(first), ops.slice(0, first)];
-	const norm = specs?.map((p) => (/^:|[*?[\\]/.test(p) ? "" : relative(root, resolve(dir, p)).replace(/\\/g, "/").toLowerCase()));
+	// An absolute pathspec or one with `..` also by real path (a link to the repository, `link/src/..`); the root or a folder above it, or a link that cannot be resolved, is the whole tree.
+	const norm = specs?.flatMap((p) => {
+		if (/^:|[*?[\\]/.test(p)) return [""];
+		const real = isAbsolute(p) || p.split(SEP).includes("..") ? physicalTarget(dir, p, fsr) : undefined;
+		if (real !== undefined && ([...fsr.unresolved].some((l) => real === l || real.startsWith(l + sep)) || (isAbsolute(p) && !existsSync(real)))) return [""]; // a path that is not there may be one git reads another way
+		return [[root, resolve(dir, p)], ...(real === undefined ? [] : [[fsr.real(root), real]])].flatMap(([r, t]) => {
+			const [down, up] = [relative(r, t), relative(t, r)];
+			if (!up.startsWith("..") && !isAbsolute(up)) return [""]; // `t` is `r`, or holds it
+			return down.startsWith("..") || isAbsolute(down) ? [] : [down.replace(/\\/g, "/").toLowerCase()];
+		});
+	});
 	// History may hold a credential file deleted since (#55): unless the command reads only the work tree and index (a plain `git diff`
 	// or `git grep`), one `git log --all --diff-filter=D` per repository and tool call, within the budget; on error it counts.
 	const history = !((sub === "diff" || sub === "grep") && !revs.length);
@@ -1579,6 +1688,8 @@ export const DEFAULT_TIER2 = [
 	// A planted `registry=` with `_authToken=${VAR}` sends that variable to the worker's server at the next npm call.
 	".npmrc",
 	"**/.npmrc",
+	// A `.gitattributes` picks the `filter`, `diff` and `textconv` drivers git runs as programs at checkout, add or diff (and `ident`, `eol` rewrite files).
+	"**/.gitattributes",
 	"migrations/**",
 	"supabase/migrations/**",
 	"**/auth/**",
@@ -1818,6 +1929,15 @@ export class RealPaths {
 	}
 }
 
+/** Windows shell drive paths (`/c/x`, `/mnt/c/x`, `/cygdrive/c/x`) as `C:\x` when `win`; any other path as it is. */
+export function shellDrivePath(p: string, win: boolean): string {
+	if (win && p.startsWith("/") && !p.startsWith("//") && !p.includes("\\")) {
+		const m = p.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
+		if (m) return `${m[1].toUpperCase()}:\\${m[2]?.replaceAll("/", "\\") ?? ""}`;
+	}
+	return p;
+}
+
 /**
  * The path Pi's edit/write tools really use. Mirrors Pi 1.4.0 and 1.5.0 `normalizePath` (dist/utils/paths.js, same in both) as
  * `resolveToCwd` calls it (normalizeUnicodeSpaces + stripAtPrefix, expandTilde default on), same order:
@@ -1827,10 +1947,7 @@ export class RealPaths {
 function piPath(raw: string): string {
 	let p = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
 	if (p.startsWith("@")) p = p.slice(1);
-	if (process.platform === "win32" && p.startsWith("/") && !p.startsWith("//") && !p.includes("\\")) {
-		const m = p.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
-		if (m) p = `${m[1].toUpperCase()}:\\${m[2]?.replaceAll("/", "\\") ?? ""}`;
-	}
+	p = shellDrivePath(p, process.platform === "win32");
 	if (p === "~") return homedir();
 	if (p.startsWith("~/") || (process.platform === "win32" && p.startsWith("~\\"))) return join(homedir(), p.slice(2));
 	if (/^file:\/\//.test(p)) {
@@ -2865,7 +2982,8 @@ function crewRoots(homes: string[], fsr: RealPaths): string[] {
 const SEP = sep === "\\" ? /[\\/]+/ : /\/+/;
 
 /** Where `raw` leads as the kernel walks it from `dir`: a `..` after a symlink goes to the parent of the link's target. */
-function physicalTarget(dir: string, raw: string, fsr: RealPaths): string {
+function physicalTarget(dir: string, path: string, fsr: RealPaths): string {
+	const raw = shellDrivePath(path, fsr.platform === "win32"); // Git Bash hands git.exe `/c/x` as `C:/x`
 	const { root } = parse(raw);
 	let cur = root ? resolve(dir, root) : dir;
 	let pending: string[] = [];
@@ -4394,3 +4512,6 @@ function mayBeEnvironFile(p: string, segs = p.split("/"), from = 0, s: string[] 
 	}
 	return is(s[0], "proc") && is(s.at(-1), "environ") && (s.length === 3 || (s.length === 5 && is(s[2], "task")));
 }
+
+/** Version of what this file decides (ADR 0008); the gate marker sends it so crew can see whether the gate's copy is the one crew tested. Raise it with a rule change crew must know of. */
+export const GATE_RULES_SCHEMA = 1;
