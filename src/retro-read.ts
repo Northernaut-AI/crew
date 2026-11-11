@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { RetroOptions } from "./retro.ts";
+import { folderKey } from "./run-options.ts";
 import type { Job } from "./types.ts";
 
 /** A job file over this size is skipped unread: a real job record is far smaller, and one huge file must not take the command down. */
@@ -27,7 +28,12 @@ function statOf(path: string): Stats | undefined {
 	}
 }
 
-const matches = (j: Job, o: RetroOptions): boolean => (!o.repo || (j.baseRepo ?? j.repo) === o.repo) && (!o.since || new Date(j.createdAt) >= o.since);
+// folderKey: a job saved as `C:\Work\App` is the same repo as `--repo c:/work/app` on Windows.
+const sameRepo = (j: Job, folder: string): boolean => {
+	const root: unknown = j.baseRepo ?? j.repo;
+	return typeof root === "string" && folderKey(root) === folderKey(folder);
+};
+const matches = (j: Job, o: RetroOptions): boolean => (!o.repo || sameRepo(j, o.repo)) && (!o.since || new Date(j.createdAt) >= o.since);
 
 /**
  * The jobs `--since`, `--jobs` and `--repo` pick, oldest first, and how many files were skipped (not JSON, empty, `null`, a folder,
