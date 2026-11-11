@@ -10,10 +10,12 @@ import { GitActions } from "../src/actions.ts";
 import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { newJob, saveRepoCommands } from "../src/flow-new-job.ts";
-import { stepRequest } from "../src/flow-steps.ts";
+import { recordStep, stepRequest } from "../src/flow-steps.ts";
+import { gateLogPath } from "../src/gate-log.ts";
+import { outcomeMetrics } from "../src/metrics.ts";
 import { fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
-import type { StepRequest } from "../src/types.ts";
+import type { Step, StepRequest } from "../src/types.ts";
 import { makePiHome, piCommand, skipOrFail } from "./e2e/pi-env.ts";
 import type { FauxScript } from "./e2e/pi-env.ts";
 import { tempDir } from "./helpers/temp.ts";
@@ -57,7 +59,7 @@ describe("crew against real Pi", () => {
 		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));
 		assert.ok(existsSync(join(dir, "a.txt")), "the granted command ran");
 		assert.ok(!existsSync(join(dir, "b.txt")), "the same command with one more word did not");
-		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
+		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command (Jev unavailable)", jev: "unavailable", rule: "jev" }]);
 		assert.deepEqual(result.tier2Blocked, ["web/x.txt"]);
 		assert.ok(!existsSync(join(dir, "web")), "the settings glob stopped the write");
 	});
@@ -73,7 +75,7 @@ describe("crew against real Pi", () => {
 		const result = await new PiEngine(pi).runStep(step(dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], grantedCommands: ["make"] }));
 		assert.ok(existsSync(join(dir, "made.txt")), "the granted one-word command ran");
 		assert.ok(!existsSync(join(dir, "other.txt")), "the same command with one more word did not");
-		assert.deepEqual(result.asks, [{ command: "make other", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }, { command: "make -B", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }], "both grantable now, the one that ends with an option too");
+		assert.deepEqual(result.asks, [{ command: "make other", reason: "Unchecked command (Jev unavailable)", jev: "unavailable", rule: "jev" }, { command: "make -B", reason: "Unchecked command (Jev unavailable)", jev: "unavailable", rule: "jev" }], "both grantable now, the one that ends with an option too");
 		assert.equal(result.ungrantable, undefined);
 	});
 
@@ -125,7 +127,7 @@ describe("crew against real Pi", () => {
 		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
 		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
 		const { GATE_RULES_SCHEMA } = (await import(pathToFileURL(join(piRepoDir(), "extensions", "lib", "gate-rules.ts")).href)) as { GATE_RULES_SCHEMA?: number };
-		assert.equal(typeof GATE_RULES_SCHEMA, "number", "the checkout's gate-rules.ts exports GATE_RULES_SCHEMA (northernaut-pi 7c74211 or later)");
+		assert.equal(typeof GATE_RULES_SCHEMA, "number", "the checkout's gate-rules.ts exports GATE_RULES_SCHEMA (northernaut-pi c189c06 or later)");
 		const { dir, agentDir } = setup(t, { worker: [{ text: "done" }] });
 		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
 		const home = join(dir, "home");
@@ -163,6 +165,38 @@ describe("crew against real Pi", () => {
 		assert.deepEqual(logged.filter((l) => /gate marker|does not report/.test(l)), [], "no gate marker warning");
 	});
 
+	test("a crew step writes the real gate's log with a rule id for every command, and the job's metrics count it (ADR 0008 phase 2a)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "ls" } }, { tool: "bash", args: { command: "git push origin main" } }, { tool: "bash", args: { command: "make ci" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const home = join(dir, "home");
+		mkdirSync(home);
+		const repo = join(dir, "repo");
+		mkdirSync(repo);
+		const store = new Store(home);
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const s: Step = { role: "worker", round: 1, sessionId: `${job.id}-worker-r1`, model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
+		const req = stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home);
+		assert.equal(req.gateLog, gateLogPath(home, job.id));
+		const result = await new PiEngine(pi).runStep(req);
+		const lines = readFileSync(gateLogPath(home, job.id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { decision: string; rule: string; command: string });
+		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule]), [["ls", "allow", "readonly"], ["git push origin main", "refuse", "outbound"], ["make ci", "judge-ask", "jev"]]);
+		assert.equal(result.gateLog, true, "the gate marker said schema 3 or later");
+		assert.equal(result.refusalRules?.["git push origin main"], "outbound", "the stream's note ends with the rule");
+		assert.equal(result.asks?.[0]?.rule, "jev");
+		job.steps.push(s);
+		recordStep(job, s, result);
+		assert.equal(s.gateLog, true, "recordStep keeps the evidence on the step");
+		assert.equal(s.refusalRules?.["git push origin main"], "outbound", "and the rule of each refusal");
+		store.save(job);
+		const m = outcomeMetrics(store.list(), home, { now: new Date(Date.now() + 60_000) });
+		assert.equal(m.all.gate?.commands, 3);
+		assert.deepEqual(m.all.gate?.byRule, { readonly: { allow: 1, judgeAllow: 0, judgeAsk: 0, refuse: 0 }, outbound: { allow: 0, judgeAllow: 0, judgeAsk: 0, refuse: 1 }, jev: { allow: 0, judgeAllow: 0, judgeAsk: 1, refuse: 0 } });
+	});
+
 	test("a repo's own script from its start commit runs with no Jev, only exactly as collected, with crew's script shell; a deploy script is never collected (#176)", async (t) => {
 		const pi = piCommand();
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
@@ -194,7 +228,7 @@ describe("crew against real Pi", () => {
 		assert.ok(existsSync(join(repo, "linted.txt")), "the collected script ran without Jev");
 		assert.equal(readFileSync(join(repo, "linted.txt"), "utf8"), "x", "once: not with the extra words");
 		assert.ok(!existsSync(join(repo, "evil.txt")), "through crew's shell, not the tree's .npmrc script-shell");
-		assert.deepEqual(result.asks, [{ command: "npm run lint --script-shell=./evil.sh", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }, { command: "npm run deploy", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
+		assert.deepEqual(result.asks, [{ command: "npm run lint --script-shell=./evil.sh", reason: "Unchecked command (Jev unavailable)", jev: "unavailable", rule: "jev" }, { command: "npm run deploy", reason: "Unchecked command (Jev unavailable)", jev: "unavailable", rule: "jev" }]);
 	});
 
 	test("the real gate refuses a worker's git add and git commit of a merge with conflicts, with no Jev: crew commits the merge (#94)", async (t) => {

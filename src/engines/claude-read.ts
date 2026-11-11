@@ -1,7 +1,7 @@
 /**
  * Crew's checks for Claude Code's read tools, `Read`, `Glob` and `Grep` (#172, ADR 0021), for claudeDecision in claude-gate.ts: each must
  * read inside the project or crew's skills plugin, with globs crew can check, then the gate's checks for Pi's `read`, `find` and `grep`
- * tools. Imports only `node:` modules and ./durable-gate.ts (and a type from claude-gate.ts): ClaudeEngine copies it into the step's
+ * tools. Imports only `node:` modules and ./durable-gate.ts (which imports ./refusals.ts; and a type from claude-gate.ts): ClaudeEngine copies it into the step's
  * gate snapshot with the hook (src/engines/claude.ts).
  */
 

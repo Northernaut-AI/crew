@@ -339,6 +339,8 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	for (const k of ["blocked", "tier2Blocked", "crewStateBlocked"] as const) if (result[k]?.length) step[k] = [...new Set([...(step[k] ?? []), ...result[k]])];
 	if (result.otherRefusals) step.otherRefusals = (step.otherRefusals ?? 0) + result.otherRefusals;
+	if (result.refusalRules) step.refusalRules = { ...step.refusalRules, ...result.refusalRules };
+	if (result.gateLog) step.gateLog = true;
 	const asks = (old: CommandAsk[] | undefined, more: CommandAsk[]) => [...new Map([...(old ?? []), ...more].map((a) => [a.command, a])).values()].slice(0, MAX_ASKS);
 	if (result.asks?.length) step.asks = asks(step.asks, result.asks);
 	if (result.ungrantable?.length) step.ungrantable = asks(step.ungrantable, result.ungrantable);
@@ -357,6 +359,7 @@ export async function runCounted(engine: Engine, dir: string, job: Job, step: St
 		endGrant(job, step); // only once the step finished: a failed or killed step resumes with its grant (#101)
 	} catch (e) {
 		const cost = (e as StepError).cost ?? 0;
+		if ((e as StepError).gateLog) step.gateLog = true; // a failed step ran under a gate that wrote its log too
 		if (cost > 0) {
 			step.cost += cost;
 			job.costTotal += cost;

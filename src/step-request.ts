@@ -5,6 +5,7 @@ import { testsLocally } from "./flow-steps.ts";
 import type { EnvReader } from "./decisions.ts";
 import { askedFor, listedBy } from "./owner-rules.ts";
 import { ownerCommandsFor } from "./owner-job.ts";
+import { gateLogPath } from "./gate-log.ts";
 import { sandboxRoot, sandboxWidens } from "./sandbox.ts";
 import type { Job, Step, StepRequest } from "./types.ts";
 
@@ -35,6 +36,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		...(cfg.houseRules ? { houseRules: cfg.houseRules } : {}), // from settings.json only (`settingsConfigFor`, #272)
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(exclude.length ? { tier2Exclude: exclude } : {}),
+		gateLog: gateLogPath(home, job.id),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo), ...(job.sandboxFrom ? { from: job.sandboxFrom } : {}) } } : {}),
 	};
 }

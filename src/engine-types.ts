@@ -41,6 +41,8 @@ export interface StepRequest {
 	followUp?: true;
 	/** With `followUp`: what crew already counted for this session, so an engine that reports a session's whole spend (durable) counts only the rest. */
 	countedUsd?: number;
+	/** The job's gate log (CREW_GATE_LOG, northernaut-pi c189c06): an absolute path in the crew home, never in the worktree. Only the Pi engine sets it. */
+	gateLog?: string;
 }
 
 export interface StepResult {
@@ -55,6 +57,10 @@ export interface StepResult {
 	crewStateBlocked?: string[];
 	/** Refusals that are no whole ask (#221, `Refusals`): deny and continue never runs past one. */
 	otherRefusals?: number;
+	/** The gate's rule id of each refusal, by the text `Step.refusalRules` keeps. */
+	refusalRules?: Record<string, string>;
+	/** The step's gate marker said schema 3 or later (`Step.gateLog`). */
+	gateLog?: true;
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */

@@ -81,11 +81,14 @@ function livePr(j) {
 }
 
 /** A step with its raw output, for the drawer. The newest step and any that did not finish start open; your choice outlives a refresh. */
+/** The gate's rules of a step's refusals (ADR 0008 decision 7), each once; empty for an older gate. */
+const ruleList = (s) => [...new Set(Object.values(s.refusalRules ?? {}))].join(", ");
+
 function stepBlock(j, s, i) {
 	const key = `${j.id}:${i}`;
 	const open = state.openSteps[key] ?? (i === j.steps.length - 1 || s.status !== "done");
 	const head = `<h4>${esc(s.role)} · round ${num(s.round)}</h4> <span class="chip ${STEP_TONE[s.status] ?? ""}">${esc(s.status)}</span>
-		<span class="meta">${esc(s.model)}${s.fallbackFrom ? ` (fallback for ${esc(s.fallbackFrom.model)})` : ""} · <span class="num">$${money(s.cost, 3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>` : ""}</span>`;
+		<span class="meta">${esc(s.model)}${s.fallbackFrom ? ` (fallback for ${esc(s.fallbackFrom.model)})` : ""} · <span class="num">$${money(s.cost, 3)}</span> · ${esc(time(s.startedAt))}${s.status === "running" ? ` · ${formatElapsed(Date.now() - new Date(s.startedAt))}` : ""}${s.blocked?.length ? ` · <b class="bad-text">${s.blocked.length} blocked</b>${ruleList(s) ? ` (rule: ${esc(ruleList(s))})` : ""}` : ""}</span>`;
 	if (!s.output && !s.error) return `<div class="entry ${esc(s.status)}">${head}</div>`;
 	return `<details class="entry ${esc(s.status)}" data-step="${esc(key)}" ${open ? "open" : ""}><summary>${head}</summary>${s.output ? `<div class="doc md" data-scroll="step-${i}">${agentMarkdown(s.output)}</div>` : `<pre data-scroll="step-${i}">${esc(s.error)}</pre>`}</details>`;
 }
