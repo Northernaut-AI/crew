@@ -58,13 +58,17 @@ export function readJobs(dir: string, o: RetroOptions): { jobs: Job[]; skipped: 
 		.filter((f) => f.endsWith(".json"))
 		.map((name) => ({ path: join(dir, name), name, stat: statOf(join(dir, name)) }))
 		.sort((a, b) => (b.stat?.mtimeMs ?? 0) - (a.stat?.mtimeMs ?? 0) || b.name.localeCompare(a.name));
-	let jobs: Job[] = []; // newest createdAt first
+	const newestFirst = (a: Job, b: Job): number => createdMs(b) - createdMs(a);
+	let jobs: Job[] = []; // with --jobs: newest createdAt first, at most N (the stop above reads the Nth); without: in file order until the end
 	let skipped = 0;
 	for (const f of files) {
 		if (o.jobs !== undefined && jobs.length >= o.jobs && (f.stat?.mtimeMs ?? 0) < createdMs(jobs[o.jobs - 1])) break;
 		const job = f.stat?.isFile() && f.stat.size <= MAX_JOB_FILE ? readJob(f.path) : undefined;
 		if (!job) skipped++;
-		else if (matches(job, o)) jobs = [...jobs, job].sort((a, b) => createdMs(b) - createdMs(a)).slice(0, o.jobs);
+		else if (matches(job, o)) {
+			jobs.push(job);
+			if (o.jobs !== undefined) jobs = jobs.sort(newestFirst).slice(0, o.jobs);
+		}
 	}
-	return { jobs: jobs.reverse(), skipped };
+	return { jobs: jobs.sort(newestFirst).reverse(), skipped };
 }

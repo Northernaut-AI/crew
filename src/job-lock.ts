@@ -55,7 +55,7 @@ function lockState(dir: string, id: string): "gone" | "stale" | number {
 
 /** The pid in a lock that another process holds and keeps fresh (-1 if unreadable), or undefined. For messages and the panel. */
 export function lockHolder(dir: string, id: string): number | undefined {
-	if (held.has(id)) return undefined;
+	if (held.has(lockFile(dir, id))) return undefined;
 	const state = lockState(dir, id);
 	return typeof state === "number" ? state : undefined;
 }
@@ -181,7 +181,7 @@ function release(dir: string, id: string, token: string): void {
  * while this one was paused (a sleep, Ctrl-Z, a blocked event loop): a fence a holder checks just before it commits a write (#225 review).
  */
 export function stillHeld(dir: string, id: string): boolean {
-	const token = held.get(id);
+	const token = held.get(lockFile(dir, id));
 	try {
 		return token !== undefined && JSON.parse(readFileSync(lockFile(dir, id), "utf8")).token === token;
 	} catch {
@@ -191,7 +191,7 @@ export function stillHeld(dir: string, id: string): boolean {
 
 /** Runs `work` holding the job's lock, keeping it fresh. Nested calls in the same process (approve, then advance) share it. */
 export async function withJobLock<T>(dir: string, id: string, work: () => Promise<T>): Promise<T> {
-	if (held.has(id)) return work();
+	if (held.has(lockFile(dir, id))) return work();
 	const token = randomUUID();
 	take(dir, id, token);
 	const timer = setInterval(() => {
@@ -203,12 +203,12 @@ export async function withJobLock<T>(dir: string, id: string, work: () => Promis
 		}
 	}, BEAT_MS);
 	timer.unref();
-	held.set(id, token);
+	held.set(lockFile(dir, id), token);
 	try {
 		return await work();
 	} finally {
 		clearInterval(timer);
-		held.delete(id);
+		held.delete(lockFile(dir, id));
 		release(dir, id, token);
 	}
 }

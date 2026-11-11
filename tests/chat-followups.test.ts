@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { openReservations, remainingUsd, reservedUsd, spendingLeftUsd, spentSince, withChatSpend } from "../src/budget.ts";
 import { askChat } from "../src/chat.ts";
-import { appendChat, appendSpent, chatFile, chatsDir, MAX_BYTES } from "../src/chat-store.ts";
+import { appendChat, appendSpent, chatFile, chatsDir, MAX_BYTES, withChatLock } from "../src/chat-store.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { startPanel } from "../src/panel/server.ts";
 import { Store } from "../src/store.ts";
@@ -15,7 +15,7 @@ import { tempDir } from "./helpers/temp.ts";
 
 const ID = "j202611100000ab1c";
 const NOW = "2026-11-10T12:00:00.000Z";
-const BUSY = /a chat is already answering, try again when it ends/;
+const BUSY = /a chat is already answering, try again in a minute \(a crashed chat's lock goes stale after about 30 s\)/;
 
 function gitRepo(prefix: string): string {
 	const dir = tempDir(prefix);
@@ -55,6 +55,21 @@ describe("one lock for every chat (#303.1)", () => {
 		assert.equal(existsSync(join(chatsDir(s.home), "chat.lock")), false);
 		await askChat(deps(s, s.quick()), { jobId: ID }, "four");
 		assert.equal(s.calls.length, 2);
+	});
+
+	test("a chat of a second crew home in the same process takes its own file lock (#305.1)", async () => {
+		const a = tempDir("crew-chat-home-a-");
+		const b = tempDir("crew-chat-home-b-");
+		const seen: boolean[] = [];
+		await withChatLock(a, async () => {
+			await withChatLock(b, async () => {
+				seen.push(existsSync(join(chatsDir(a), "chat.lock")), existsSync(join(chatsDir(b), "chat.lock")));
+			});
+			assert.equal(existsSync(join(chatsDir(b), "chat.lock")), false, "released with its chat");
+		});
+		assert.deepEqual(seen, [true, true], "each home's chat holds its own lock file");
+		assert.equal(existsSync(join(chatsDir(a), "chat.lock")), false);
+		await assert.rejects(withChatLock(a, () => withChatLock(a, async () => undefined)), BUSY, "the same home is still one chat");
 	});
 
 	test("a lock another crew process holds and keeps fresh refuses the chat; a stale one (a crash) is taken over", async () => {
