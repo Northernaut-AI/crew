@@ -111,7 +111,7 @@ describe("crew against real Pi", () => {
 		mkdirSync(repo);
 		const job = newJob("t", repo, DEFAULTS, {}, home);
 		const req = stepRequest(job, { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 }, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["write"] } }, "go", false, home);
-		assert.ok(req.tier2Globs?.includes(".env*") && !req.tier2Globs.includes("package.json"), "the joined list leaves the excluded entries out");
+		assert.ok(req.tier2Globs?.includes("**/.env*") && !req.tier2Globs.includes("package.json"), "the joined list leaves the excluded entries out");
 		const result = await new PiEngine(pi).runStep(req);
 		assert.ok(existsSync(join(repo, "package.json")) && existsSync(join(repo, "web", "package.json")), "the excluded files were written");
 		assert.deepEqual(result.tier2Blocked, [".pi/x", ".env"]);

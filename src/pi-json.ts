@@ -62,8 +62,23 @@ export class PiJsonCollector {
 	get gateMarked(): boolean {
 		return this.markers.gate.length > 0;
 	}
+	/** What the gate marker says about variables that only make the gate ask more (src/pi-markers.ts `ADVISORY_VARS`): a text to warn with, never a refusal. */
+	gateAdvice(sent: Readonly<Record<string, number>>): string | undefined {
+		const why = Object.keys(sent).length ? this.markers.problem({ sandbox: false, restricting: sent }) : undefined;
+		return why && `${why.replace(/^crew refuses this step: /, "crew: ")} The step ran: a gate that drops it only asks more.`;
+	}
 	private checked(): void {
-		if (this.expect && this.markers.toolStarted) this.violation ??= this.markers.problem(this.expect);
+		if (this.expect && this.markers.checkpoint) this.violation ??= this.markers.problem(this.expect);
+	}
+	/** The first event where a tool could follow: the verdict is taken now and kept. */
+	private reach(): void {
+		this.markers.checkpoint = true;
+		this.checked();
+	}
+	/** A line over 5 MB was dropped unread: if it came before the check and the step needs markers, it may have been the first tool, so the step is refused. */
+	private dropped(): void {
+		const needs = this.expect && (this.expect.sandbox || Object.keys(this.expect.restricting).length > 0);
+		if (needs && !this.markers.checkpoint) this.violation ??= "crew refuses this step: a line over 5 MB arrived before crew could check the markers";
 	}
 
 	push(chunk: string): void {
@@ -77,6 +92,7 @@ export class PiJsonCollector {
 		// A single huge line is never kept: streaming updates are dropped, and an oversized final message fails the step.
 		if (this.buf.length > 5_000_000) {
 			if (this.buf.startsWith('{"type":"message_end"')) this.tooLarge = true;
+			this.dropped();
 			this.buf = "";
 		}
 	}
@@ -84,11 +100,12 @@ export class PiJsonCollector {
 	private line(raw: string): void {
 		if (raw.length > 5_000_000) {
 			if (raw.includes('"type":"message_end"')) this.tooLarge = true;
-			return;
+			return this.dropped();
 		}
 		const line = raw.trim();
 		if (line) this.tail = line.slice(-500);
 		if (line.startsWith('{"type":"tool_execution_')) return this.tool(line);
+		if (line.startsWith('{"type":"message_start"')) return this.messageStart(line);
 		if (!line.startsWith('{"type":"message_end"') && !line.includes('"type":"message_end"')) return;
 		let ev: PiEvent;
 		try {
@@ -105,12 +122,18 @@ export class PiJsonCollector {
 		this.last = ev.message;
 	}
 
+	private messageStart(line: string): void {
+		if (this.markers.checkpoint) return;
+		try {
+			if ((JSON.parse(line) as PiEvent).message?.role === "assistant") this.reach();
+		} catch {
+			// not a message_start we can read: the first tool call still takes the verdict
+		}
+	}
+
 	private tool(line: string): void {
 		const start = line.startsWith('{"type":"tool_execution_start"');
-		if (start) {
-			this.markers.toolStarted = true;
-			this.checked();
-		}
+		if (start) this.reach();
 		if (!start && (!line.startsWith('{"type":"tool_execution_end"') || !this.open.size)) return;
 		let ev: { toolCallId?: string; toolName?: string; args?: { command?: unknown }; isError?: boolean; durationMs?: number; result?: { content?: unknown } };
 		try {

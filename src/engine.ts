@@ -8,7 +8,7 @@ import { removeOnExit } from "./exit-cleanup.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
 import { sandboxBashProven, sandboxExtensionArgs } from "./gate-proof.ts";
-import { restrictingSent, warnNoGateMarker } from "./pi-markers.ts";
+import { ADVISORY_VARS, restrictingSent, warnNoGateMarker, warnOnce } from "./pi-markers.ts";
 import { STEP_VARS } from "./step-guard.ts";
 import { PiJsonCollector } from "./pi-json.ts";
 export { parsePiJson, PiJsonCollector } from "./pi-json.ts";
@@ -180,7 +180,7 @@ export class PiEngine implements Engine {
 			child.stdout.on("data", (d) => {
 				collector.push(String(d));
 				if (refused || !collector.refused) return;
-				// The markers do not show the setup the step was asked for: stop it before it goes on (a tool may already have started).
+				// The markers do not show the setup the step was asked for: stop it before it goes on.
 				refused = true;
 				clearTimeout(timer);
 				killTree(child.pid);
@@ -196,7 +196,9 @@ export class PiEngine implements Engine {
 				try {
 					if (code !== 0) return fail(new Error(collector.refused ?? `pi exited ${code}: ${err.slice(-500) || collector.tail}`));
 					const result = collector.result();
-					if (!collector.gateMarked) warnNoGateMarker();
+					const advice = collector.gateAdvice(restrictingSent(env, ADVISORY_VARS));
+					if (advice) warnOnce(advice);
+					else if (!collector.gateMarked) warnNoGateMarker();
 					resolve(result);
 				} catch (e) {
 					fail(e);

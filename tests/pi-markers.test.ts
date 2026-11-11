@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { PiEngine } from "../src/engine.ts";
 import { PiJsonCollector } from "../src/pi-json.ts";
-import { GATE_MARKER, restrictingSent, SANDBOX_MARKER } from "../src/pi-markers.ts";
+import { GATE_MARKER, restrictingSent, RESTRICTING_VARS, SANDBOX_MARKER } from "../src/pi-markers.ts";
 import { sandboxExtensionArgs } from "../src/gate-proof.ts";
 import { sandboxPi, withSandboxPi } from "./fake-docker.ts";
 import { tempDir } from "./helpers/temp.ts";
@@ -65,6 +65,29 @@ describe("the sandbox load marker (ADR 0008, #250)", () => {
 		assert.match(run(NO_BASH, sandbox({ active: false, reason: "no-bash-tool" }), sandbox({ active: false, reason: "no-bash-tool" }), tool).refused ?? "", /2 sandbox markers/);
 		assert.match(run(NO_BASH, tool).refused ?? "", /sent no sandbox marker/);
 		assert.match(run(SANDBOXED, sandbox({ active: false, reason: "no-bash-tool" }), tool).refused ?? "", /not the container's: no-bash-tool/, "a step with bash still refuses no-bash-tool");
+	});
+
+	const started = (role: string) => line({ type: "message_start", message: { role, content: [] } });
+	test("the check runs at the first assistant message_start: markers before it pass; markers after it are refused before any tool", () => {
+		const ok = run(SANDBOXED, started("user"), sandbox(), started("assistant"), tool, done);
+		assert.equal(ok.refused, undefined);
+		assert.equal(ok.result().text, "ok");
+		const late = run(SANDBOXED, started("assistant"));
+		assert.match(late.refused ?? "", /sent no sandbox marker/, "refused at message_start, before any tool_execution_start");
+		const after = run(SANDBOXED, started("assistant"), sandbox());
+		assert.match(after.refused ?? "", /sent no sandbox marker/, "a marker after the first assistant message_start is too late");
+		assert.equal(run(SANDBOXED, started("user"), started("custom")).refused, undefined, "a user or marker message_start is no check point");
+		assert.equal(run(SANDBOXED, line({ type: "message_start", message: { role: "user", content: "role assistant" } })).refused, undefined);
+	});
+
+	test("a line over 5 MB dropped before the check refuses a step that needs markers; after the check, or with none needed, it does not", () => {
+		const big = `{"type":"tool_execution_start","args":{"content":"${"x".repeat(5_100_000)}"}}\n`;
+		assert.match(run(SANDBOXED, sandbox(), big).refused ?? "", /over 5 MB arrived before crew could check/);
+		const c = new PiJsonCollector(SANDBOXED);
+		c.push(big.slice(0, 5_050_000));
+		assert.match(c.refused ?? "", /over 5 MB/, "a partial line that grew past the limit too");
+		assert.equal(run(SANDBOXED, sandbox(), started("assistant"), big).refused, undefined, "the check already ran and passed");
+		assert.equal(run({ sandbox: false, restricting: {} }, big).refused, undefined, "no markers needed");
 	});
 
 	test("a marker after the first tool is too late: refused, also when it says active: true, and it stays refused", () => {
@@ -135,8 +158,18 @@ describe("the gate marker (ADR 0008 decision 6, I6)", () => {
 	});
 
 	test("the restricting fields are read from the step's own environment, counted", () => {
-		assert.deepEqual(restrictingSent({ CREW_TIER2_EXCLUDE: JSON.stringify(["a", "b"]), CREW_TIER2_GLOBS: JSON.stringify(["x"]) }), { CREW_TIER2_EXCLUDE: 2 });
-		assert.deepEqual(restrictingSent({ CREW_TIER2_GLOBS: JSON.stringify(["x"]) }), {});
+		assert.deepEqual(restrictingSent({ CREW_TIER2_EXCLUDE: JSON.stringify(["a", "b"]), CREW_TIER2_GLOBS: JSON.stringify(["x"]) }, ["CREW_TIER2_EXCLUDE"]), { CREW_TIER2_EXCLUDE: 2 });
+		assert.deepEqual(restrictingSent({ CREW_TIER2_GLOBS: JSON.stringify(["x"]) }, ["CREW_TIER2_EXCLUDE"]), {});
+		assert.deepEqual(RESTRICTING_VARS, [], "no variable crew sends can loosen the gate until phase 2");
+		assert.deepEqual(restrictingSent({ CREW_TIER2_EXCLUDE: JSON.stringify(["a"]) }), {}, "CREW_TIER2_EXCLUDE only makes the gate ask more: advisory");
+	});
+
+	test("an advisory field (CREW_TIER2_EXCLUDE) with no gate marker or none echoing it: advice to warn with, no refusal", () => {
+		const c = run({ sandbox: false, restricting: {} }, tool, done);
+		assert.equal(c.result().text, "ok");
+		assert.match(c.gateAdvice({ CREW_TIER2_EXCLUDE: 2 }) ?? "", /^crew: the installed gate does not report CREW_TIER2_EXCLUDE.*The step ran/);
+		assert.equal(c.gateAdvice({}), undefined);
+		assert.equal(run({ sandbox: false, restricting: {} }, gate(), tool, done).gateAdvice({ CREW_TIER2_EXCLUDE: 2 }), undefined, "echoed: nothing to say");
 	});
 });
 
@@ -218,6 +251,22 @@ describe("a sandboxed step's launch", () => {
 		assert.equal((await play(fakePi([echo(noBash), echo(done)].join("\n")), true, ["read"])).text, "ok");
 		await assert.rejects(play(fakePi([echo(sandbox()), echo(tool)].join("\n")), true, ["read"]), /must say no-bash-tool/);
 		await assert.rejects(play(fakePi([echo(noBash), echo(tool)].join("\n")), true), /not the container's: no-bash-tool/);
+	});
+
+	test("a step that sends CREW_TIER2_EXCLUDE on a gate with no marker runs, and the warning says so once", { skip }, async () => {
+		const warnings: string[] = [];
+		const was = console.error;
+		console.error = (m: unknown) => void warnings.push(String(m));
+		try {
+			const file = fakePi([echo(tool), echo(done)].join("\n"));
+			const withExclude = { ...request(tempDir("crew-cwd-"), false), tier2Exclude: ["package.json", "**/package.json"] };
+			assert.equal((await new PiEngine(file, 60_000).runStep(withExclude)).text, "ok");
+			assert.equal((await new PiEngine(file, 60_000).runStep(withExclude)).text, "ok");
+		} finally {
+			console.error = was;
+		}
+		assert.deepEqual(warnings.filter((w) => /CREW_TIER2_EXCLUDE/.test(w)).length, 1);
+		assert.match(warnings.join("\n"), /does not report CREW_TIER2_EXCLUDE \(crew sent 2 entries; it sent no gate marker.*The step ran/);
 	});
 
 	test("a Pi that crashes before any marker reports its own exit, not a missing marker", { skip }, async () => {

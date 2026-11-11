@@ -14,7 +14,12 @@ const NO_BASH_REASON = "no-bash-tool";
  * refused. Only a variable crew really sent counts, so a step that sends none of these needs no gate marker (an older gate stays usable).
  * shortcut: CREW_COMMAND_RULES (rows, exposes, runsCode) joins when phase 2 sends it.
  */
-export const RESTRICTING_VARS: readonly string[] = ["CREW_TIER2_EXCLUDE"];
+export const RESTRICTING_VARS: readonly string[] = [];
+/**
+ * Sent variables whose loss only makes a gate ask more (ADR 0008 decision 6, item 4): a missing or silent gate marker is warned about and the step runs.
+ * CREW_TIER2_EXCLUDE removes built-in entries, so a gate that drops it is stricter, never looser.
+ */
+export const ADVISORY_VARS: readonly string[] = ["CREW_TIER2_EXCLUDE"];
 
 /** What a step needs from the markers: a sandbox marker (the step runs in a container) and, for each restricting variable crew sent, how many entries it held. */
 export interface MarkerExpect {
@@ -25,8 +30,8 @@ export interface MarkerExpect {
 }
 
 /** The restricting variables in a step's environment, with their entry counts (a value crew itself built is a JSON list). */
-export function restrictingSent(env: NodeJS.ProcessEnv): Record<string, number> {
-	return Object.fromEntries(RESTRICTING_VARS.filter((v) => env[v] !== undefined).map((v) => [v, (JSON.parse(env[v]!) as unknown[]).length]));
+export function restrictingSent(env: NodeJS.ProcessEnv, vars: readonly string[] = RESTRICTING_VARS): Record<string, number> {
+	return Object.fromEntries(vars.filter((v) => env[v] !== undefined).map((v) => [v, (JSON.parse(env[v]!) as unknown[]).length]));
 }
 
 /** One line of a marker's own words: no control characters, at most 120 characters. */
@@ -38,8 +43,8 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 export class Markers {
 	readonly sandbox: unknown[] = [];
 	readonly gate: unknown[] = [];
-	/** A tool call has started. The verdict is then taken (src/pi-json.ts) and kept: a marker that comes later is no evidence of the setup that tool ran in. */
-	toolStarted = false;
+	/** The first event where a tool could follow has come (the first assistant message_start or tool call). The verdict is then taken (src/pi-json.ts) and kept: a marker that comes later is no evidence of the setup that tool ran in. */
+	checkpoint = false;
 
 	add(customType: unknown, details: unknown): void {
 		if (customType === SANDBOX_MARKER) this.sandbox.push(details);
@@ -79,10 +84,13 @@ export class Markers {
 	}
 }
 
-let warned = false;
-/** An older gate sends no gate marker: said once for the process, and the step runs when it sent no restricting variable. */
-export function warnNoGateMarker(): void {
-	if (warned) return;
-	warned = true;
-	console.error("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps with no restricting variable run, others are refused. Update northernaut-pi.");
+const warned = new Set<string>();
+/** One line on stderr, once per process for each text. */
+export function warnOnce(text: string): void {
+	if (warned.has(text)) return;
+	warned.add(text);
+	console.error(text);
 }
+
+/** An older gate sends no gate marker: said once for the process; the step runs, as no variable crew sends can loosen it. */
+export const warnNoGateMarker = (): void => warnOnce("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.");

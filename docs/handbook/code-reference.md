@@ -490,10 +490,10 @@ The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). 
 | Name | Purpose |
 | --- | --- |
 | `SANDBOX_MARKER`, `GATE_MARKER` | The custom types `northernaut.sandbox-bash` and `northernaut.gate`. |
-| `RESTRICTING_VARS` | The variables crew sends whose silent loss would loosen a step (today `CREW_TIER2_EXCLUDE`): the gate must echo each with the count crew sent. A step that sends none needs no gate marker. |
+| `RESTRICTING_VARS`, `ADVISORY_VARS` | `RESTRICTING_VARS`: the variables crew sends whose silent loss would loosen a step, which the gate must echo with the count crew sent or the step is refused. Empty until phase 2 sends `CREW_COMMAND_RULES`. `ADVISORY_VARS` (`CREW_TIER2_EXCLUDE`): a gate that drops them only asks more, so a missing or silent gate marker is warned about once and the step runs (`PiJsonCollector.gateAdvice`, `warnOnce`). |
 | `MarkerExpect`, `restrictingSent` | What a step needs from the markers (a sandbox marker; the restricting variables and their counts), and the counts read from the step's environment. |
-| `Markers` | The markers of one run. `problem` gives the reason a run is refused, or undefined: for a sandboxed step exactly one sandbox marker with `active: true` before the first tool call (none, two, `active: false` with its reason, or one that comes after the first tool each refuse); for a sandboxed step whose `--tools` has no `bash` (`MarkerExpect.noBash`) exactly one marker with `reason: "no-bash-tool"` and not `active: true` instead, since bash cannot run at all; for each restricting variable crew sent, one gate marker without `error` that echoes it (`set`, `sent` and `accepted` equal to the count) or "the installed gate does not report <field>". |
-| `warnNoGateMarker` | Once for the process: an older gate sent no gate marker; a step with no restricting variable runs. |
+| `Markers` | The markers of one run. `problem` gives the reason a run is refused, or undefined: for a sandboxed step exactly one sandbox marker with `active: true` before the first assistant `message_start` or tool call (`Markers.checkpoint`; none, two, `active: false` with its reason, or one that comes after the first tool each refuse); for a sandboxed step whose `--tools` has no `bash` (`MarkerExpect.noBash`) exactly one marker with `reason: "no-bash-tool"` and not `active: true` instead, since bash cannot run at all; for each restricting variable crew sent, one gate marker without `error` that echoes it (`set`, `sent` and `accepted` equal to the count) or "the installed gate does not report <field>". |
+| `warnNoGateMarker`, `warnOnce` | Once for the process for each text: an older gate sent no gate marker; the step runs. |
 
 ## src/engines/select.ts
 
