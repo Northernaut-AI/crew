@@ -51,6 +51,7 @@ tier2:
   - "src/review-model.ts"
   - "src/calls.ts"
   - "src/chat.ts"
+  - "src/chat-store.ts"
   - "src/git-checkpoint.ts"
   - "src/flow-role-step.ts"
   - "src/flow-stops.ts"
