@@ -9,6 +9,7 @@ import { recordCall } from "./calls.ts";
 import { dropProofSkips } from "./flow-new-job.ts";
 import { LIVE_CHECK_FAILED } from "./gate-proof.ts";
 import { cancelRequested } from "./job-lock.ts";
+import { commandRulesFor } from "./owner-rows.ts";
 import { RESUME_PROMPT } from "./prompts.ts";
 import type { Store } from "./store.ts";
 import type { Engine, Job, Step, StepRequest } from "./types.ts";
@@ -105,10 +106,11 @@ async function runReserved(engine: Engine, store: Store, job: Job, step: Step, r
  */
 export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, followUp?: string, reads?: EnvReader): Promise<void> {
 	const save = () => store.save(job);
+	const rules = await commandRulesFor(job, dirname(store.dir)); // the owner's rows, checked by the gate's parser: an unreadable value stops the step here, before it starts (ADR 0008 phase 2b)
 	if (followUp !== undefined) prompt = `${prompt}\n\n${followUp}`; // the whole prompt, for an engine with no session to go on and for the fallback
 	try {
 		const again = resume || followUp !== undefined;
-		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, followUp ?? (resume ? RESUME_PROMPT : prompt), again, dirname(store.dir), reads), ...(again ? { startPrompt: prompt } : {}), ...(followUp !== undefined ? { followUp: true as const, countedUsd: step.cost - (step.sessionCostFrom ?? 0) } : {}) }, save);
+		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, followUp ?? (resume ? RESUME_PROMPT : prompt), again, dirname(store.dir), reads, rules), ...(again ? { startPrompt: prompt } : {}), ...(followUp !== undefined ? { followUp: true as const, countedUsd: step.cost - (step.sessionCostFrom ?? 0) } : {}) }, save);
 	} catch (e) {
 		if (step.fallbackFrom && !cancelRequested(store.dir, job.id)) throw fallbackFailed(step, e, save); // it already ran on its fallback (a resume)
 		const why = fallbackReason(e);
@@ -124,7 +126,7 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 		save();
 	}
 	try {
-		await runBudgeted(engine, store, job, step, stepRequest(job, step, cfg, prompt, false, dirname(store.dir), reads), save);
+		await runBudgeted(engine, store, job, step, stepRequest(job, step, cfg, prompt, false, dirname(store.dir), reads, rules), save);
 	} catch (e) {
 		throw cancelRequested(store.dir, job.id) ? e : fallbackFailed(step, e, save);
 	}

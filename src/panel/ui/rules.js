@@ -21,13 +21,39 @@ export const LIST_RISK = "In list mode a person is asked only for the entries be
 const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
 const ACTION = { ask: "Asks you", refuse: "Refused", allow: "Allowed" };
 
+/** Said when saved turned-off rows have no checkbox because the gate's rules did not load: Save sends them back unchanged. */
+export const OFF_KEPT = "the installed gate's rules could not be read; turned-off rows kept as they are";
+
+/** The line under an owner's block row, in the words of ADR 0008 decision 4. */
+export const BLOCK_NOTE = "stops the command when it is typed; it does not stop code the worker writes and then runs";
+
+/** The chips a row may carry besides its source and action: its kind, not in force, never fires, can be turned off, replaced by a folder row, turned off (here or for all folders). */
+const chips = (row) => [
+	row.kind && row.source === "yours" ? `<span class="chip">${esc(row.kind)}</span>` : "",
+	row.inactive ? `<span class="chip attention" title="${esc(row.inactive)}">Inactive</span> <span class="muted">${esc(row.inactive)}</span>` : "",
+	row.neverFires ? `<span class="chip attention" title="The command is plainly read-only, so the gate allows it before it reaches an ask row">Never fires</span>` : "",
+	row.canTurnOff ? `<label class="check"><input type="checkbox" data-off-id="${esc(row.id)}" ${row.off ? "checked" : ""}> <span class="chip">Can turn off</span></label>` : "",
+	row.replaced ? `<span class="chip attention" title="${esc(row.replaced)}">Replaced</span> <span class="muted">${esc(row.replaced)}</span>` : "",
+	row.inherited ? `<span class="chip attention">Turned off for all folders</span> <span class="muted">change it under All folders</span>` : row.off ? `<span class="chip attention">Off</span>` : "",
+	row.note ? `<span class="muted">${esc(row.note)}</span>` : "",
+].filter(Boolean).join(" ");
+
 /** One row: its source, the pattern as written, the reason, what happens, and, when locked, why it cannot change here. */
 export function ruleRow(row) {
 	const reason = row.reason || (Object.hasOwn(BUILTIN_REASONS, row.pattern) ? BUILTIN_REASONS[row.pattern] : "");
 	const lock = row.locked ? ` <span class="chip" title="${esc(row.locked)}">Locked</span> <span class="muted">${esc(row.locked)}</span>` : "";
 	const scope = row.scope ? ` <span class="chip">${esc(row.scope)}</span>` : "";
-	return `<li data-rule="${esc(row.id)}"><span class="chip">${esc(SOURCE[row.source] ?? row.source)}</span>${scope} <code>${esc(row.pattern)}</code> <span class="chip${row.action === "refuse" ? " attention" : ""}">${esc(ACTION[row.action] ?? row.action)}</span>${reason ? ` <span class="muted">${esc(reason)}</span>` : ""}${lock}</li>`;
+	return `<li data-rule="${esc(row.id)}"><span class="chip">${esc(SOURCE[row.source] ?? row.source)}</span>${scope} <code>${esc(row.pattern)}</code> <span class="chip${row.action === "refuse" ? " attention" : ""}">${esc(ACTION[row.action] ?? row.action)}</span>${reason ? ` <span class="muted">${esc(reason)}</span>` : ""}${chips(row) ? ` ${chips(row)}` : ""}${lock}</li>`;
 }
+
+/** The rows as the form's lines: `id | block | command | note` for command rows, `id | allow | path | note` for outside rows. A note is left out when there is none. */
+export const rowLines = (rows, outside) => (rows ?? []).map((r) => [r.id, r.do, outside ? r.path : r.cmd, ...(r.note ? [r.note] : [])].join(" | ")).join("\n");
+
+/** The form's lines as rows; a line with too few fields keeps what it has, and the server names the problem. */
+export const rowsOfLines = (text, outside) => linesOf(text).map((line) => {
+	const [id = "", kind = "", target = "", ...note] = line.split(" | ").map((f) => f.trim());
+	return { id, do: kind, [outside ? "path" : "cmd"]: target, ...(note.length ? { note: note.join(" | ") } : {}) };
+});
 
 /** The `askOnly` list as the form shows it: the ticked names, and the command patterns one to a line. */
 export const askParts = (askOnly, names) => ({ ticked: askOnly.filter((e) => names.includes(e)), patterns: askOnly.filter((e) => !names.includes(e)) });
@@ -57,6 +83,16 @@ export function rulesSection(rules, scope) {
 		<label for="s-allowed">${scope ? "For this folder (the entries for all folders apply here too)" : "For all folders"}</label>
 		<textarea id="s-allowed" class="field mono" rows="4" data-initial="${esc(JSON.stringify(rules.allowedCommands))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-allowed-help">${esc(rules.allowedCommands.join("\n"))}</textarea>
 		<p id="s-allowed-help" class="muted">One per line: an exact command (<code>docker context ls</code>), which runs as a grant does, or a start with <code>*</code> at the end (<code>flutter test *</code>), which also takes plain words after it, in a sandbox with no network only. A start on <code>npx</code>, <code>node</code>, <code>python</code>, <code>bash</code>, <code>env</code>, <code>xargs</code>, <code>docker</code>, <code>make</code> or a path is refused. Crew refuses, when you save, a variable, <code>$(</code> or a backtick, <code>-c</code> or <code>eval</code>, <code>sudo</code>, a pipe, <code>;</code> or <code>&amp;&amp;</code>, a command that sends work outside, reads a secret or acts for a person. A command in the list of "ask me" above is never allowed here.</p>
+		<h3>Command rows</h3>
+		<p class="note warn" id="s-rows-risk" role="status" ${rules.gate?.reads === false ? "" : "hidden"}>${esc(rules.gate?.problem ? `The installed gate's rules could not be read (${rules.gate.problem}): these rows are saved but not in force.` : "The installed gate does not read command rows (it needs northernaut-pi c189c06 or later): these rows are saved but not in force, and a step that has them stops.")}</p>
+		<label for="s-command-rows">Block or ask for a command</label>
+		<textarea id="s-command-rows" class="field mono" rows="3" data-initial="${esc(JSON.stringify(rules.commandRows ?? []))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-rows-help">${esc(rowLines(rules.commandRows, false))}</textarea>
+		<p id="s-rows-help" class="muted">One per line: <code>id | block | command | note</code> (the note is optional), or <code>ask</code> in place of <code>block</code>. The id is letters, digits and <code>. _ : -</code>, at most 64, and not starting with <code>crew.</code>. A command is plain words, at most 160 characters, with no pipe, <code>;</code>, <code>&amp;</code>, redirect, <code>$</code>, backtick or bracket, and one <code>*</code> at the end at most. At most 60 rows. A block row ${esc(BLOCK_NOTE)}. An ask row for a plainly read-only command never fires.</p>
+		<label for="s-outside-rows">Places outside the project</label>
+		<textarea id="s-outside-rows" class="field mono" rows="3" data-initial="${esc(JSON.stringify(rules.outsideRows ?? []))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-outside-help">${esc(rowLines(rules.outsideRows, true))}</textarea>
+		<p id="s-outside-help" class="muted">One per line: <code>id | allow | /Applications | note</code>, with <code>ask</code> or <code>block</code> in place of <code>allow</code>. A path is absolute, with one <code>*</code> at the end at most; at most 20 rows. An <code>allow</code> row lets a read-only command name that place, and may never cover your home folder, crew's home, Pi's agent folder or a folder above them. The gate's parser checks every row when you save.</p>
+		<span id="s-off-initial" hidden data-initial="${esc(JSON.stringify(rules.turnedOff ?? []))}"></span>
+		<p class="note warn" id="s-off-kept" role="status" ${(rules.turnedOff ?? []).length && !rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_KEPT)}</p>
 		<h3>The rules in force</h3>
 		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above and under Tier 2 files.</p>
 		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}`;
@@ -66,11 +102,16 @@ export function rulesSection(rules, scope) {
 export const approvalsWarning = (value) => ({ hidden: value !== "list" });
 
 /** What Save sends for this section: only what changed, as the other per-folder values are. `read`: the page's controls as plain values. */
-export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed }) {
+export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed, commandRows = /** @type {string | undefined} */ (undefined), initialCommandRows = /** @type {unknown[]} */ ([]), outsideRows = /** @type {string | undefined} */ (undefined), initialOutsideRows = /** @type {unknown[]} */ ([]), turnedOff = /** @type {string[] | undefined} */ (undefined), initialOff = /** @type {string[]} */ ([]), offBoxes = /** @type {string[] | undefined} */ (undefined) }) {
 	const ask = [...ticked, ...linesOf(patterns)];
+	// A saved id with no checkbox (the gate's rules did not load) is never dropped: it goes back as it was.
+	const kept = turnedOff === undefined ? initialOff : [...new Set([...turnedOff, ...initialOff.filter((id) => offBoxes && !offBoxes.includes(id))])];
 	return {
 		...(approvals !== approvalsInitial ? { approvals } : {}),
 		...(JSON.stringify([...ask].sort()) !== JSON.stringify([...initialAsk].sort()) ? { askOnly: ask } : {}),
 		...(JSON.stringify(linesOf(allowed)) !== JSON.stringify(initialAllowed) ? { allowedCommands: linesOf(allowed) } : {}),
+		...(commandRows !== undefined && JSON.stringify(rowsOfLines(commandRows, false)) !== JSON.stringify(initialCommandRows) ? { commandRows: rowsOfLines(commandRows, false) } : {}),
+		...(outsideRows !== undefined && JSON.stringify(rowsOfLines(outsideRows, true)) !== JSON.stringify(initialOutsideRows) ? { outsideRows: rowsOfLines(outsideRows, true) } : {}),
+		...(kept.length !== initialOff.length || kept.some((id) => !initialOff.includes(id)) ? { turnedOff: kept } : {}),
 	};
 }

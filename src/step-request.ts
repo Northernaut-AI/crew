@@ -5,6 +5,7 @@ import { testsLocally } from "./flow-steps.ts";
 import type { EnvReader } from "./decisions.ts";
 import { askedFor, listedBy } from "./owner-rules.ts";
 import { ownerCommandsFor } from "./owner-job.ts";
+import type { BuiltRules } from "./owner-rows.ts";
 import { gateLogPath } from "./gate-log.ts";
 import { sandboxRoot, sandboxWidens } from "./sandbox.ts";
 import type { Job, Step, StepRequest } from "./types.ts";
@@ -15,10 +16,11 @@ import type { Job, Step, StepRequest } from "./types.ts";
  * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`).
  * The owner's allowed commands (settings, ADR 0029) join them: exact ones as grants, prefixes on the allowed list only in a no-network sandbox.
  * A list mode job's `askOnly` patterns also take entries out of the job's own allowed list and the repo's script commands: a listed command always asks (#299 M2).
+ * `rules`: the owner's command rows for CREW_COMMAND_RULES (`commandRulesFor`, ADR 0008 phase 2b): only `commandRows`, `outsideRows` and `turnedOff`, never `allowedCommands` or `askOnly`.
  * `reads` (#299 M1): the gate's environment readers for the job's folder, which the owner's exact entries are filtered with at each step (`ownerCommandsFor`).
  * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
  */
-export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string, reads?: EnvReader): StepRequest {
+export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string, reads?: EnvReader, rules?: BuiltRules): StepRequest {
 	const own = ownerCommandsFor(job, home, reads);
 	const list = allowedFor(job)?.filter((c) => !askedFor(job.askOnly, c, true));
 	const allowed = list ? [...list, ...(sandboxWidens(job) ? own.prefix : [])] : []; // the owner's prefixes only in a no-network sandbox, never on the host, not even with crew's test run (ADR 0029)
@@ -37,6 +39,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(exclude.length ? { tier2Exclude: exclude } : {}),
 		gateLog: gateLogPath(home, job.id),
+		...(rules ? { commandRules: rules.json } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo), ...(job.sandboxFrom ? { from: job.sandboxFrom } : {}) } } : {}),
 	};
 }

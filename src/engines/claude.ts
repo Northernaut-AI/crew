@@ -194,6 +194,7 @@ export class ClaudeEngine implements Engine {
 	}
 
 	async runStep(req: StepRequest): Promise<StepResult> {
+		if (req.commandRules) throw new Error("command rows need the Pi engine: the Claude Code engine's gate cannot read your commandRows, outsideRows or turnedOff (CREW_COMMAND_RULES); use the default engine, or remove them");
 		if (req.sandbox) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(req.sandbox.from)}, or use the default engine`);
 		if (!/^[\w.-]+$/.test(req.sessionId)) throw new Error(`refusing session id ${req.sessionId}`);
 		if (req.budgetUsd === undefined) throw new Error("crew gave this step no budget, and a Claude Code step needs one (--max-budget-usd)");

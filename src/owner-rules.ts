@@ -5,6 +5,8 @@
  * `.crew.json` or any job or worker output. Pure: the checks that need the permission gate's rules are in src/owner-check.ts.
  */
 
+import { applyRowKeys, checkRowKeys, mergeRows, type CommandRow, type OutsideRow } from "./owner-row-keys.ts";
+
 export const APPROVALS = ["ask", "list"] as const;
 export type Approvals = (typeof APPROVALS)[number];
 /** The stop-list rows (src/list-stops.ts `localStops`) and the three approvals that `askOnly` names; any other entry is a command pattern. */
@@ -20,9 +22,15 @@ export interface OwnerRules {
 	approvals?: Approvals;
 	/** In `list` mode: row and approval names (`ASK_ONLY_NAMES`) and command patterns a person is asked for. A folder's own list replaces the global one. */
 	askOnly?: string[];
+	/** ADR 0008 decision 4: the owner's block and ask rows (`id`, `cmd`, `note`), sent to the gate in CREW_COMMAND_RULES. Both scopes apply together; a folder's row with the same id wins. */
+	commandRows?: CommandRow[];
+	/** Rows for a path outside the project (#278): `allow`, `ask` or `block`, sent in CREW_COMMAND_RULES. */
+	outsideRows?: OutsideRow[];
+	/** Ids of the gate's built-in rows the owner turned off (only rows the installed gate marks `locked: false`). */
+	turnedOff?: string[];
 }
 
-export const OWNER_KEYS = ["allowedCommands", "approvals", "askOnly"] as const;
+export const OWNER_KEYS = ["allowedCommands", "approvals", "askOnly", "commandRows", "outsideRows", "turnedOff"] as const;
 
 /** An entry's text without its trailing `*`, and whether it had one. */
 const split = (entry: string): { base: string; prefix: boolean } => (entry.endsWith("*") ? { base: entry.slice(0, -1), prefix: true } : { base: entry, prefix: false });
@@ -99,6 +107,7 @@ const list = (v: unknown, where: string): string[] => {
 /** The file's own values, as they stand: a bad shape is an error (a hand-edited entry is never fixed in silence). Entries must be trimmed and listed once. */
 export function checkOwnerRules(v: Record<string, unknown>, where: string): void {
 	if (v.approvals !== undefined && !APPROVALS.includes(v.approvals as Approvals)) throw new Error(`${where}approvals must be one of ${APPROVALS.join(", ")}`);
+	checkRowKeys(v, where);
 	for (const key of ["allowedCommands", "askOnly"] as const) {
 		if (v[key] === undefined) continue;
 		const entries = list(v[key], `${where}${key}`);
@@ -121,6 +130,7 @@ export function applyOwnerRules(target: OwnerRules, update: OwnerRules, folder: 
 		if (update.approvals === "ask" && !folder) delete next.approvals;
 		else next.approvals = update.approvals;
 	}
+	applyRowKeys(next, { ...update });
 	for (const key of ["allowedCommands", "askOnly"] as const) {
 		if (update[key] === undefined) continue;
 		const entries = [...new Set(list(update[key], key).map((e) => e.trim()).filter(Boolean))];
@@ -130,8 +140,11 @@ export function applyOwnerRules(target: OwnerRules, update: OwnerRules, folder: 
 }
 
 /** What applies to one folder: its own `approvals`, else the global one, else `ask`; its own `askOnly` replaces the global; `allowedCommands` of both scopes. */
-export function ownerRulesFor(global: OwnerRules, folder: OwnerRules | undefined): { approvals: Approvals; askOnly: string[]; allowedCommands: string[] } {
+export function ownerRulesFor(global: OwnerRules, folder: OwnerRules | undefined): { approvals: Approvals; askOnly: string[]; allowedCommands: string[]; commandRows: CommandRow[]; outsideRows: OutsideRow[]; turnedOff: string[] } {
 	return {
+		commandRows: mergeRows(global.commandRows, folder?.commandRows),
+		outsideRows: mergeRows(global.outsideRows, folder?.outsideRows),
+		turnedOff: [...new Set([...(global.turnedOff ?? []), ...(folder?.turnedOff ?? [])])],
 		approvals: folder?.approvals ?? global.approvals ?? "ask",
 		askOnly: folder?.askOnly ?? global.askOnly ?? [],
 		allowedCommands: [...new Set([...(global.allowedCommands ?? []), ...(folder?.allowedCommands ?? [])])],

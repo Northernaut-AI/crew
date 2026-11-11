@@ -79,6 +79,7 @@ export class DurableEngine implements Engine {
 	}
 
 	async runStep(req: StepRequest): Promise<StepResult> {
+		if (req.commandRules) throw new Error("command rows need the Pi engine: DurableEngine's gate cannot read your commandRows, outsideRows or turnedOff (CREW_COMMAND_RULES); use the default engine, or remove them");
 		if (req.sandbox) throw new Error(`DurableEngine does not support the sandbox yet; ${sandboxSetBy(req.sandbox.from)}, or use the default engine`);
 		const slash = req.model.indexOf("/");
 		const model = { provider: req.model.slice(0, slash), modelId: req.model.slice(slash + 1) };

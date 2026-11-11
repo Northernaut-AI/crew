@@ -12,6 +12,7 @@ import { Crew } from "../src/flow.ts";
 import { newJob, saveRepoCommands } from "../src/flow-new-job.ts";
 import { recordStep, stepRequest } from "../src/flow-steps.ts";
 import { gateLogPath } from "../src/gate-log.ts";
+import { commandRulesFor } from "../src/owner-rows.ts";
 import { outcomeMetrics } from "../src/metrics.ts";
 import { fallbackReason } from "../src/flow-fallback.ts";
 import { Store } from "../src/store.ts";
@@ -195,6 +196,48 @@ describe("crew against real Pi", () => {
 		const m = outcomeMetrics(store.list(), home, { now: new Date(Date.now() + 60_000) });
 		assert.equal(m.all.gate?.commands, 3);
 		assert.deepEqual(m.all.gate?.byRule, { readonly: { allow: 1, judgeAllow: 0, judgeAsk: 0, refuse: 0 }, outbound: { allow: 0, judgeAllow: 0, judgeAsk: 0, refuse: 1 }, jev: { allow: 0, judgeAllow: 0, judgeAsk: 1, refuse: 0 } });
+	});
+
+	test("the owner's block row reaches the real gate in CREW_COMMAND_RULES: the command is refused with [rule row:<id>], the marker echo lets the step run (ADR 0008 phase 2b)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "touch blocked.txt" } }, { tool: "bash", args: { command: "touch fine.txt" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const home = join(dir, "home");
+		mkdirSync(home);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ allowedCommands: ["touch fine.txt"], commandRows: [{ id: "no-blocked", do: "block", cmd: "touch blocked.txt", note: "owner said no" }] }));
+		const repo = join(dir, "repo");
+		mkdirSync(repo);
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const s: Step = { role: "worker", round: 1, sessionId: `${job.id}-worker-r1`, model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
+		const rules = await commandRulesFor(job, home);
+		assert.ok(rules, "the rows were built, and the installed gate's parser read them");
+		const req = stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home, undefined, rules);
+		assert.equal(req.commandRules, rules.json);
+		const result = await new PiEngine(pi).runStep(req);
+		assert.equal(result.text, "done", "the gate echoed every count crew sent, so the step ran");
+		assert.ok(!existsSync(join(repo, "blocked.txt")), "the block row stopped the command");
+		assert.equal(result.refusalRules?.["touch blocked.txt"], "row:no-blocked");
+		assert.ok(existsSync(join(repo, "fine.txt")), "the owner's exact allowed command still runs as a grant, as before phase 2b");
+		const lines = readFileSync(gateLogPath(home, job.id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { command: string; decision: string; rule: string });
+		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule]), [["touch blocked.txt", "refuse", "row:no-blocked"], ["touch fine.txt", "allow", "grant"]]);
+	});
+
+	test("a step that sent the owner's rows parks when the gate does not echo them: no gate marker at all, or a gate that reads none (ADR 0008 phase 2b)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const value = JSON.stringify({ v: 1, list: 0, run: 0, rows: [{ id: "r", do: "block", cmd: "touch x.txt" }] });
+		const script = { worker: [{ tool: "bash", args: { command: "touch x.txt" } }, { text: "done" }] };
+		const none = setup(t, script);
+		await assert.rejects(new PiEngine(pi).runStep(step(none.dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], commandRules: value })), /the installed gate does not report CREW_COMMAND_RULES \(crew sent 1 row; it sent no gate marker before the first tool call\)/);
+		assert.ok(!existsSync(join(none.dir, "x.txt")), "the tool did not run");
+		const fake = setup(t, script);
+		const marker = { v: 1, version: "0.0.0", schema: 3, rules: "absent", why: null, list: null, run: null, rows: null, outside: null, off: null, offIgnored: [], vars: {} };
+		writeFileSync(join(fake.agentDir, "extensions", "fake-gate.ts"), `export default function (pi: { on(e: string, f: () => unknown): void }) {\n\tlet sent = false;\n\tpi.on("before_agent_start", () => {\n\t\tif (sent) return undefined;\n\t\tsent = true;\n\t\treturn { message: { customType: "northernaut.gate", content: "northernaut.gate", display: false, details: ${JSON.stringify(marker)} } };\n\t});\n}\n`);
+		await assert.rejects(new PiEngine(pi).runStep(step(fake.dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], commandRules: value })), /does not report CREW_COMMAND_RULES.*rules absent/);
+		assert.ok(!existsSync(join(fake.dir, "x.txt")), "the tool did not run");
 	});
 
 	test("a repo's own script from its start commit runs with no Jev, only exactly as collected, with crew's script shell; a deploy script is never collected (#176)", async (t) => {

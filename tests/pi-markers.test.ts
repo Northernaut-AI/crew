@@ -160,7 +160,7 @@ describe("the gate marker (ADR 0008 decision 6, I6)", () => {
 	test("the restricting fields are read from the step's own environment, counted", () => {
 		assert.deepEqual(restrictingSent({ CREW_TIER2_EXCLUDE: JSON.stringify(["a", "b"]), CREW_TIER2_GLOBS: JSON.stringify(["x"]) }, ["CREW_TIER2_EXCLUDE"]), { CREW_TIER2_EXCLUDE: 2 });
 		assert.deepEqual(restrictingSent({ CREW_TIER2_GLOBS: JSON.stringify(["x"]) }, ["CREW_TIER2_EXCLUDE"]), {});
-		assert.deepEqual(RESTRICTING_VARS, [], "no variable crew sends can loosen the gate until phase 2");
+		assert.deepEqual(RESTRICTING_VARS, ["CREW_COMMAND_RULES"], "the owner's rows: the gate must echo them (ADR 0008 phase 2b)");
 		assert.deepEqual(restrictingSent({ CREW_TIER2_EXCLUDE: JSON.stringify(["a"]) }), {}, "CREW_TIER2_EXCLUDE only makes the gate ask more: advisory");
 	});
 

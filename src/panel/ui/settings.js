@@ -138,7 +138,7 @@ let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
 const perFolder = (el) => ["models", "rules", "house-rules"].includes(sectionIdOf(el)) || ["s-merge", "s-auto", "s-engine"].includes(el.id);
 
-const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands" };
+const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands", "s-command-rows": "Block or ask for a command", "s-outside-rows": "Places outside the project" };
 /** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
 const valueName = (el) => {
 	const row = /^s-([a-z]+?)(fb)?-(model|level)$/.exec(el.id);
@@ -372,6 +372,10 @@ const rulesChange = () => rulesUpdate({
 	ticked: [...view.querySelectorAll("[data-ask-name]")].filter((c) => c.checked).map((c) => c.dataset.askName),
 	patterns: $("#s-ask-patterns").value, initialAsk: JSON.parse($("#s-ask-patterns").dataset.initial),
 	allowed: $("#s-allowed").value, initialAllowed: JSON.parse($("#s-allowed").dataset.initial),
+	commandRows: $("#s-command-rows").value, initialCommandRows: JSON.parse($("#s-command-rows").dataset.initial),
+	outsideRows: $("#s-outside-rows").value, initialOutsideRows: JSON.parse($("#s-outside-rows").dataset.initial),
+	turnedOff: [...view.querySelectorAll("[data-off-id]")].filter((c) => c.checked).map((c) => c.dataset.offId), initialOff: JSON.parse($("#s-off-initial").dataset.initial),
+	offBoxes: [...view.querySelectorAll("[data-off-id]")].map((c) => c.dataset.offId),
 });
 document.addEventListener("change", (ev) => ev.target.id === "s-approvals" && ($("#s-approvals-warn").hidden = approvalsWarning(ev.target.value).hidden));
 
