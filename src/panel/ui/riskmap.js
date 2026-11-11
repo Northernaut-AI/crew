@@ -23,6 +23,7 @@ export const BUILTIN_REASONS = {
 	"**/package.json": "dependencies and scripts",
 	".npmrc": "npm's registry and its tokens",
 	"**/.npmrc": "npm's registry and its tokens",
+	"**/.gitattributes": "git runs the programs a .gitattributes names",
 	"migrations/**": "database migrations",
 	"supabase/migrations/**": "database migrations",
 	"**/auth/**": "sign-in and access",
@@ -41,6 +42,7 @@ const EXCLUDE_RISKS = {
 	".env*": "These files hold secrets.",
 	".github/**": "A changed workflow runs with the repo's secrets once a person pushes the branch.",
 	".npmrc": "A changed registry with a token line such as _authToken=${VAR} sends that variable's value to another server at the next npm call.",
+	"**/.gitattributes": "A changed .gitattributes can name a filter, diff or textconv program that git runs at the next checkout, add or diff.",
 };
 
 /** The built-in list as rows: an Always entry alone, a pair together, any other entry alone. */

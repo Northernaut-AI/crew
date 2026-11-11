@@ -6,9 +6,10 @@
 /**
  * Used when a repo has no risk-map.yml; same defaults and always-Tier-2 files as the northernaut-pi permission gate (#144), so crew
  * checks every path the gate refuses. A settings list adds to them, as the gate adds CREW_TIER2_GLOBS (#153, ADR 0013).
- * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
+ * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts, apart from what the pinned gate does not have yet
+ * (`tests/helpers/ahead-of-pin.ts`: a `.gitattributes` in any folder, which northernaut-pi phase 0b added: git runs the programs it names).
  */
-export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", ".npmrc", "**/.npmrc", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
+export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", ".npmrc", "**/.npmrc", "**/.gitattributes", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
 /** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. The gate never removes these (northernaut-pi ADR 0004). */
 export const ALWAYS_TIER2: readonly string[] = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
 /**

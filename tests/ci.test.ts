@@ -14,6 +14,7 @@ import { PiEngine } from "../src/engine.ts";
 import { Crew } from "../src/flow.ts";
 import { workerPrompt } from "../src/prompts.ts";
 import * as gateRules from "./fixtures/gate-rules.ts";
+import { AHEAD_OF_PIN } from "./helpers/ahead-of-pin.ts";
 import { CREW_ALWAYS_TIER2, excludeProblem } from "../src/tier2-lists.ts";
 import { GATE_DANGEROUS, GATE_OTHER, GATE_OUTBOUND } from "../src/gate-rows.ts";
 import { Store } from "../src/store.ts";
@@ -326,7 +327,7 @@ describe("Tier 2 globs from the settings", () => {
 		assert.deepEqual(tier2Hits(["package.json", ".env", "web/a.ts", "src/app.ts"], tier2Globs(none, home)), ["package.json", ".env", "web/a.ts"]);
 		assert.equal(src(none, settingsHome({ repos: { [none]: { tier2Paths: ["f/**"] } } }))["package.json"], "defaults", "nor does a folder list");
 		// The same list as the gate's, given crew's own always list (#193) and the settings' globs (CREW_TIER2_GLOBS).
-		assert.deepEqual(new Set(tier2Globs(none, home)), new Set(gateRules.tier2Globs(none, [...CREW_ALWAYS_TIER2, ...settingsTier2Globs(none, home)])));
+		assert.deepEqual(new Set(tier2Globs(none, home)), new Set(gateRules.tier2Globs(none, [...CREW_ALWAYS_TIER2, ...settingsTier2Globs(none, home), ...AHEAD_OF_PIN]))); // AHEAD_OF_PIN: what the pinned gate would list itself
 	});
 
 	test("a repo file with an empty tier2 gets no defaults, with or without settings", () => {
@@ -376,7 +377,8 @@ describe("Tier 2 globs from the settings", () => {
 		const { defaults, always } = tier2Builtins();
 		// The gate's always list is not exported: with an empty risk-map.yml, its tier2Globs is exactly that list.
 		assert.deepEqual(always, gateRules.tier2Globs(repo({ "risk-map.yml": "tier2:\n" })), "tests/fixtures/gate-rules.ts ALWAYS_TIER2");
-		assert.deepEqual(defaults, gateRules.DEFAULT_TIER2, "tests/fixtures/gate-rules.ts DEFAULT_TIER2");
+		assert.deepEqual(defaults.filter((g) => !AHEAD_OF_PIN.includes(g)), gateRules.DEFAULT_TIER2, "tests/fixtures/gate-rules.ts DEFAULT_TIER2, less what the pin has not got yet");
+		assert.ok(AHEAD_OF_PIN.every((g) => defaults.includes(g) && !gateRules.DEFAULT_TIER2.includes(g)), "tests/helpers/ahead-of-pin.ts lists only crew's entries that the pinned gate lacks: delete it once the fixture has them");
 		// The never-removable set (#143, northernaut-pi ADR 0004): asked to exclude every default, the gate keeps exactly crew's always list, and crew refuses exactly those.
 		assert.deepEqual(gateRules.tier2Globs(repo(), { add: [], exclude: [...defaults] }), always, "tests/fixtures/gate-rules.ts: what CREW_TIER2_EXCLUDE never removes");
 		assert.deepEqual(defaults.filter((g) => excludeProblem(g)?.includes("can never be removed")), always);

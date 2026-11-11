@@ -14,6 +14,7 @@ import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, excludePr
 import { BUILTIN_PAIRS } from "../src/panel/ui/riskmap.js";
 import * as gateRules from "./fixtures/gate-rules.ts";
 import * as oldGateRules from "./fixtures/gate-rules-ab2a368.ts";
+import { AHEAD_OF_PIN } from "./helpers/ahead-of-pin.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** #143: `tier2Exclude` leaves built-in Tier 2 entries out, in crew's checks and in the gate (CREW_TIER2_EXCLUDE, northernaut-pi ADR 0004). */
@@ -119,10 +120,21 @@ describe("crew's checks and the gate leave out the same entries (#143)", () => {
 
 	test("the built-in and never-removable lists equal the gate's (tests/fixtures/gate-rules.ts)", () => {
 		const bare = folder();
-		assert.deepEqual(tier2Builtins().defaults, gateRules.DEFAULT_TIER2);
+		assert.deepEqual(tier2Builtins().defaults.filter((g) => !AHEAD_OF_PIN.includes(g)), gateRules.DEFAULT_TIER2, "less what the pinned gate has not got yet (tests/helpers/ahead-of-pin.ts)");
 		// Asked to remove everything, the gate keeps exactly its never-removable entries: crew's ALWAYS_TIER2.
 		assert.deepEqual(gateRules.tier2Globs(bare, { add: [], exclude: [...gateRules.DEFAULT_TIER2] }), [...ALWAYS_TIER2]);
 		for (const g of REMOVABLE) assert.ok(!gateRules.tier2Globs(bare, { add: [], exclude: [g] }).includes(g), `the gate removes ${g}`);
+	});
+
+	test("a .gitattributes in any folder is Tier 2 with no risk-map.yml, as northernaut-pi phase 0b has it, and an exclude can still free it", () => {
+		const repo = folder();
+		for (const path of [".gitattributes", "web/.gitattributes"]) assert.ok(tier2Globs(repo, home()).some((g) => g === "**/.gitattributes"), path);
+		assert.ok(DEFAULT_TIER2.includes("**/.gitattributes") && !ALWAYS_TIER2.includes("**/.gitattributes"));
+		assert.equal(excludeProblem("**/.gitattributes"), undefined, "a built-in entry, not one of the gate's own rules");
+		assert.ok(!builtinTier2(["**/.gitattributes"]).includes("**/.gitattributes"));
+		const h = home();
+		const req = stepRequest(newJob("t", repo, DEFAULTS, {}, h), step, DEFAULTS, "p", false, h);
+		assert.ok(req.tier2Globs?.includes("**/.gitattributes"), "the gate gets it in CREW_TIER2_GLOBS too, until the pinned gate has it itself");
 	});
 
 	test("a job with no risk-map.yml: the joined list crew sends in CREW_TIER2_GLOBS leaves the excluded entries out, so the gate does not put them back", () => {

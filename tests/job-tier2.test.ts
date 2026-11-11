@@ -66,10 +66,10 @@ describe("a job's Tier 2 globs (#159)", () => {
 	});
 
 	test("Crew.start refuses before any job file exists; a step past the limit fails with the reason", async () => {
-		const h = home({ tier2Paths: Array.from({ length: 77 }, (_, i) => `s${i}/**`) }); // the settings' most (MAX_SETTINGS_TIER2_GLOBS)
+		const h = home({ tier2Paths: Array.from({ length: 76 }, (_, i) => `s${i}/**`) }); // the settings' most (MAX_SETTINGS_TIER2_GLOBS)
 		const store = new Store(h);
 		const crew = new Crew(store, new ScriptEngine({}), new GitActions(), () => DEFAULTS, undefined, new FakeDocker());
-		const map = `tier2:\n${Array.from({ length: 13 }, (_, i) => `  - "x${i}/**"`).join("\n")}\n`; // with the always lists and the settings: 101
+		const map = `tier2:\n${Array.from({ length: 14 }, (_, i) => `  - "x${i}/**"`).join("\n")}\n`; // with the always lists and the settings: 101
 		await assert.rejects(crew.start("t", folder(map)), /101 Tier 2 globs together/);
 		assert.equal(store.list().length, 0);
 		const job = newJob("t", folder(map), DEFAULTS, {}, home());
