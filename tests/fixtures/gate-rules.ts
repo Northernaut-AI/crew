@@ -1,7 +1,7 @@
 // Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 7c74211 (#96: a glob that may expand to an option is not read-only,
 // git remote show needs -n; #98: git grep pathspecs read as git reads them, `**/.gitattributes` in Tier 2, shellDrivePath; #99: GATE_RULES_SCHEMA;
 // on top of #94 jq read-only, env NAME=value a wrapper), CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads
-// the real file at run time. Verbatim apart from these three header lines.
+// the real file at run time. Verbatim apart from these four header lines.
 /**
  * Pure rules for the permission gate, kept separate so they can be unit-tested
  * without Pi. See tests/gate-rules.test.ts. Lives in lib/ so Pi does not load it as an extension.
