@@ -7,6 +7,7 @@
 
 export const SANDBOX_MARKER = "northernaut.sandbox-bash";
 export const GATE_MARKER = "northernaut.gate";
+const NO_BASH_REASON = "no-bash-tool";
 
 /**
  * The variables crew sends whose silent loss would loosen a step: the gate must echo each with the count crew sent, else the step is
@@ -18,6 +19,8 @@ export const RESTRICTING_VARS: readonly string[] = ["CREW_TIER2_EXCLUDE"];
 /** What a step needs from the markers: a sandbox marker (the step runs in a container) and, for each restricting variable crew sent, how many entries it held. */
 export interface MarkerExpect {
 	sandbox: boolean;
+	/** The sandboxed step has no bash in `--tools`: Pi reports `no-bash-tool` (bash cannot run at all, which is safe) instead of an active sandbox. */
+	noBash?: boolean;
 	restricting: Readonly<Record<string, number>>;
 }
 
@@ -45,14 +48,15 @@ export class Markers {
 
 	/** Why the run must not go on (or be taken as done), or undefined. Every reason says what to change. */
 	problem(expect: MarkerExpect): string | undefined {
-		return (expect.sandbox ? this.sandboxProblem() : undefined) ?? this.gateProblem(expect.restricting);
+		return (expect.sandbox ? this.sandboxProblem(!!expect.noBash) : undefined) ?? this.gateProblem(expect.restricting);
 	}
 
-	private sandboxProblem(): string | undefined {
+	private sandboxProblem(noBash: boolean): string | undefined {
 		const n = this.sandbox.length;
 		if (n === 0) return "crew refuses this step: Pi sent no sandbox marker before the first tool call, so crew cannot see that bash runs in the container (an older northernaut-pi, or the sandbox-bash extension did not load)";
 		if (n > 1) return `crew refuses this step: Pi sent ${n} sandbox markers and crew needs exactly one (another extension may be sending one)`;
 		const d = this.sandbox[0];
+		if (noBash) return isObject(d) && d.active !== true && d.reason === NO_BASH_REASON ? undefined : `crew refuses this step: it has no bash tool, so the sandbox marker must say ${NO_BASH_REASON}${isObject(d) && d.reason !== undefined ? ` (it says: ${said(d.reason)})` : ""}`;
 		if (isObject(d) && d.active === true) return undefined;
 		const why = isObject(d) && d.reason !== undefined ? `: ${said(d.reason)}` : "";
 		return `crew refuses this step: the sandbox marker says bash is not the container's${why}`;

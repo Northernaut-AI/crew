@@ -146,7 +146,7 @@ export class PiEngine implements Engine {
 			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
 		}
 		const env = stepEnv(req, process.env, this.dropEnv);
-		const expect = { sandbox: !!req.sandbox, restricting: restrictingSent(env) };
+		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env) };
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
 		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.

@@ -55,6 +55,18 @@ describe("the sandbox load marker (ADR 0008, #250)", () => {
 		assert.match(run(SANDBOXED, sandbox("yes"), tool).refused ?? "", /not the container's/, "details that are not an object");
 	});
 
+	test("a sandboxed step with no bash tool needs exactly one marker with reason no-bash-tool, not active: true", () => {
+		const NO_BASH = { sandbox: true, noBash: true, restricting: {} };
+		assert.equal(run(NO_BASH, sandbox({ active: false, reason: "no-bash-tool" }), done).result().text, "ok");
+		assert.equal(run(NO_BASH, sandbox({ active: false, reason: "no-bash-tool" }), tool).refused, undefined, "bash cannot run at all: safe");
+		assert.match(run(NO_BASH, sandbox(), tool).refused ?? "", /must say no-bash-tool/, "active: true contradicts the tool list");
+		assert.match(run(NO_BASH, sandbox({ active: false, reason: "bash-not-sandbox" }), tool).refused ?? "", /must say no-bash-tool \(it says: bash-not-sandbox\)/);
+		assert.match(run(NO_BASH, sandbox({ active: true, reason: "no-bash-tool" }), tool).refused ?? "", /must say no-bash-tool/, "active: true is never accepted");
+		assert.match(run(NO_BASH, sandbox({ active: false, reason: "no-bash-tool" }), sandbox({ active: false, reason: "no-bash-tool" }), tool).refused ?? "", /2 sandbox markers/);
+		assert.match(run(NO_BASH, tool).refused ?? "", /sent no sandbox marker/);
+		assert.match(run(SANDBOXED, sandbox({ active: false, reason: "no-bash-tool" }), tool).refused ?? "", /not the container's: no-bash-tool/, "a step with bash still refuses no-bash-tool");
+	});
+
 	test("a marker after the first tool is too late: refused, also when it says active: true, and it stays refused", () => {
 		const c = run(SANDBOXED, tool, sandbox());
 		assert.match(c.refused ?? "", /no sandbox marker before the first tool call/);
@@ -129,7 +141,7 @@ describe("the gate marker (ADR 0008 decision 6, I6)", () => {
 });
 
 describe("a sandboxed step's launch", () => {
-	const request = (cwd: string, sandboxed: boolean) => ({ role: "worker" as const, sessionId: "s1", model: "anthropic/x", tools: ["read", "bash"], prompt: "p", cwd, resume: false, ...(sandboxed ? { sandbox: { name: "crew-j1", root: cwd } } : {}) });
+	const request = (cwd: string, sandboxed: boolean, tools = ["read", "bash"]) => ({ role: "worker" as const, sessionId: "s1", model: "anthropic/x", tools, prompt: "p", cwd, resume: false, ...(sandboxed ? { sandbox: { name: "crew-j1", root: cwd } } : {}) });
 	const argsOf = async (sandboxed: boolean) => {
 		let seen: string[] = [];
 		const spy = ((_cmd: string, args: string[]) => {
@@ -172,7 +184,7 @@ describe("a sandboxed step's launch", () => {
 		chmodSync(file, 0o755);
 		return file;
 	};
-	const play = (file: string, sandboxed = true) => withSandboxPi(() => new PiEngine(file, 60_000).runStep(request(tempDir("crew-cwd-"), sandboxed)));
+	const play = (file: string, sandboxed = true, tools?: string[]) => withSandboxPi(() => new PiEngine(file, 60_000).runStep(request(tempDir("crew-cwd-"), sandboxed, tools)));
 	const echo = (s: string) => `printf '%s\\n' '${s.trim()}'`;
 	const skip = process.platform === "win32" ? "the fake Pi is a shell script" : false;
 
@@ -199,6 +211,13 @@ describe("a sandboxed step's launch", () => {
 	test("a good marker then a tool and an answer: the step finishes", { skip }, async () => {
 		const result = await play(fakePi([echo(sandbox()), echo(tool), echo(done)].join("\n")));
 		assert.equal(result.text, "ok");
+	});
+
+	test("a sandboxed step whose --tools has no bash needs the no-bash-tool marker; with bash that marker is refused", { skip }, async () => {
+		const noBash = sandbox({ active: false, reason: "no-bash-tool" });
+		assert.equal((await play(fakePi([echo(noBash), echo(done)].join("\n")), true, ["read"])).text, "ok");
+		await assert.rejects(play(fakePi([echo(sandbox()), echo(tool)].join("\n")), true, ["read"]), /must say no-bash-tool/);
+		await assert.rejects(play(fakePi([echo(noBash), echo(tool)].join("\n")), true), /not the container's: no-bash-tool/);
 	});
 
 	test("a Pi that crashes before any marker reports its own exit, not a missing marker", { skip }, async () => {
