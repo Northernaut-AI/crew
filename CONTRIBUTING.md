@@ -12,17 +12,20 @@ The real-gate test in `tests/e2e.test.ts` loads northernaut-pi's permission gate
 
 ## What CI runs when
 
-The repo is private, so CI minutes are billed (macOS costs 10 times a Linux minute). `.github/workflows/ci.yml` runs on a pull request, by hand and once a week, never on a push to `main`: branch protection needs the PR up to date with `main`, so the PR run already tested what `main` becomes. A new push to a PR cancels the run before it.
+The repo is private and GitHub Actions minutes are limited, so `.github/workflows/ci.yml` runs **by hand only** (Actions, CI, Run workflow): all three jobs, mainly for macOS. No run on a pull request, a push or a schedule.
 
-| Job | Pull request | Run workflow (by hand) | Weekly (Monday) |
-|---|---|---|---|
-| `test` (Linux) | always | yes | no |
-| `macos` | only if the PR changes a macOS path | yes | yes |
-| `ui` (browser check) | only if the PR changes panel code | yes | no |
+## The local gate
 
-A `changes` job (no install, `git diff` against the base) decides `macos` and `ui`. A job it skips reports success to branch protection, so the required checks stay `test`, `macos` and `ui`. If `changes` itself fails, `macos` and `ui` run. The paths are in the `changes` job of `ci.yml`: `macos` for the sandbox, the engines and Jev, `run-options.ts`, every `src` file that reads a real path, a temp folder, a socket or the platform, `tests/helpers`, `package.json`, the lockfile, `.node-version` and the workflows; `ui` for `src/panel`, `scripts/ui-check.mjs`, `package.json`, the lockfile, `.node-version` and the workflows. `tests/ci-minutes.test.ts` pins these rules.
+The ruleset `protect-main` requires the status `test` on a PR's head, up to date with `main`. That status comes from local runs, posted with `gh api repos/Northernaut-AI/crew/statuses/<sha> -f state=success -f context=test -f description="..."` only after all of these passed on that exact commit:
 
-To run all three jobs on any branch (before a risky merge, or when a macOS path is missing from the list): Actions, CI, Run workflow. The weekly macOS run catches a macOS break outside the list. When a macOS-only bug shows up in a PR that did not run `macos`, add its file to the list.
+| Run | Where | Command |
+|---|---|---|
+| Linux, end-to-end required | a clean checkout, `npm ci --ignore-scripts` | `npm run typecheck`; `npm test` with `CREW_E2E_REQUIRED=1`, `CREW_E2E_PI` (Pi as pinned in `ci.yml`), `CREW_CLAUDE` (Claude Code as pinned), `CREW_PI_REPO` (northernaut-pi at the pinned commit) |
+| Windows | the owner's PC | `npm test` |
+| Browser check, if `src/panel` or `scripts/ui-check.mjs` changed | Linux | `npm run test:ui` with `CREW_UI_REQUIRED=1` |
+| macOS, if a macOS path changed (the `macos_paths` list in `ci.yml`) | a Mac, or Run workflow by hand | `npm test` |
+
+The description names the counts (`Linux 2184/0 e2e, Windows 2106/0`). A failed or skipped required run means no status. To bring the PR run back, add `pull_request:` to `ci.yml`: its `changes` job then runs `macos` and `ui` only when their paths change.
 
 ## How we decide
 

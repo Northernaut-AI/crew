@@ -11,10 +11,9 @@ const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url),
 const job = (name: string): string => ci.slice(ci.search(/^jobs:\s*$/m)).split(/\r?\n(?=  [\w-]+:\s*$)/m).slice(1).find((j) => j.trim().startsWith(`${name}:`)) ?? "";
 
 describe("ci.yml triggers and cost rules", () => {
-	test("runs on pull_request, workflow_dispatch and a weekly schedule only: never on push", () => {
+	test("runs by hand only (the local gate posts `test`): never on push, a pull request or a schedule", () => {
 		const on = ci.slice(ci.search(/^on:/m), ci.search(/^permissions:/m)).replace(/^\s*#.*$/gm, "");
-		assert.deepEqual([...on.matchAll(/^  (\w+):/gm)].map((m) => m[1]), ["pull_request", "workflow_dispatch", "schedule"]);
-		assert.match(on, /^    - cron: "[^"]+"$/m);
+		assert.deepEqual([...on.matchAll(/^  (\w+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
 		assert.doesNotMatch(ci, /^\s*push:/m);
 	});
 
@@ -33,7 +32,6 @@ describe("ci.yml triggers and cost rules", () => {
 			assert.match(j, new RegExp(`^    if: \\$\\{\\{ !cancelled\\(\\) && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.${name} == 'true'\\) \\}\\}$`, "m"), name);
 		}
 		assert.doesNotMatch(job("test"), /needs:|changes/, "no wait on `changes`");
-		assert.match(job("test"), /^    if: github\.event_name != 'schedule'$/m, "the weekly run is for macOS");
 	});
 
 	test("`changes` installs nothing, checks out with full history and no credentials, and passes event data through env only", () => {
@@ -97,8 +95,7 @@ describe("the `changes` script", { skip: process.platform === "win32" ? "a bash 
 		assert.equal(pr("src/flow.ts").ui, "false");
 		assert.equal(pr("src/panel-x.ts").ui, "false");
 	});
-	test("a manual run runs both; the weekly run runs macOS only", () => {
+	test("a manual run runs both", () => {
 		assert.deepEqual(run("workflow_dispatch", []), { macos: "true", ui: "true" });
-		assert.deepEqual(run("schedule", []), { macos: "true", ui: "false" });
 	});
 });
