@@ -54,6 +54,7 @@ export class Store {
 		if (!DELETABLE.includes(job.status)) throw new Error(`Job ${id} is ${job.status}; only a stopped job can be deleted (reject it first)`);
 		if (holdsIssue(job)) throw new Error(`Job ${id} holds issue #${job.issue ?? job.ci?.issue}; reject it first, so crew gives the issue back and a board pass does not start it twice`);
 		rmSync(join(this.dir, `${id}.json`));
+		rmSync(join(this.dir, id), { recursive: true, force: true }); // the job's gate log folder (src/gate-log.ts)
 		return job;
 	}
 

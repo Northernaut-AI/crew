@@ -73,6 +73,10 @@ export interface Step {
 	ungrantable?: CommandAsk[];
 	/** What the gate refused for touching crew's own state: the command, else the tool's name. */
 	crewStateBlocked?: string[];
+	/** The gate's rule id of each refusal above, by its text (a `blocked` line, a `tier2Blocked` path, a `crewStateBlocked` line): the note's ` [rule <id>]` suffix (ADR 0008 phase 2a). An ask has its own `rule`. */
+	refusalRules?: Record<string, string>;
+	/** The step's gate marker said schema 3 or later: the gate wrote this step's commands to the job's gate log (src/gate-log.ts). Absent: an older gate or another engine. */
+	gateLog?: true;
 	/** The one-time grant this step ran with (#101): kept here for the record once the job's grant is cleared. */
 	granted?: string[];
 	/** The step's own model could not serve it (#117): that model, and why. `model` is then the fallback the step ran on. */
@@ -104,6 +108,8 @@ export interface CommandAsk {
 	secrets?: true;
 	/** Jev's rating, from the gate log or the refusal's percent, or "unavailable"; absent: no Jev was asked (#208's judge reads it). */
 	jev?: number | "unavailable";
+	/** The gate's rule id of the refusal (` [rule <id>]` at the end of its note); absent: the gate sent none (an older gate, or crew's own copy of the rules). */
+	rule?: string;
 }
 
 /** A refused command waiting for a person (#101, ADR 0014): which step asked. */

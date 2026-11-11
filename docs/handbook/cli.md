@@ -169,6 +169,7 @@ Then the outcomes (#177, `outcomes` in the JSON) of the jobs created in the last
 | park rate | The jobs that stopped on refused commands at least once. |
 | rounds | Worker rounds, and the jobs that stopped at `maxReviewRounds`. |
 | automatic answers, judge grants | What crew answered without you (ADR 0023) and whether it worked. A judge's grant failed when crew put the tree back to its checkpoint. |
+| gate commands | The permission gate's shell commands by rule (northernaut-pi c189c06, ADR 0008 decision 7), read from each job's gate log: commands, allowed by a rule, judged by Jev (and how many of those it asked about), refused, and per rule the park rate (the share of that rule's commands that were refused or asked). `--json` has them per job (`jobs[].gate`) and in total (`gate`, with `gateKnown`). A job whose log is missing, cut off, within 4 KiB of the gate's 1 MiB limit, or that ran a step under an older gate or another engine is unknown, never counted as 0; the line says how many jobs are unknown. |
 | PRs | Pushed, merged by crew (#116), left open by auto merge (with how many of those change CI), and reverted (#189). Crew does not ask GitHub: a merge by a person is not known. Cost per merged PR. |
 
 A job saved before crew recorded its stops (`events`, ADR 0025) has unknown touches: crew counts it as unknown, never as 0, and each line says how many jobs it knows. With `--json`, the output is JSON. No network.

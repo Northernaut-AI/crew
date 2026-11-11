@@ -339,6 +339,8 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	for (const k of ["blocked", "tier2Blocked", "crewStateBlocked"] as const) if (result[k]?.length) step[k] = [...new Set([...(step[k] ?? []), ...result[k]])];
 	if (result.otherRefusals) step.otherRefusals = (step.otherRefusals ?? 0) + result.otherRefusals;
+	if (result.refusalRules) step.refusalRules = { ...step.refusalRules, ...result.refusalRules };
+	if (result.gateLog) step.gateLog = true;
 	const asks = (old: CommandAsk[] | undefined, more: CommandAsk[]) => [...new Map([...(old ?? []), ...more].map((a) => [a.command, a])).values()].slice(0, MAX_ASKS);
 	if (result.asks?.length) step.asks = asks(step.asks, result.asks);
 	if (result.ungrantable?.length) step.ungrantable = asks(step.ungrantable, result.ungrantable);

@@ -8,7 +8,7 @@
  *
  * A command the rules leave unchecked goes to Jev through the step's broker in crew's process (`withJev`, #205), as the Pi gate asks Jev.
  *
- * Imports only `node:` modules, ./claude-read.ts and ./durable-gate.ts: at a step's start crew copies these files, the hook and the gate
+ * Imports only `node:` modules, ./claude-read.ts and ./durable-gate.ts (which imports ./refusals.ts): at a step's start crew copies these files, the hook and the gate
  * rules into the step's folder in the crew home, and the hook runs from that copy (src/engines/claude.ts), so a worker on crew's own
  * repo cannot change what checks it.
  */

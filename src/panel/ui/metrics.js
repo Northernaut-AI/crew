@@ -12,6 +12,23 @@ const pct = (r) => (r === undefined || r === null ? "unknown" : `${Math.round(Nu
 const money = (n) => `$${Number(n ?? 0).toFixed(2)}`;
 const tally = (t) => `${t?.worked ?? 0} worked, ${t?.failed ?? 0} failed`;
 
+/** The gate's commands by rule (ADR 0008, from each job's gate log): a job with no complete log is unknown, never counted as 0. */
+function gateRows(t) {
+	const known = t.gateKnown ?? 0;
+	if (!t.gate || !known) return [["Gate commands", "unknown"]];
+	const unknown = t.jobs - known;
+	const sum = (pick) => Object.values(t.gate.byRule).reduce((n, c) => n + pick(c), 0);
+	const rules = Object.entries(t.gate.byRule).sort((a, b) => ruleTotal(b[1]) - ruleTotal(a[1]) || a[0].localeCompare(b[0]));
+	return [
+		["Gate commands", `${t.gate.commands} in ${known} job${known === 1 ? "" : "s"}${unknown ? `; ${unknown} unknown (no complete gate log)` : ""}`],
+		["Allowed by a rule", String(sum((c) => c.allow))],
+		["Judged by Jev", `${sum((c) => c.judgeAllow + c.judgeAsk)} (${sum((c) => c.judgeAsk)} asked)`],
+		["Refused", String(sum((c) => c.refuse))],
+		...rules.map(([rule, c]) => [`· rule ${rule}`, `${c.allow} allowed, ${c.judgeAllow + c.judgeAsk} judged, ${c.refuse} refused, park rate ${pct(ruleTotal(c) ? (c.judgeAsk + c.refuse) / ruleTotal(c) : 0)}`]),
+	];
+}
+const ruleTotal = (c) => c.allow + c.judgeAllow + c.judgeAsk + c.refuse;
+
 /** The rows of one total: a fact and its value, as text. A total that knows no job's touches says unknown, never 0. */
 export function outcomeRows(t) {
 	const known = t.known > 0;
@@ -27,6 +44,7 @@ export function outcomeRows(t) {
 		["Automatic answers", tally(t.auto)],
 		["Judge grants", tally(t.judge)],
 		["PRs", `${t.prsPushed} pushed, ${t.mergedByCrew} merged by crew, ${t.leftOpen ?? 0} left open by auto merge (${t.ciRefused ?? 0} change CI), ${t.reverted} reverted`],
+		...gateRows(t),
 		["Cost", `${money(t.cost)}${t.costPerMergedPr !== undefined && t.costPerMergedPr !== null ? `, ${money(t.costPerMergedPr)} per merged PR` : ""}`],
 	];
 }

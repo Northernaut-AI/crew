@@ -27,8 +27,11 @@ const commands = (n) => `${n} command${n === 1 ? "" : "s"}`;
 /** A command as a list line: no grant can allow it (`why`), or the gate's reason. */
 const line = (ask) => (ask.why ? `Cannot be granted (${ask.why}): ${shownCommand(ask.command)}` : `${shownCommand(ask.command)}  (${ask.reason}${ask.secrets ? "; may print secrets: it reads the environment" : ""}${ask.rejectedBefore ? "; you rejected it before in this repo: Approve replaces that answer" : ""})`);
 
+/** The gate's rule id after the note (ADR 0008 decision 7: the page shows the rule of every park and refusal); an older gate sent none. */
+const withRule = (note, rule) => (rule ? `${note}; rule: ${rule}` : note);
+
 /** Why a command waits, without the command: no grant can allow it (`why`), or the gate's reason. */
-const askNote = (ask) => (ask.why ? `Cannot be granted: ${ask.why}` : [ask.reason, ...(ask.askOnly ? [`asked because it matches your askOnly entry ${ask.askOnly}`] : []), ...(ask.secrets ? ["may print secrets: it reads the environment"] : []), ...(ask.rejectedBefore ? ["you rejected it before in this repo: Approve replaces that answer"] : [])].join("; "));
+const askNote = (ask) => withRule(ask.why ? `Cannot be granted: ${ask.why}` : [ask.reason, ...(ask.askOnly ? [`asked because it matches your askOnly entry ${ask.askOnly}`] : []), ...(ask.secrets ? ["may print secrets: it reads the environment"] : []), ...(ask.rejectedBefore ? ["you rejected it before in this repo: Approve replaces that answer"] : [])].join("; "), ask.rule);
 
 /** What happened and what to do, in place of explainStop for a parked job. `commands`: each one apart, so the page shows it in a code block, not inside a sentence (#228). */
 export function parkedWhy(job) {

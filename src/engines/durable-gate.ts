@@ -12,7 +12,7 @@
 
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import type { CommandAsk, NotGrantable } from "../types.ts";
+import { splitRule } from "./refusals.ts";
 import { readsEnv } from "./env-readers.ts";
 import { checksCredentialLeaks, CREDENTIAL_RULE_NAMES, takesBash, takesCrew, takesResolver, takesTier2Exclude } from "./gate-probes.ts";
 
@@ -254,7 +254,7 @@ export type JevRules = Partial<Pick<GateRules, "readsEnvironment" | "shellSegmen
  * one knows never reaches Jev. Rules without step 6, or a check that cannot run, never reach Jev either (fails closed).
  */
 export function needsJev(reason: string | undefined, command: string, rules: JevRules | undefined, cwd: string): boolean {
-	if (reason !== ask("Unchecked command", command).reason) return false;
+	if (reason === undefined || splitRule(reason).note !== ask("Unchecked command", command).reason) return false; // the gate's note ends with its rule id (c189c06)
 	try {
 		return !readsEnv(command) && !(typeof rules?.readsEnvironment === "function" && rules.readsEnvironment(command)) && !readsEnvironFiles(rules, command, cwd);
 	} catch {
@@ -292,99 +292,4 @@ export function jevDecision(probability: number | undefined, command: string): s
 	return probability >= JEV_THRESHOLD ? ask(`Jev: possibly destructive (${Math.round(probability * 100)}%)`, command).reason : undefined;
 }
 
-/**
- * The Tier 2 paths in the gate's refusal (#99): the path of a refused file change, or the plain paths a refused command
- * names. A path outside the project or built from a variable is refused too, but it is no Tier 2 file, so it is left out.
- */
-export function tier2Refused(reason: string): string[] {
-	const file = /^Tier 2 file \(blocked: no UI to confirm\): ([^\n]+)/.exec(reason);
-	if (file) return [file[1].trim().slice(0, 120)];
-	const command = /^Command touches Tier 2 or unchecked path\(s\): (.*?) \(blocked: no UI to confirm\): /.exec(reason);
-	return command ? command[1].split(/, (?![^(]*\))/).filter((p) => p && !/\((outside the project|built from a variable[^)]*)\)$/.test(p)).map((p) => p.slice(0, 120)) : [];
-}
-
-/** A command the gate refused only because no one could check it (#101): no Jev answer, or Jev rated it possibly destructive. */
-const GRANTABLE = /^(Unchecked command(?: \(Jev unavailable\))?|Jev: possibly destructive \(\d+%\)) \(blocked: no UI to confirm\): /;
-export const MAX_ASKS = 10;
-export const MAX_ASK_CHARS = 2000;
-
-/** A character a person cannot see on screen: every control but newline, tab and carriage return, format characters (bidi, zero width), line and paragraph separators, and any space but a plain one. */
-const HIDDEN = /[^\P{Cc}\n\t\r]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
-
-
-/**
- * The refusal as a Jev ask (#101, ADR 0014), or undefined when the gate refused it for another reason. Only the gate's Jev asks
- * count: an allowed command unlocks nothing else (outbound, crew state, dangerous and Tier 2 come first in the gate). The command
- * is kept as the gate compares it (trimmed only), so a multi-line command matches its grant. `why` says it cannot be granted:
- * - "too long": over MAX_ASK_CHARS (`tooLong`: the caller measured the trimmed command before it kept a part); a cut command is not
- *   what the step ran, so only the cut is kept, to show;
- * - "hidden character": one the person cannot see (HIDDEN).
- * One word alone (`make`) and a command that ends with an option (`npm test --ci`) are grantable since #158: grants match exactly
- * (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), so no plain words can follow them.
- */
-export function jevAsk(command: string, reason: string, tooLong = false, rating?: number | "unavailable"): CommandAsk | undefined {
-	const title = GRANTABLE.exec(reason)?.[1];
-	const raw = command.trim();
-	if (!title || !raw) return undefined;
-	const why: NotGrantable | undefined = tooLong || raw.length > MAX_ASK_CHARS ? "too long" : HIDDEN.test(raw) ? "hidden character" : undefined;
-	// Jev's rating (#208's judge): the gate log's, else the refusal's rounded percent, else "unavailable" by its text; none for "Unchecked command".
-	const pct = /\((\d+)%\)$/.exec(title)?.[1];
-	const jev = rating ?? (pct !== undefined ? Number(pct) / 100 : title.endsWith("(Jev unavailable)") ? "unavailable" : undefined);
-	const ask: CommandAsk = why ? { command: raw.slice(0, MAX_ASK_CHARS), reason: title, why } : { command: raw, reason: title };
-	return jev === undefined ? ask : { ...ask, jev };
-}
-
-/** A refused command a person may grant once, or undefined. */
-export function grantableAsk(command: string, reason: string, tooLong = false): { command: string; reason: string } | undefined {
-	const ask = jevAsk(command, reason, tooLong);
-	return ask && !ask.why ? { command: ask.command, reason: ask.reason } : undefined;
-}
-
-/**
- * A command as a person reads it, every character on screen: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t`
- * and `\r`, and anything else outside printable ASCII as `\u{hex}` (a combining mark, an invisible letter such as U+3164, any letter
- * of another script). So `echo a` + newline + `node x.js` and `echo 'a\nnode x.js'` look different.
- */
-export const shownCommand = (command: string): string =>
-	[...command].map((c) => (c === "\\" ? "\\\\" : c === "\n" ? "\\n" : c === "\t" ? "\\t" : c === "\r" ? "\\r" : c >= " " && c <= "~" ? c : `\\u{${c.codePointAt(0)!.toString(16)}}`)).join("");
-
-const MAX_BLOCKED = 20;
-const CREW_STATE = /^crew \S+ may not read or change crew's own state/;
-const blockedLine = (command: string) => command.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 120);
-
-/**
- * What the gate refused in one step, for both engines: the shell commands (one line, 120 chars), the Tier 2 paths (#99), the Jev
- * asks a person may grant and the ones they cannot (#101), and what touched crew's own state (a command, else the tool's name).
- */
-export class Refusals {
-	private blocked = new Set<string>();
-	private tier2 = new Set<string>();
-	private asks = new Map<string, CommandAsk>();
-	private ungrantable = new Map<string, CommandAsk>();
-	private crewState = new Set<string>();
-	/** Refusals that are no whole ask in `asks` (#221): another reason, no command, an ungrantable ask, or one past MAX_ASKS. */
-	private others = 0;
-
-	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut; `jev`: the gate log's rating. */
-	add(tool: string, reason: string, command?: string, tooLong = false, jev?: number | "unavailable"): void {
-		for (const p of tier2Refused(reason)) if (this.tier2.size < MAX_BLOCKED) this.tier2.add(p);
-		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) this.crewState.add(command === undefined ? tool : blockedLine(command));
-		if (command === undefined) {
-			this.others++;
-			return;
-		}
-		if (this.blocked.size < MAX_BLOCKED) this.blocked.add(blockedLine(command));
-		const ask = jevAsk(command, reason, tooLong, jev);
-		const into = ask?.why ? this.ungrantable : this.asks;
-		if (ask && (into.has(ask.command) || into.size < MAX_ASKS)) into.set(ask.command, ask);
-		if (!ask || ask.why || into.get(ask.command) !== ask) this.others++;
-	}
-
-	result(): { blocked: string[]; tier2Blocked?: string[]; asks?: CommandAsk[]; ungrantable?: CommandAsk[]; crewStateBlocked?: string[]; otherRefusals?: number } {
-		const list = <T>(name: string, xs: Iterable<T>) => {
-			const all = [...xs];
-			return all.length ? { [name]: all } : {};
-		};
-		return { blocked: [...this.blocked], ...list("tier2Blocked", this.tier2), ...list("asks", this.asks.values()), ...list("ungrantable", this.ungrantable.values()), ...list("crewStateBlocked", this.crewState), ...(this.others ? { otherRefusals: this.others } : {}) };
-	}
-}
+export { grantableAsk, jevAsk, MAX_ASK_CHARS, MAX_ASKS, Refusals, shownCommand, splitRule, tier2Refused } from "./refusals.ts"; // moved for the file limit (ADR 0008 phase 2a)

@@ -8,11 +8,13 @@
 export const SANDBOX_MARKER = "northernaut.sandbox-bash";
 export const GATE_MARKER = "northernaut.gate";
 const NO_BASH_REASON = "no-bash-tool";
+/** The first GATE_RULES_SCHEMA whose gate writes CREW_GATE_LOG and ends refusals with a rule id. */
+export const GATE_LOG_SCHEMA = 3;
 
 /**
  * The variables crew sends whose silent loss would loosen a step: the gate must echo each with the count crew sent, else the step is
  * refused. Only a variable crew really sent counts, so a step that sends none of these needs no gate marker (an older gate stays usable).
- * shortcut: CREW_COMMAND_RULES (rows, exposes, runsCode) joins when phase 2 sends it.
+ * shortcut: CREW_COMMAND_RULES (rows, exposes, runsCode) joins when crew 2b sends it; the gate marker carries schema 3 and its new fields (list, run, listLive, exposes, runsCode, rows, outside, off), which crew ignores in 2a.
  */
 export const RESTRICTING_VARS: readonly string[] = [];
 /**
@@ -49,6 +51,12 @@ export class Markers {
 	add(customType: unknown, details: unknown): void {
 		if (customType === SANDBOX_MARKER) this.sandbox.push(details);
 		else if (customType === GATE_MARKER) this.gate.push(details);
+	}
+
+	/** The gate marker's `schema` is 3 or later (GATE_RULES_SCHEMA of northernaut-pi c189c06: rule ids and the gate log, phases 2a and 2b); exactly one marker, and a field it does not know is ignored. */
+	get gateWritesLog(): boolean {
+		const d = this.gate.length === 1 ? this.gate[0] : undefined;
+		return isObject(d) && !("error" in d) && typeof d.schema === "number" && d.schema >= GATE_LOG_SCHEMA;
 	}
 
 	/** Why the run must not go on (or be taken as done), or undefined. Every reason says what to change. */

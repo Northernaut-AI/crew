@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { prepareGateLog } from "./gate-log.ts";
 import { houseRulesBlock } from "./house-rules.ts";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { removeOnExit } from "./exit-cleanup.ts";
@@ -112,7 +113,11 @@ export class PiEngine implements Engine {
 		this.spawnPi = spawnPi;
 	}
 
-	runStep(req: StepRequest): Promise<StepResult> {
+	runStep(request: StepRequest): Promise<StepResult> {
+		// The gate log (northernaut-pi c189c06): created empty first, so crew can tell a step with no commands from a log that is gone. No file, no variable.
+		const logged = request.gateLog === undefined || prepareGateLog(request.gateLog);
+		if (!logged) warnOnce(`crew: could not create the gate log ${request.gateLog}; this job's gate counts are unknown`);
+		const req = logged ? request : { ...request, gateLog: undefined };
 		let args: string[];
 		try {
 			args = piArgs(req.sessionId, req.model, req.tools);
@@ -261,7 +266,7 @@ function noGitHubLogin(rest: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /**
  * The step's environment: crew's own minus `dropEnv` and every way to log in as you that is no secret by name (`isLoginAccess`, #209: the ssh agent,
  * askpass and credential helpers; every engine's steps come through here), with no git credential helper or prompt (`NO_GIT_LOGIN`, #211), plus CREW_ROLE. A step that drops tokens also gets no GitHub login.
- * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE, CREW_SANDBOX/CREW_SANDBOX_ROOT and CREW_JEV_CHANNEL/CREW_JEV_TOKEN (the Claude Code engine's Jev broker, #205) come only from the job,
+ * CREW_ALLOWED_COMMANDS, CREW_GRANTED_COMMANDS, CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE, CREW_GATE_LOG (the job's log in the crew home, `gateLogPath`), CREW_SANDBOX/CREW_SANDBOX_ROOT and CREW_JEV_CHANNEL/CREW_JEV_TOKEN (the Claude Code engine's Jev broker, #205) come only from the job,
  * never from crew's own environment (a value in your shell would reach every step). A step with repo scripts (#176, `scriptShell`) gets
  * npm_config_script_shell set to npm's default shell (`npmScriptShell`), so no `.npmrc`, the worktree's or yours, can point `npm run` at another
  * program. The durable engine uses it too, for its commands (#206). A `.npmrc` `node-options` can still run worker code (the trust of #69).
@@ -283,6 +288,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
+		...(req.gateLog ? { CREW_GATE_LOG: req.gateLog } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 		...(req.scriptShell ? { npm_config_script_shell: npmScriptShell(platform, comSpec) } : {}),
 	};

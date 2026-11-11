@@ -1,4 +1,4 @@
-import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
+import { MAX_ASK_CHARS, Refusals, splitRule } from "./engines/durable-gate.ts";
 import type { StepError } from "./engine.ts";
 import { Markers, type MarkerExpect } from "./pi-markers.ts";
 import type { StepResult } from "./types.ts";
@@ -57,6 +57,10 @@ export class PiJsonCollector {
 	/** Set once a tool call or a late marker made the run refused: the engine stops the step at once, before the stream ends. */
 	get refused(): string | undefined {
 		return this.violation;
+	}
+	/** Whether the one gate marker says schema 3 or later: that gate (northernaut-pi c189c06) writes the step's commands to CREW_GATE_LOG. */
+	get gateLogs(): boolean {
+		return this.markers.gateWritesLog;
 	}
 	/** Whether the stream carried a gate marker (an older gate sends none). */
 	get gateMarked(): boolean {
@@ -156,7 +160,7 @@ export class PiJsonCollector {
 		const open = this.commands.get(id);
 		this.commands.delete(id);
 		const reason = textOf(ev.result?.content);
-		if (ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(reason)) this.refusals.add(String(ev.toolName), reason, open?.command, open?.tooLong);
+		if (ev.isError && ev.durationMs === undefined && GATE_BLOCK.test(splitRule(reason).note)) this.refusals.add(String(ev.toolName), reason, open?.command, open?.tooLong);
 	}
 
 	result(): StepResult {
@@ -173,7 +177,7 @@ export class PiJsonCollector {
 		}
 		const text = textOf(last.content);
 		if (!text.trim()) throw new Error("pi's final message has no text");
-		return { text, cost: this.cost, toolCalls: this.toolCalls, ...this.refusals.result() };
+		return { text, cost: this.cost, toolCalls: this.toolCalls, ...(this.gateLogs ? { gateLog: true as const } : {}), ...this.refusals.result() };
 	}
 }
 

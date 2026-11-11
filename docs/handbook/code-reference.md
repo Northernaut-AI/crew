@@ -33,7 +33,7 @@ src/
   engine.ts         runs Pi
   pi-json.ts        reads Pi's JSON event stream (PiJsonCollector)
   pi-markers.ts     northernaut-pi's start-of-session markers and the refusals crew draws from them
-  engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
+  engines/          select.ts, durable.ts, durable-gate.ts, refusals.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats: step time and cost per role
@@ -43,6 +43,7 @@ src/
   retro-cli.ts      crew retro: its arguments, the issue text and the filing
   log-cli.ts        crew log: each step's output
   step-guard.ts     no person-only command inside a crew step
+  gate-log.ts       the gate's rule ids and CREW_GATE_LOG: the suffix, the job's log path, reading it
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
   job-events.ts     each stop for a person and each person's answer, on the job (#177)
   bench.ts          crew bench: past jobs again in scratch worktrees (#178)
@@ -236,7 +237,7 @@ A crew step may not run a command that acts for a person (#78, ADR 0025). Tier 2
 
 | Name | Purpose |
 | --- | --- |
-| `STEP_VARS` | The variables crew sets on every step (`stepEnv` uses the same list). Any of them, even empty, marks a step. |
+| `STEP_VARS` | The variables crew sets on every step (`CREW_GATE_LOG` among them) (`stepEnv` uses the same list). Any of them, even empty, marks a step. |
 | `StepProbe`, `realProbe` | What the check reads about its process: a step above it. Tests inject their own. |
 | `stepAncestor` | Linux: walks `/proc` up to init, for a process whose start environment has `CREW_ROLE`. Unknown on macOS and Windows. |
 | `refusedInStep` | Refuses `PERSON_ONLY` and `issues --file` when a step variable is set, even empty; and `crew bench` and `crew precedents --remove` also when a step is above (Linux). |
@@ -419,11 +420,36 @@ A local job keeps up with its base branch (#131). See [When the base branch move
 | `afterSyncStop` | `crew approve` of a conflict stop: a worker round resolves it, or the review of a merge you made by hand. |
 | `conflictFixMerge` | `crew approve` of a conflict fix (#164), after crew commits your hand edits and before it takes a parked step's grant: finds its merge commit again (`firstMerge`) and saves it for the reviewer's `git show --remerge-diff`, also after a round that stopped and you resolved by hand. With no merge commit (aborted, not committed, or rebased or squashed away), the job stays at `needs_human` with a note. |
 
+## src/gate-log.ts
+
+The permission gate's rule ids and log (northernaut-pi c189c06, ADR 0008 phase 2a and decision 7). Imports nothing of crew's own but types. `splitRule` (the ` [rule <id>]` suffix) is in `src/engines/refusals.ts`.
+
+| Name | Purpose |
+| --- | --- |
+| `gateLogPath` | `<crew home>/jobs/<job id>/gate.log`, the job's `CREW_GATE_LOG`. |
+| `prepareGateLog` | Creates the folder and an empty file before a Pi step (mode 0600), so a missing log afterwards is unknown and an empty one is a step with no shell command. False when it cannot: the step then runs without the variable. |
+| `GATE_LOG_CAP` | 1 MiB, where the gate stops writing. A log within 4 KiB of it may have lost lines, so its counts are unknown. |
+| `RuleCounts`, `GateCounts`, `ruleCommands`, `ruleParkRate`, `addCounts` | Per rule: `allow`, `judgeAllow`, `judgeAsk`, `refuse`; a job's `commands` and `byRule`; the commands of a rule, the share of them refused or asked, and the sum of two counts. |
+| `readGateLog` | A log's counts, or undefined (unknown, never zero): no file, a size near the cap, a cut-off or broken line, a decision or rule id the gate does not write. An empty file is 0 commands. |
+| `jobGateCounts` | A job's counts, unknown too when a finished step has no `gateLog` (its gate marker did not say schema 3 or later, or another engine ran it) or the job id is no job id. |
+
+## src/engines/refusals.ts
+
+Moved from `src/engines/durable-gate.ts`, which re-exports every name here. Imports only types, because the Claude Code hook's copy of `durable-gate.ts` imports it: `GATE_FILES` copies it into the step's folder.
+
+| Name | Purpose |
+| --- | --- |
+| `splitRule` | A gate refusal note without its ` [rule <id>]` suffix, and the rule id. Only the end of the note counts, so a command that holds the text in the middle names no rule. No suffix (an older gate, crew's own copy of the rules): no rule, the note as it was. |
+| `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). It reads the note without the rule suffix. |
+| `Refusals` | What the gate refused in one step, for both engines: the blocked commands (one line, 120 characters), the Tier 2 paths, the grantable and the ungrantable Jev asks (#101), what touched crew's own state, and `refusalRules`: the gate's rule id of each kept line, path and ask (at most 60), from the ` [rule <id>]` suffix. |
+| `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101), with the gate's `rule` when the note carried one; an ask can be granted when it is the gate's Jev reason and no `why` applies. |
+| `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
+
 ## src/store.ts
 
 | Name | Purpose |
 | --- | --- |
-| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job. |
+| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job and its gate log folder (`jobs/<id>/`). |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
 | `holdsIssue` | A job that still holds a board or CI issue (it did not give it back): never deleted, so the issue is not started twice. |
 | `givesBack` | A job gives its issue back when it is `cancelled`, or when a person accepted its proposal (`proposalUrl`, #137). `src/panel/ui/render.js` has the same rule. |
@@ -481,7 +507,7 @@ Reads Pi's JSON event stream (moved from `src/engine.ts`, which re-exports `PiJs
 | `PiJsonCollector` | Reads Pi's event stream line by line (with a `MarkerExpect` it also reads northernaut-pi's markers: `markerProblem`, `refused`, `gateMarked`; ADR 0008). `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
-| `GATE_BLOCK` | How crew recognizes a gate refusal. What it keeps of one is `Refusals` in `src/engines/durable-gate.ts`. |
+| `GATE_BLOCK` | How crew recognizes a gate refusal, tested on the note without its ` [rule <id>]` suffix. What it keeps of one is `Refusals` in `src/engines/refusals.ts`. `PiJsonCollector.gateLogs` and the result's `gateLog`: the one gate marker says schema 3 or later, so the gate wrote this step's commands to the job's gate log. |
 
 ## src/pi-markers.ts
 
@@ -492,7 +518,8 @@ The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). 
 | `SANDBOX_MARKER`, `GATE_MARKER` | The custom types `northernaut.sandbox-bash` and `northernaut.gate`. |
 | `RESTRICTING_VARS`, `ADVISORY_VARS` | `RESTRICTING_VARS`: the variables crew sends whose silent loss would loosen a step, which the gate must echo with the count crew sent or the step is refused. Empty until phase 2 sends `CREW_COMMAND_RULES`. `ADVISORY_VARS` (`CREW_TIER2_EXCLUDE`): a gate that drops them only asks more, so a missing or silent gate marker is warned about once and the step runs (`PiJsonCollector.gateAdvice`, `warnOnce`). |
 | `MarkerExpect`, `restrictingSent` | What a step needs from the markers (a sandbox marker; the restricting variables and their counts), and the counts read from the step's environment. |
-| `Markers` | The markers of one run. `problem` gives the reason a run is refused, or undefined: for a sandboxed step exactly one sandbox marker with `active: true` before the first assistant `message_start` or tool call (`Markers.checkpoint`; none, two, `active: false` with its reason, or one that comes after the first tool each refuse); for a sandboxed step whose `--tools` has no `bash` (`MarkerExpect.noBash`) exactly one marker with `reason: "no-bash-tool"` and not `active: true` instead, since bash cannot run at all; for each restricting variable crew sent, one gate marker without `error` that echoes it (`set`, `sent` and `accepted` equal to the count) or "the installed gate does not report <field>". |
+| `GATE_LOG_SCHEMA` | 3: the first `GATE_RULES_SCHEMA` whose gate writes `CREW_GATE_LOG` and ends refusals with a rule id (northernaut-pi c189c06). The marker's new fields (`list`, `run`, `listLive`, `exposes`, `runsCode`, `rows`, `outside`, `off`) are not read: crew sends no `CREW_COMMAND_RULES` until 2b. |
+| `Markers` | The markers of one run. `gateWritesLog`: exactly one marker, not failed, with a numeric `schema` of `GATE_LOG_SCHEMA` or more. `problem` gives the reason a run is refused, or undefined: for a sandboxed step exactly one sandbox marker with `active: true` before the first assistant `message_start` or tool call (`Markers.checkpoint`; none, two, `active: false` with its reason, or one that comes after the first tool each refuse); for a sandboxed step whose `--tools` has no `bash` (`MarkerExpect.noBash`) exactly one marker with `reason: "no-bash-tool"` and not `active: true` instead, since bash cannot run at all; for each restricting variable crew sent, one gate marker without `error` that echoes it (`set`, `sent` and `accepted` equal to the count) or "the installed gate does not report <field>". |
 | `warnNoGateMarker`, `warnOnce` | Once for the process for each text: an older gate sent no gate marker; the step runs. |
 
 ## src/engines/select.ts
@@ -523,7 +550,7 @@ The Claude Code engine (#172, #195, ADR 0021), opt-in with `engine: "claude"`, `
 | --- | --- |
 | `defaultClaudeCommand` | The Claude Code command when `CREW_CLAUDE` is not set: `claude`; on Windows the first `claude.exe` (native installer) or `claude.cmd` (npm's shim) on `PATH`, since spawn does not try `PATHEXT`; neither found: `claude.exe`. |
 | `UNCHECKED` | What a Claude Code step cut off after its session started says (a timeout, a kill, Claude Code exiting with no result, or an attempt crew never saw end, marked by `attempt-open` in the step's folder: refused as `crashedAttempt`, and `runWithFallback` runs the step again at once, with a call in the summary): the words of `LIVE_CHECK_FAILED`, so the job keeps no proof of the gate (fix-INT1). |
-| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `defaultClaudeCommand`; a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate, your allowlisted skills' folders that `allowedSkills` refuses, a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `claude-read.ts`, `durable-gate.ts`, `env-readers.ts`, `gate-probes.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`, and the copies of your allowlisted skills, `copyAllowedSkills`; the folder is deleted when the step ends), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. Before the spawn it starts the step's Jev broker (`stepBroker`, #205) and gives the hook `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`; it stops the broker after the step. With no Jev it adds `withJevNote`'s line. `jev`: tests give a fake. |
+| `ClaudeEngine` | Runs one `anthropic/*` step as a `claude -p` process (`CREW_CLAUDE`, else `defaultClaudeCommand`; a `.cmd` through `cmd.exe /d /s /c`), the prompt on stdin. Refuses a sandbox step, a step with no budget or none left, skills that could run code past the gate, your allowlisted skills' folders that `allowedSkills` refuses, a step with no login where it can see one (`hasClaudeLogin`; `ANTHROPIC_API_KEY` counts). At each attempt it writes the step's folder, `<CREW_HOME>/claude-steps/<session>/`, fresh: the gate's snapshot in `gate/` (the hook, `claude-gate.ts`, `claude-read.ts`, `durable-gate.ts`, `env-readers.ts`, `gate-probes.ts`, `refusals.ts` and northernaut-pi's `gate-rules.ts`, checked with `loadGateRules`, and a `package.json` that makes them modules), `settings.json`, `mcp.json` (no servers), the skills plugin `crew-roles-plugin/` (northernaut-pi's `skills/` without `release`, or the step's `skillsDir`, and the copies of your allowlisted skills, `copyAllowedSkills`; the folder is deleted when the step ends), `system.md` and an empty `gate-log.jsonl`. The `session` marker is written when the stream's `init` event arrives. A resume with no marker (the cut-off attempt never reached `init`) starts again with `--session-id` and the step's whole prompt (`startPrompt`); if Claude Code says that session is already in use, it runs once more as `--resume`. A timeout, a reject or a stop of the collector kills the process tree (`killTree`). A step with no result has an unknown spend: it counts its whole budget (`budgetUsd`, the cap Claude Code was held to), so repeated resumes cannot spend more than is left. One that ended before the stream's `init` event (an exit, an abort, the in-use refusal), or a `claude` that does not start, reached no model and counts nothing. `configDir` is `<CREW_HOME>/claude`. Before the spawn it starts the step's Jev broker (`stepBroker`, #205) and gives the hook `CREW_JEV_CHANNEL` and `CREW_JEV_TOKEN`; it stops the broker after the step. With no Jev it adds `withJevNote`'s line. `jev`: tests give a fake. |
 | `RouterEngine` | `CREW_ENGINE=claude`: `anthropic/*` steps to `ClaudeEngine`, every other model to `PiEngine`. `holdsBudget` is true for `anthropic/*` (#200). No sandbox (`sandbox` false). Both engines ask Jev (#205). |
 | `claudeArgs` | The arguments: `-p --verbose --output-format stream-json --include-hook-events`, `--model` and `--effort`, `--restricted --permission-mode dontAsk --permission-prompts none --no-chrome --strict-mcp-config --mcp-config`, `--tools`, `--settings`, `--plugin-dir` (crew's plugin only; no `--add-dir`, #195), `--append-system-prompt-file`, `--exclude-dynamic-system-prompt-sections`, `--max-budget-usd` (rounded down to the cent; under $0.01 or no number refuses), and `--session-id` or `--resume`. Path values pass `SAFE_PATH`, the rest `SAFE_ARG`. |
 | `claudeModel`, `claudeTools`, `CLAUDE_TOOLS` | `anthropic/<model>[:<level>]` as `--model` and `--effort` (`:off` and `:minimal` are refused), and crew's tools as Claude Code's (`read` is `Read,Glob,Grep`; `grep` `Grep`; `find` and `ls` `Glob`; `bash`, `edit`, `write`), plus `Skill`. Arc's MCP tools are left out; any other name is refused. |
@@ -535,7 +562,7 @@ The Claude Code engine (#172, #195, ADR 0021), opt-in with `engine: "claude"`, `
 
 ## src/engines/claude-gate.ts
 
-Crew's gate for one Claude Code tool call. It imports only `node:` modules, `claude-read.ts` (the `Read`, `Glob` and `Grep` checks: `readToolDecision`, with `realOf` and `globMatches`) and `durable-gate.ts` (which imports `env-readers.ts` and `gate-probes.ts`), so the step's snapshot runs from the crew home (a fence test checks it).
+Crew's gate for one Claude Code tool call. It imports only `node:` modules, `claude-read.ts` (the `Read`, `Glob` and `Grep` checks: `readToolDecision`, with `realOf` and `globMatches`) and `durable-gate.ts` (which imports `env-readers.ts`, `gate-probes.ts` and `refusals.ts`), so the step's snapshot runs from the crew home (a fence test checks it).
 
 | Name | Purpose |
 | --- | --- |
@@ -597,16 +624,13 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 | `missingGateRules` | What a loaded gate-rules module lacks of the ab2a368 contract (`GATE_RULE_NAMES` and `FS_BUDGET`). `DurableEngine` and the panel's health check use it. |
 | `loadGateRules` | Imports a northernaut-pi `extensions/lib/gate-rules.ts` and checks it with `missingGateRules`; throws when the file is missing or lacks a rule. `DurableEngine` and `repoCommandsAt` (#176) use it. Moved here from `src/engines/durable.ts`. |
 | `gateDecision` | Runs the rules on one tool call (with the caller's resolver `fsr` when it passes one, else a new one), in the Pi gate's order for a crew role: crew's state by resolved path (`crewStateHit`) for every tool; then outbound, dangerous, read-only, outside and Tier 2 paths (`outsidePathsInCommand`, with the added globs), an exact grant and the allowed list (a home credential file, `homeCredentialPaths`, joins the Tier 2 refusal, 3d637f0); for `read`, `grep`, `find` and `ls` the gate's `toolReadsCredential` with `crew` (`Credential file`; rules without it refuse these tools as `Gate rules too old for read tools`, fails closed); then a file change's Tier 2 path. Returns the reason if the gate blocks it. An error in the rules blocks the call. |
-| `tier2Refused` | The path in the gate's Tier 2 refusal, so crew can stop the round (#99). |
-| `Refusals` | What the gate refused in one step, for both engines: the blocked commands (one line, 120 characters), the Tier 2 paths, the grantable and the ungrantable Jev asks, the crew-state refusals, and `otherRefusals`: how many refusals are no whole ask (another reason, no command, ungrantable, past `MAX_ASKS`; #221). |
-| `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS` | A refused Jev ask (#101): only the gate's Jev reasons (`Unchecked command`, `Unchecked command (Jev unavailable)`, `Jev: possibly destructive (N%)`). The raw command, trimmed, at most 2000 characters, at most 10 for each step. `why` says when no grant can allow it: too long, or a hidden character ("one word" and "ends with an option" only in job files saved before #158). `grantableAsk` is one with no `why`. |
 | `JEV_THRESHOLD`, `JEV_MAX_CHARS` | The Pi gate's Jev threshold (0.3) and how much of a command Jev gets (4000 characters), #205. |
-| `needsJev` | Whether a refusal is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules without the gate's step 6 send nothing to Jev (fails closed). Also refused before Jev: what the gate's step 6 finds in the step's folder (`readsEnvironFiles`). |
+| `tier2Refused`, `Refusals`, `jevAsk`, `grantableAsk`, `MAX_ASKS`, `MAX_ASK_CHARS`, `shownCommand` | Moved to `src/engines/refusals.ts`; this file re-exports them. |
+| `needsJev` | Whether a refusal (with or without the gate's ` [rule <id>]` suffix, which it strips first) is the gate's `Unchecked command` for that same command: the one case the Pi gate asks Jev about, after every other rule. Never for a command that `readsEnv`, or that the loaded rules' `readsEnvironment` (northernaut-pi bfd6f12, crew's reader ported) calls a reader: either one refuses. Older rules without the gate's step 6 send nothing to Jev (fails closed). Also refused before Jev: what the gate's step 6 finds in the step's folder (`readsEnvironFiles`). |
 | `refusedBeforeGrants` | The gate's step 5 (59840fb): a link to an environment file, a reader's file operand that is a link crew cannot clear, a recursive read from `/` or `/proc`, or `printsEnvironment`; from 6438b4f also a recursive read that reaches a credential file in the project (`recursiveCredentialRead`); from 3d637f0 git output that may print a tracked one (after a `cd`, `changesFolder`: no pathspec counts), and a remote URL listing or git config read whose URL holds a token (`printsRemoteUrl`, `gitConfigReads`). `gateDecision` refuses these before the exact grants, as the gate does; with rules that have no step 5, false. `gateDecision` also adds `readerLinkHits` (a reader's credential file, or a link out of the project or to Tier 2) to the Tier 2 refusal. |
 | `readsEnvironFiles`, `JevRules` | Also `printsEnvironment` and a reader's `readerLinkHits` from 59840fb, `recursiveCredentialRead` from 6438b4f, and the step 5 checks of 3d637f0 with `homeCredentialPaths`; rules without them: true. The Pi gate's step 6 with the file system in view (northernaut-pi 3edf66f): a word that leads to an environment file through a link (a dangling link and a `..` after a link too, `environFileLink`), or a recursive read from `/`, `/proc` or below (`recursiveEnvironReader`), in the step's folder with one resolver. Rules without these functions, or a check that throws: refused before Jev (fails closed). `JevRules`: the rules `needsJev` reads. |
 | `jevProbability` | Jev's answer as a number from 0 to 1, else undefined (NaN too): no answer. |
 | `jevDecision` | The Pi gate's answer from Jev's rating: below `JEV_THRESHOLD` none; at or above `Jev: possibly destructive (N%)`; with no rating `Unchecked command (Jev unavailable)`. |
-| `shownCommand` | A command as a person reads it: a backslash as `\\`, newline, tab and carriage return as `\n`, `\t` and `\r`, anything else outside printable ASCII as `\u{hex}`. |
 
 ## src/engines/gate-probes.ts
 
@@ -838,8 +862,9 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `DEFAULT_METRICS_DAYS`, `MAX_METRICS_DAYS` | The window: 30 days by default, at most 3650. |
 | `Tally`, `JobMetrics`, `MetricsTotals`, `Metrics` | Types. A field that is absent is unknown, never 0. |
 | `revertedJobs` | Jobs with a `reverted` outcome in `decisions.jsonl`. A broken line is skipped. |
-| `jobMetrics` | One job: touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew, left open by auto merge (and of those, the PRs that change CI), and reverted (`job.autoMerge`, #116, #189), cost. |
-| `totals` | The totals of some jobs, with touches per known job, park rate, rounds per job and cost per merged PR. |
+| `gateLines` | The gate lines of `crew stats` for one total: commands, allowed, judged, asked, refused and each rule's park rate; unknown jobs are counted as unknown. |
+| `jobMetrics` | One job (with its gate counts when known, `gate`): touches by cause, park, round limit, rounds, automatic answers and judge grants (worked, failed, open), pushed, merged by crew, left open by auto merge (and of those, the PRs that change CI), and reverted (`job.autoMerge`, #116, #189), cost. |
+| `totals` | The totals of some jobs (the sum of the known gate counts, `gate`, and how many jobs know them, `gateKnown`), with touches per known job, park rate, rounds per job and cost per merged PR. |
 | `outcomeMetrics` | The jobs created in the last `days`, of all folders or one (its main checkout, by its real path and `folderKey`), with a total per folder. |
 | `totalsLines`, `formatMetrics` | What `crew stats` prints. |
 
@@ -1120,7 +1145,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
-| `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). `Engine.holdsBudget(model)`: the engine holds that step to `budgetUsd`, so crew reserves it against the spending cap (#200). |
+| `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). `Engine.holdsBudget(model)`: the engine holds that step to `budgetUsd`, so crew reserves it against the spending cap (#200). `StepRequest.gateLog`: the job's gate log path (`CREW_GATE_LOG`; `stepEnv` sets it). `StepResult.refusalRules` and `gateLog`: the rule id of each refusal by its text, and the gate marker's schema 3 or later; `recordStep` keeps them on the step (`Step.refusalRules`, `Step.gateLog`), and a `CommandAsk` has its own `rule`. |
 | `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
@@ -2059,7 +2084,8 @@ npm run typecheck
 | `tests/sandbox.test.ts`, `tests/sandbox.integration.test.ts` | The Docker sandbox |
 | `tests/durable-engine.test.ts`, `tests/durable-gate.test.ts`, `tests/engine-select.test.ts` | `DurableEngine`, its gate, and `CREW_ENGINE` |
 | `tests/claude-gate.test.ts`, `tests/claude-engine.test.ts`, `tests/fake-claude.ts` | The Claude Code engine (#172): the tool map and the hook as a process, the fence on its imports; the argv, settings, snapshot, sessions, errors, coverage check, kill, env and router, against a fake `claude` that replays `tests/fixtures/claude-2.1.319-step.jsonl` (hand-made from the shapes of the phase 0 runs) and runs the hook; and the flag contract with an installed `claude --help` (required in CI, which installs the pinned Claude Code, #202). |
-| `tests/e2e.test.ts` | Real Pi runs |
+| `tests/e2e.test.ts` | Real Pi runs (the gate marker; the gate log with a rule id per command and the job's counts) |
+| `tests/gate-log.test.ts` | The ` [rule <id>]` suffix with notes of the pinned gate, `CREW_GATE_LOG` per job, reading the log (unknown, never zero), and the gate counts in `crew stats` and the panel |
 | `tests/stats.test.ts` | `crew stats` |
 | `tests/metrics.test.ts` | Person touches by cause, unknown for old jobs, the window and folder filters, `crew stats --json`, the Outcomes card (#177) |
 | `tests/combined.test.ts` | The interactions of the combined branch (ADR 0024's last update): the proof of the gate on each engine, the live check's refusals, the panel's default skips, person-only commands in Pi and Claude Code steps, the service worker's shell |
