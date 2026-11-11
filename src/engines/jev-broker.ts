@@ -1,7 +1,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { posix } from "node:path";
+import { join, posix } from "node:path";
 import { JEV_MAX_CHARS } from "./durable-gate.ts";
 import { jevMac } from "./claude-gate.ts";
 import { askJev, type Classify, type JevAccess, JEV_TIMEOUT_MS } from "./jev.ts";
@@ -18,7 +19,8 @@ export const MAX_JEV_REQUEST = 32 * 1024;
 
 /**
  * The channel's path: on Windows a named pipe (`\\.\pipe\crew-jev-<id>`); elsewhere a socket in the step's folder, or in the temp
- * folder, or in `/tmp`, the first whose path fits a socket (about 104 bytes on macOS, where `$TMPDIR` is already long).
+ * folder, or in `/tmp`, the first whose path fits a socket (about 104 bytes on macOS, where `$TMPDIR` is already long). A socket named
+ * `crew-jev-*` is in a shared folder: `startJevBroker` puts it in a private one (#279).
  */
 export function jevChannelPath(dir: string, platform: NodeJS.Platform = process.platform, id = randomBytes(8).toString("hex"), temp = tmpdir()): string {
 	if (platform === "win32") return `\\\\.\\pipe\\crew-jev-${id}`;
@@ -53,8 +55,15 @@ export const JEV_CONNECTION_MS = 30_000;
  * its whole `timeoutMs` (JEV_TIMEOUT_MS, as in the durable engine and the Pi gate) from when the request is sent to it, not from the accept.
  * An answer to a request with a nonce carries `mac` (`jevMac`), so the hook knows it came from this broker.
  */
-export function startJevBroker(dir: string, classify: Classify, o: { channel?: string; timeoutMs?: number; acceptMs?: number } = {}): Promise<JevBroker> {
-	const channel = o.channel ?? jevChannelPath(dir);
+export async function startJevBroker(dir: string, classify: Classify, o: { channel?: string; timeoutMs?: number; acceptMs?: number } = {}): Promise<JevBroker> {
+	let channel = o.channel ?? jevChannelPath(dir);
+	// A shared folder (the temp folder, /tmp): another local user could pre-create or connect to a socket there, so it gets a folder of its own, mode 0700 (#279, #269).
+	let privateDir: string | undefined;
+	if (!o.channel && process.platform !== "win32" && posix.basename(channel).startsWith("crew-jev-")) {
+		privateDir = await mkdtemp(join(posix.dirname(channel), "crew-jev-"));
+		channel = join(privateDir, "jev.sock");
+	}
+	const dropPrivateDir = () => (privateDir ? rm(privateDir, { recursive: true, force: true }) : Promise.resolve());
 	const token = randomBytes(32).toString("hex");
 	const want = Buffer.from(token);
 	const timeoutMs = o.timeoutMs ?? JEV_TIMEOUT_MS;
@@ -111,12 +120,12 @@ export function startJevBroker(dir: string, classify: Classify, o: { channel?: s
 	});
 	server.maxConnections = JEV_CONNECTIONS;
 	return new Promise((resolve, reject) => {
-		server.once("error", reject);
+		server.once("error", (e) => void dropPrivateDir().then(() => reject(e)));
 		server.listen(channel, () => {
-			server.off("error", reject);
+			server.removeAllListeners("error");
 			server.on("error", () => undefined); // after it listens: a failed connection is that hook's "Jev unavailable", never crew's crash
 			const close = () => new Promise<void>((done) => {
-				server.close(() => done());
+				server.close(() => void dropPrivateDir().then(done));
 				for (const s of open) s.destroy();
 			});
 			resolve({ channel, token, requests: () => requests, close });
