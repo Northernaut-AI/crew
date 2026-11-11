@@ -56,8 +56,11 @@ const SECRET = "<secret>";
 /** A host name ends in one of these; `a.ts` and `retro.test.ts` are files. shortcut: a host under another ending (`.example`) stays, add it when seen. */
 const HOST_ENDING = "com|net|org|io|dev|co|ai|app|cloud|edu|gov|mil|int|local|internal|corp|lan|intranet|home|private";
 const HOST = new RegExp(`\\b(?:[a-z0-9-]+\\.)+(?:${HOST_ENDING})\\b`, "gi");
-/** Database clients whose `-p<secret>` (no space) is a password. `psql -p5432` is a port and goes too: over-scrubbing a number is harmless. */
+/** Database clients whose `-p<secret>`, `-p 'a b'` or `-p secret` is a password (sqlcmd's `-P`, as the pattern ignores case). `psql -p5432` is a port and goes too: over-scrubbing a number is harmless. */
 const DB_CLIENT = "mysql\\w*|mariadb\\w*|psql|pg_\\w+|mongo\\w*|redis-cli|sqlcmd";
+const QUOTED = "'[^'\\n]*'|\"[^\"\\n]*\"";
+const DB_PASSWORD = new RegExp(`(\\b(?:${DB_CLIENT})\\b[^\\n]*?\\s)-p(?:${QUOTED}|\\S+|\\s+(?:${QUOTED}|(?!-)\\S+))`, "gi");
+const REDIS_PASSWORD = new RegExp(`(\\bredis-cli\\b[^\\n]*?\\s)-a\\s+(?:${QUOTED}|(?!-)\\S+)`, "gi");
 const LONG_TOKEN = "(?<![\\w\\-+/=.])(?=[\\w\\-+/=.]*\\d)(?=[\\w\\-+/=.]*[A-Za-z])[\\w\\-+/=.]{20,}";
 const URL_OR_TOKEN = new RegExp(`(\\bhttps?://\\S+)|${LONG_TOKEN}`, "g");
 
@@ -73,7 +76,8 @@ export function normalise(input: unknown, job: Pick<Job, "repo" | "baseRepo"> = 
 	return out
 		.replace(/\b(authorization|proxy-authorization)\s*[:=]\s*(?:(?:Basic|Bearer|Digest|Token)\s+)?\S+/gi, `$1: ${SECRET}`)
 		.replace(/\b(password|passwd|pwd|secret|token|api[_-]?key|x-api-key)\s*:\s*\S+/gi, `$1: ${SECRET}`)
-		.replace(new RegExp(`(\\b(?:${DB_CLIENT})\\b[^\\n]*?\\s)-p\\S+`, "gi"), `$1-p${SECRET}`)
+		.replace(DB_PASSWORD, `$1-p${SECRET}`)
+		.replace(REDIS_PASSWORD, `$1-a ${SECRET}`)
 		.replace(/\b([A-Za-z_]\w*)=\S+/g, `$1=${SECRET}`)
 		.replace(/(--?(?:password|passwd|pass|pwd|token|secret|api-?key|key)\s+)\S+/gi, `$1${SECRET}`)
 		.replace(/((?:^|\s)-u\s+|--user\s+)\S+/g, `$1${SECRET}`)

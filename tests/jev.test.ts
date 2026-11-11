@@ -534,7 +534,10 @@ describe("fix round 1 (#205): environment readers, limits, replies, the key cach
 	});
 
 	test("the gate rules' readsEnvironment (northernaut-pi bfd6f12) refuses with crew's readsEnv: either one keeps a command from Jev", async (t) => {
-		for (const c of ENV_READERS) assert.equal(rules.readsEnvironment(c), true, `the gate's copy knows ${c}`);
+		// northernaut-pi #86 (819a896): `env NAME=value cmd` is a wrapper that runs cmd, no environment reader; crew's readsEnv still refuses it (above).
+		const wrapped = "env FOO=1 node x.js";
+		assert.equal(rules.readsEnvironment(wrapped), false, "the gate reads `env NAME=value cmd` as cmd");
+		for (const c of ENV_READERS.filter((r) => r !== wrapped)) assert.equal(rules.readsEnvironment(c), true, `the gate's copy knows ${c}`);
 		for (const c of ["npm test", "git status", "cd venv && pytest", "go env"]) assert.equal(rules.readsEnvironment(c), false, c);
 		const onlyGate = { ...rules, readsEnvironment: (c: string) => c === "npm run show" };
 		const reason = "Unchecked command (blocked: no UI to confirm): npm run show";

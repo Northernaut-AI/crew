@@ -91,6 +91,16 @@ describe("choosing jobs and output", () => {
 		assert.deepEqual(ids({ repo: REPO }), [old.id, b.id, c.id]);
 	});
 
+	test("without --jobs the result is oldest first whatever order the files were saved and read in (#305.3)", () => {
+		const days = ["2026-03-05", "2026-03-01", "2026-03-04", "2026-03-02", "2026-03-03"];
+		const jobs = days.map((d) => job({ createdAt: `${d}T00:00:00Z` }));
+		const s = store(jobs);
+		jobs.forEach((j, i) => utimesSync(join(s.dir, `${j.id}.json`), new Date(2026, 5, 1 + i), new Date(2026, 5, 1 + i))); // newest file = the 5th saved
+		const asc = [...jobs].sort((x, y) => Date.parse(x.createdAt) - Date.parse(y.createdAt)).map((j) => j.id);
+		assert.deepEqual(readJobs(s.dir, {}).jobs.map((j) => j.id), asc);
+		assert.deepEqual(readJobs(s.dir, { jobs: 3 }).jobs.map((j) => j.id), asc.slice(2), "--jobs keeps the newest 3, oldest first");
+	});
+
 	test("the command reads --jobs and --since, and --json gives parseable output", async () => {
 		const s = store([failed("same"), failed("same"), failed("same")]);
 		const all = JSON.parse(await retroMain(["--json"], s.dir, noGh)) as { jobs: number; findings: { count: number }[] };
@@ -377,10 +387,24 @@ describe("follow-ups of #301", () => {
 			["authorization: Bearer abcdef12probe", "abcdef12probe"],
 			["Authorization: Basic dXNlcjpwcm9iZQ==", "dXNlcjpw"],
 			["authorization: rawvalueprobe", "rawvalueprobe"],
+			["mysql -u root -p'hunter two' appdb", "two"],
+			["mysql -u root -p\"hunter two\" appdb", "two"],
+			["mysql -u root -p hunter2probe appdb", "hunter2probe"],
+			["psql -h db -U bob -p hunter2probe", "hunter2probe"],
+			["mysql -p 'hunter two' appdb", "two"],
+			["sqlcmd -S db -U sa -P hunter2probe", "hunter2probe"],
+			["redis-cli -h cache -a hunter2probe ping", "hunter2probe"],
+			["redis-cli -a 'hunter two' ping", "two"],
 		];
 		for (const [input, gone] of probes) assert.ok(!normalise(input).includes(gone), `${gone} survived: ${normalise(input)}`);
 		assert.equal(normalise("mysql -u root -phunter2probe appdb"), "mysql -u <secret> -p<secret> appdb");
 		assert.equal(normalise("grep -p foo file"), "grep -p foo file", "-p after another command stays");
+		assert.equal(normalise("mysql -u root -p'hunter two' appdb"), "mysql -u <secret> -p<secret> appdb", "a quoted password goes whole (#305.4)");
+		assert.equal(normalise("mysql -u root -p hunter2probe appdb"), "mysql -u <secret> -p<secret> appdb");
+		assert.equal(normalise("sqlcmd -S db -P hunter2probe"), "sqlcmd -S db -p<secret>");
+		assert.equal(normalise("redis-cli -a hunter2probe ping"), "redis-cli -a <secret> ping");
+		assert.equal(normalise("mysql -p -u root"), "mysql -p -u <secret>", "a bare -p takes no option as its password");
+		assert.equal(normalise("grep -a foo file"), "grep -a foo file", "-a after another command stays");
 	});
 
 	test("4: a URL is not cut by the long-token rule; a token in its path or query still goes; a host outside the list stays as it was", () => {

@@ -76,7 +76,7 @@ export function appendSpent(home: string, folder: string, cost: number, now = ne
 }
 
 const CHAT_LOCK = "chat";
-export const CHAT_BUSY = "a chat is already answering, try again when it ends";
+export const CHAT_BUSY = "a chat is already answering, try again in a minute (a crashed chat's lock goes stale after about 30 s)";
 const answering = new Set<string>();
 
 /**
