@@ -27,6 +27,8 @@ import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
 import { chatMain } from "./chat-cli.ts";
 import { improveMain } from "./improve-cli.ts";
+import { logMain } from "./log-cli.ts";
+import { retroMain } from "./retro-cli.ts";
 import { APPROVALS, type Approvals } from "./owner-rules.ts";
 import { issuesLine } from "./issues.ts";
 import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
@@ -37,8 +39,8 @@ import { DELETABLE, holdsIssue, Store } from "./store.ts";
 import type { Job } from "./types.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
-export { approveArgs, need, positional, prArgs, rejectArgs } from "./cli-args.ts";
-import { approveArgs, need, positional, prArgs, rejectArgs } from "./cli-args.ts";
+export { approveArgs, need, positional, prArgs, printable, rejectArgs } from "./cli-args.ts";
+import { approveArgs, need, positional, prArgs, printable, rejectArgs } from "./cli-args.ts";
 
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
@@ -76,6 +78,8 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
   crew chat <job> [--] "<question>" | crew chat --repo <path> [--] "<question>"   one read-only answer about a job or a folder, saved in its chat; costs a few cents, counted toward the spending cap
+  crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <n,m> --repo <folder> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
+                                      --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
@@ -119,7 +123,7 @@ function summary(job: Job): string {
 		...shownAnswers(job).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
 		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
 		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
-		...(job.autoMerge?.result ? [`  auto merge: ${job.autoMerge.result}`] : []),
+		...(job.autoMerge?.result ? [`  auto merge: ${printable(job.autoMerge.result)}`] : []),
 		...(issues ? [`  ${issues}`] : []),
 		...(next ? [`  next: ${next.replaceAll("<job>", job.id)}`] : []),
 	];
@@ -129,6 +133,8 @@ function summary(job: Job): string {
 const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine", "--approvals"];
 const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--skip-merge-approval", "--no-skip-merge-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements"];
 
+/** A triaged job is an issue job to auto merge, which refuses an issue job (other people write issues): the two options cannot be asked together (#279). */
+const SKIP_MERGE_TRIAGE = "--skip-merge-approval cannot go with the duplicate check (--triage, or Check for duplicates in Settings): the check makes this an issue job, and auto merge never merges one by itself. Use --no-triage, or merge the PR yourself";
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
 export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; engine?: SettingsEngine; approvals?: Approvals; models?: RoleModels; costCap?: number } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
@@ -155,6 +161,7 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 	const models = parseModelArgs(args);
 	const base = optionValue(args, "--base");
 	if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error("--base must be a branch name");
+	if (skipMergeApproval && triage) throw new Error(SKIP_MERGE_TRIAGE);
 	const engine = optionValue(args, "--engine");
 	if (engine !== undefined && !SETTINGS_ENGINES.includes(engine as SettingsEngine)) throw new Error(`--engine must be one of ${SETTINGS_ENGINES.join(", ")}`);
 	const approvals = optionValue(args, "--approvals");
@@ -253,6 +260,7 @@ async function main(argv: string[]) {
 			const kind = engine ?? engineKind(process.env, readSettings(home).engine); // as newJob picks it (#195)
 			const models = configModels(withJobModels(settingsConfigFor(home)(repo, repo), opts.models));
 			const chosen = resolveRunOptions(readSettings(home), flags, plain, jobGateProven({ engine: kind }, models, process.env, repo)); // on the job's engine (ADR 0024)
+			if (skipMergeApproval && chosen.triage) throw new Error(SKIP_MERGE_TRIAGE); // from Settings' Check for duplicates too
 			const skipsByProof = proofOnlySkips(readSettings(home), flags, plain, chosen); // proven again in the job's own tree (`afterBranch`)
 			console.log(chosen.triage ? `Checking ${repo}'s issues and PRs for the same work first ...` : `Planning in ${repo} ...`);
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");
@@ -262,7 +270,7 @@ async function main(argv: string[]) {
 			const started = await (await getCrew()).start(task, repo, { ...opts, ...chosen, ...(skipMergeApproval ? { skipMergeApproval } : {}), ...(skipsByProof.length ? { skipsByProof } : {}) });
 			console.log(summary(started));
 			const job = await driveAutoMerge(await merges(), started.id); // with autoMerge on: wait, merge, watch (#116, #189)
-			if (job.autoMerge?.result) console.log(`auto merge: ${job.autoMerge.result}`);
+			if (job.autoMerge?.result) console.log(`auto merge: ${printable(job.autoMerge.result)}`);
 			process.exitCode = exitCodeFor([job]);
 			return;
 		}
@@ -327,13 +335,10 @@ async function main(argv: string[]) {
 			process.exitCode = exitCodeFor(done);
 			return;
 		}
-		case "log": {
-			const job = store.load(need(rest[0]));
-			for (const s of job.steps.filter((s) => !rest[1] || s.role === rest[1])) {
-				console.log(`\n===== ${s.role} round ${s.round} (${s.model}${s.fallbackFrom ? `, fallback for ${s.fallbackFrom.model}` : ""}, ${s.status}, $${s.cost.toFixed(3)}) =====\n${s.output ?? s.error ?? ""}`);
-			}
-			return;
-		}
+		case "log":
+			return logMain(rest, store);
+		case "retro":
+			return void console.log(await retroMain(rest, store, new GitActions()));
 		case "improve":
 			return improveMain(rest, store, home);
 		case "chat":
@@ -383,7 +388,6 @@ async function main(argv: string[]) {
 			console.log(HELP);
 	}
 }
-
 
 /** After a person's command, never before it: one look at each open merge phase (#116), so a reject, delete or cancel always wins. */
 const afterCommand = async ([cmd, ...rest]: string[]) => (catchesUp(cmd, rest) ? catchUpAutoMerges(await mergeDeps(dirname(new Store().dir))) : undefined);

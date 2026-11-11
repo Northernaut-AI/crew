@@ -75,11 +75,12 @@ test("merge argv pins the commit and never overrides protection", () => {
 });
 
 describe("mergePr", () => {
-	const fake = (p = pr(), i = info()) => {
+	const fake = (p = pr(), i = info(), labels: string[] = []) => {
 		const calls: { cmd: string; args: string[]; cwd?: string }[] = [];
 		const exec = async (cmd: string, args: string[], o?: { cwd?: string }) => {
 			calls.push({ cmd, args, cwd: o?.cwd });
 			if (cmd === "git") return { code: 0, out: "https://github.com/o/r.git\n" };
+			if (args[0] === "pr" && args[1] === "view" && args.at(-1) === "labels") return { code: 0, out: JSON.stringify({ labels: labels.map((name) => ({ name })) }) };
 			if (args[0] === "pr" && args[1] === "view") return { code: 0, out: JSON.stringify(p) };
 			if (args[0] === "repo") return { code: 0, out: JSON.stringify(i) };
 			return { code: 0, out: "merged" };
@@ -93,6 +94,18 @@ describe("mergePr", () => {
 		await mergePr("/repo", 7, "abc1234000000000000000000000000000000000", undefined, exec, "/neutral");
 		assert.deepEqual(calls.find((c) => c.args[1] === "merge")?.args, mergeArgs(7, "o/r", "squash", "abc1234000000000000000000000000000000000"));
 		for (const c of calls.filter((x) => x.cmd === "gh")) assert.equal(c.cwd, "/neutral");
+	});
+	test("refuses a PR that got the crew:hold label after the page was drawn, and merges one with other labels (#286)", async () => {
+		const sha = "abc1234000000000000000000000000000000000";
+		const held = fake(pr(), info(), ["bug", "crew:hold"]);
+		await assert.rejects(mergePr("/repo", 7, sha, undefined, held.exec, "/neutral"), /PR #7 has the crew:hold label.*Take the label off/);
+		assert.ok(!merged(held.calls), "no merge call");
+		assert.ok(held.calls.some((c) => c.args.join(" ") === "pr view 7 -R o/r --json labels"), "one read of the labels");
+		const other = fake(pr(), info(), ["bug", "crew:hold-not"]);
+		await mergePr("/repo", 7, sha, undefined, other.exec, "/neutral");
+		assert.ok(merged(other.calls));
+		const down = async (cmd: string, args: string[]) => (args.at(-1) === "labels" ? { code: 1, out: "gh: network down" } : fake().exec(cmd, args));
+		await assert.rejects(mergePr("/repo", 7, sha, undefined, down, "/neutral"), /network down/, "labels it cannot read: no merge");
 	});
 	test("refuses when the branch moved after you looked", async () => {
 		const { calls, exec } = fake();

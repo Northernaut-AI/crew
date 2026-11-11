@@ -190,6 +190,7 @@ describe("new job notice", () => {
 		assert.equal(merge.danger, true);
 		assert.match(merge.text, /Merge approval skipped: .*no person/);
 		assert.match(merge.text, /Tier 2 change.*cost over the cap.*crew:hold/);
+		assert.match(merge.text, /does not go with Check for duplicates: crew refuses the run/, "#279");
 		assert.doesNotMatch(newJobNotice({ ci: false }).text, /Merge approval skipped/);
 		assert.doesNotMatch(newJobNotice({ ci: true, skipMergeApproval: true }).text, /Merge approval skipped/, "CI mode has no such box");
 		const js = readFileSync(new URL("../src/panel/ui/composer.js", import.meta.url), "utf8");

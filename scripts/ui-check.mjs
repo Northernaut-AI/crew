@@ -449,6 +449,29 @@ try {
 					rmSync(settingsFile, { force: true });
 				}
 			});
+			// #286: Save on the sheet with a refused path stays on Tier 2 in the entry the prompt held (no new one), and the typed path is still there.
+			await visit("settings-leave-save-refused-path", async () => {
+				try {
+					await go("jobs");
+					await go("settings/answers");
+					await page.fill("#s-summary", "30");
+					await go("settings/tier2");
+					await page.fill("#rm-add", "docs/**");
+					await page.locator('.tabs [data-tab="jobs"]').click();
+					await page.waitForSelector("dialog[open] [data-leave=save]", { timeout: 5000 });
+					const before = await page.evaluate(() => history.length);
+					await page.locator("dialog[open] [data-leave=save]").click();
+					await page.getByText(/Tap Add path/).first().waitFor({ timeout: 10_000 }); // the toast: the redraw empties the message under Save paths
+					await page.waitForFunction(() => location.hash === "#settings/tier2" && document.querySelector("#view")?.dataset.sec === "tier2" && document.querySelector("#rm-add")?.value === "docs/**", null, { timeout: 10_000 }); // the section is drawn, with the typed path back
+					await settle();
+					const after = await page.evaluate(() => ({ hash: location.hash, length: history.length, add: document.querySelector("#rm-add")?.value }));
+					if (after.hash !== "#settings/tier2" || after.add !== "docs/**") throw new Error(`after the refused save: ${JSON.stringify(after)}`);
+					if (after.length !== before) throw new Error(`the refused save added a history entry: ${before} to ${after.length}`);
+					await page.locator("#toast [data-dismiss]").click(); // an error toast stays until dismissed and would cover the next screen's controls
+				} finally {
+					rmSync(settingsFile, { force: true });
+				}
+			});
 			// #238: the actions that only redraw keep what you typed on the other sections. `redrawn` proves the page was drawn again (the old field is gone).
 			const redrawn = (name, act) =>
 				visit(name, async () => {

@@ -37,6 +37,10 @@ src/
   git-guard.ts      filter-driver pins for crew's own git commands
   stats.ts          crew stats: step time and cost per role
   stats-cli.ts      crew stats and crew bench: their arguments and output
+  retro.ts          crew retro: repeating problems across past jobs, by plain rules (#298)
+  retro-read.ts     crew retro: reads job files one by one, skips what is not a job record
+  retro-cli.ts      crew retro: its arguments, the issue text and the filing
+  log-cli.ts        crew log: each step's output
   step-guard.ts     no person-only command inside a crew step
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
   job-events.ts     each stop for a person and each person's answer, on the job (#177)
@@ -120,6 +124,7 @@ scripts/setup.sh    hooks and tests
 | `prArgs` | Reads the arguments of `crew merge`, `crew pr-ready` and `crew fix-pr`. |
 | `positional` | Returns the arguments that are not flags or flag values. |
 | `need` | Throws if the job id is missing. It, `approveArgs`, `rejectArgs`, `prArgs` and `positional` live in `src/cli-args.ts`, and `src/cli.ts` exports them too. |
+| `printable` | GitHub's text (a file name in an auto merge result) as a terminal may show it: ESC sequences (CSI, OSC) and control characters removed, tab and newline kept (#279). `crew status` and `crew run` print the result through it. |
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
 
@@ -624,7 +629,7 @@ The Claude Code step's Jev broker in crew's process (#205, ADR 0022). Only `node
 
 | Name | Purpose |
 | --- | --- |
-| `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. |
+| `jevChannelPath` | The channel: on Windows a named pipe `\\.\pipe\crew-jev-<random>`; elsewhere a Unix socket `jev-<random>.sock` in the step's folder, or in the temp folder when that path is over 100 bytes. Never a TCP port. A socket in the temp folder or `/tmp` is put by `startJevBroker` into a private `crew-jev-*` folder (mode 0700, removed on close, #279). |
 | `MAX_JEV_REQUEST` | 32 KiB: a request over this is refused. |
 | `JevBroker`, `startJevBroker` | Starts a broker: a random 32-byte token, one command per connection, `{ probability }` or `{ error }` back with a `mac` (`jevMac`), never the key. A wrong or missing token, a bad line, a missing nonce, an oversized request or a command over 4000 characters is refused, and Jev is not asked. A connection must send its request within `JEV_ACCEPT_MS` of its accept; Jev then gets its whole 5 s from when the request reaches it, after a wait for a free slot. `requests()`: the requests with the token so far. Rejects when the channel is in use. |
 | `JEV_CONNECTIONS`, `JEV_IN_FLIGHT`, `JEV_MAX_REQUESTS`, `JEV_ACCEPT_MS`, `JEV_CONNECTION_MS` | Per step: 16 open connections, 4 Jev calls at a time (the rest wait their turn, so parallel tool calls do not park for nothing), 200 requests rated (then `{ error: "limit" }`), 5 s to send a request, 30 s at most for a connection. |
@@ -695,6 +700,36 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `setCostCap` | The new cap on a job this process holds, saved. A cap sent earlier is dropped first, so it cannot undo this one. |
 | `takeCostCap` | The running loop takes a sent cap at each check, checked again; a file that is not a number fails the job. A stop and a resume take it in drop mode: a cap that no longer fits is dropped with a warning, never thrown. |
 | `withChatSpend` | The jobs plus one job-shaped record per folder chat file (`chatSpend`), so the spending cap counts a repo-level chat as it counts a job's (#265). Used by `readableJobs`, `crew stats` and the panel's summary. |
+
+## src/retro.ts
+
+| Name | Purpose |
+| --- | --- |
+| `Signal`, `RetroFinding`, `RetroOptions` | Types. A finding has an id (8 hex characters of its signal and text), the kind, the normalised text, the count, severity and score, the job ids, the first and last date, and a next step. |
+| `REPEAT`, `MANY_ROUNDS` | A problem needs `REPEAT` (2) jobs; a role with `MANY_ROUNDS` (3) steps in a job counts as many rounds. |
+| `normalise` | Removes secrets, job ids, paths, hashes and numbers from a text, so two jobs with the same problem give the same text. The only job text that can leave the machine. |
+| `commandName` | The first word of a command (after env assignments and wrappers), so a gate signal never holds arguments. |
+| `retro` | The repeating problems of these jobs, ranked by jobs times severity. No model, no file or network access. |
+| `formatRetro` | The list `crew retro` prints. |
+
+## src/retro-read.ts
+
+| Name | Purpose |
+| --- | --- |
+| `readJobs` | The jobs `--since`, `--jobs` and `--repo` select, newest file first, one file at a time, and the count of skipped files (not JSON, empty, `null`, a folder, no `steps` or `createdAt`, over `MAX_JOB_FILE`). `Store.list` is not used. |
+
+## src/retro-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `issueTitle`, `issueText` | The title and body of the GitHub issue for a finding: the normalised text, counts, job ids and dates only, cleaned with `cleanModelText`. |
+| `retroMain` | `crew retro`: the list or `--json`; with `--file <n,m> --repo <folder>` the dry run (target first), or with `--yes` the duplicate search and the filing of the picked rows. |
+
+## src/log-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `logMain` | `crew log <job> [role]`: each step's role, round, model, status, cost and output (or error). |
 
 ## src/stats.ts
 
