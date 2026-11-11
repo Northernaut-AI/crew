@@ -705,9 +705,9 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 
 | Name | Purpose |
 | --- | --- |
-| `Signal`, `RetroFinding`, `RetroOptions` | Types. A finding has an id (8 hex characters of its signal and text), the kind, the normalised text, the count, severity and score, the job ids, the first and last date, and a next step. |
+| `Signal`, `RetroFinding`, `RetroOptions` | Types. A finding has an `id`, its key shown as `[id]` in the list (8 hex characters of its signal and text), the kind, the normalised text, the count, severity and score, the job ids, the first and last date, and a next step. |
 | `REPEAT`, `MANY_ROUNDS` | A problem needs `REPEAT` (2) jobs; a role with `MANY_ROUNDS` (3) steps in a job counts as many rounds. |
-| `normalise` | Removes secrets, job ids, paths, hashes and numbers from a text, so two jobs with the same problem give the same text. The only job text that can leave the machine. |
+| `normalise` | Removes secrets (also `password: x`, `-p<secret>` after a database client, `x-api-key` and `authorization` headers), job ids, paths, hosts, hashes and numbers from a text; a URL is kept except a token-like path piece, so two jobs with the same problem give the same text. The only job text that can leave the machine. |
 | `commandName` | The first word of a command (after env assignments and wrappers), so a gate signal never holds arguments. |
 | `retro` | The repeating problems of these jobs, ranked by jobs times severity. No model, no file or network access. |
 | `formatRetro` | The list `crew retro` prints. |
@@ -716,14 +716,14 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 
 | Name | Purpose |
 | --- | --- |
-| `readJobs` | The jobs `--since`, `--jobs` and `--repo` select, newest file first, one file at a time, and the count of skipped files (not JSON, empty, `null`, a folder, no `steps` or `createdAt`, over `MAX_JOB_FILE`). `Store.list` is not used. |
+| `readJobs` | The jobs `--since`, `--jobs` and `--repo` select (`--jobs`: the newest by `createdAt`), oldest first, read newest file first one at a time, and the count of skipped files (not JSON, empty, `null`, a folder, no `steps`, an id that is no job id, a `createdAt` that is no date, over `MAX_JOB_FILE`). A missing folder is an empty list. `Store` is not used: it would create the folder. |
 
 ## src/retro-cli.ts
 
 | Name | Purpose |
 | --- | --- |
 | `issueTitle`, `issueText` | The title and body of the GitHub issue for a finding: the normalised text, counts, job ids and dates only, cleaned with `cleanModelText`. |
-| `retroMain` | `crew retro`: the list or `--json`; with `--file <n,m> --repo <folder>` the dry run (target first), or with `--yes` the duplicate search and the filing of the picked rows. |
+| `retroMain` | `crew retro` (takes the jobs folder, read only): the list or `--json`; with `--file <key,key> --repo <folder>` the dry run (target first; keys or list numbers), or with `--yes` (keys only) the duplicate search and the filing of the picked rows. |
 
 ## src/log-cli.ts
 

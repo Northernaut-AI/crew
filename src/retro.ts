@@ -11,7 +11,7 @@ import type { Job } from "./types.ts";
 export type Signal = "failure" | "rounds" | "refusal" | "cap" | "finding" | "fallback";
 
 export interface RetroFinding {
-	/** 8 hex characters of the signal and its text: the same problem keeps its id from run to run. */
+	/** The finding's key (shown as `[key]`): 8 hex characters of the signal and its text, so the same problem keeps it from run to run, whatever else the list holds. */
 	id: string;
 	signal: Signal;
 	kind: "bug" | "enhancement";
@@ -56,6 +56,13 @@ const SECRET = "<secret>";
 /** A host name ends in one of these; `a.ts` and `retro.test.ts` are files. shortcut: a host under another ending (`.example`) stays, add it when seen. */
 const HOST_ENDING = "com|net|org|io|dev|co|ai|app|cloud|edu|gov|mil|int|local|internal|corp|lan|intranet|home|private";
 const HOST = new RegExp(`\\b(?:[a-z0-9-]+\\.)+(?:${HOST_ENDING})\\b`, "gi");
+/** Database clients whose `-p<secret>` (no space) is a password. `psql -p5432` is a port and goes too: over-scrubbing a number is harmless. */
+const DB_CLIENT = "mysql\\w*|mariadb\\w*|psql|pg_\\w+|mongo\\w*|redis-cli|sqlcmd";
+const LONG_TOKEN = "(?<![\\w\\-+/=.])(?=[\\w\\-+/=.]*\\d)(?=[\\w\\-+/=.]*[A-Za-z])[\\w\\-+/=.]{20,}";
+const URL_OR_TOKEN = new RegExp(`(\\bhttps?://\\S+)|${LONG_TOKEN}`, "g");
+
+/** A URL stays readable (the long-token rule would cut all of it). Only a path segment that looks like a token (20 or more characters, a digit and a letter, no `-`: a slug has hyphens) goes. A query value is gone already, by the `name=value` rule. */
+const keepUrl = (url: string): string => url.split("/").map((part) => (/^(?=.*\d)(?=.*[A-Za-z])[\w+=.]{20,}$/.test(part) ? SECRET : part)).join("/");
 
 /** Hides what differs between two jobs that hit the same problem. Secrets first, so a token cannot survive as a number. Not a string: absent. */
 export function normalise(input: unknown, job: Pick<Job, "repo" | "baseRepo"> = { repo: "" }): string {
@@ -64,6 +71,9 @@ export function normalise(input: unknown, job: Pick<Job, "repo" | "baseRepo"> = 
 		if (typeof root === "string" && root.length > 1) out = out.split(`${root.replace(/[\\/]+$/, "")}/`).join("<repo>/");
 	}
 	return out
+		.replace(/\b(authorization|proxy-authorization)\s*[:=]\s*(?:(?:Basic|Bearer|Digest|Token)\s+)?\S+/gi, `$1: ${SECRET}`)
+		.replace(/\b(password|passwd|pwd|secret|token|api[_-]?key|x-api-key)\s*:\s*\S+/gi, `$1: ${SECRET}`)
+		.replace(new RegExp(`(\\b(?:${DB_CLIENT})\\b[^\\n]*?\\s)-p\\S+`, "gi"), `$1-p${SECRET}`)
 		.replace(/\b([A-Za-z_]\w*)=\S+/g, `$1=${SECRET}`)
 		.replace(/(--?(?:password|passwd|pass|pwd|token|secret|api-?key|key)\s+)\S+/gi, `$1${SECRET}`)
 		.replace(/((?:^|\s)-u\s+|--user\s+)\S+/g, `$1${SECRET}`)
@@ -75,7 +85,7 @@ export function normalise(input: unknown, job: Pick<Job, "repo" | "baseRepo"> = 
 		.replace(/\bj\d{12}[a-z0-9]{4}\b/g, "<job>")
 		.replace(/(?<![\w.:/)>])(?:\/|~\/)(?:[\w.@+-]+\/)*[\w.@+-]+|\b[A-Za-z]:\\(?:[^\\\s]+\\)*[^\\\s]+/g, "<path>")
 		.replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, "<hash>")
-		.replace(/(?<![\w\-+/=.])(?=[\w\-+/=.]*\d)(?=[\w\-+/=.]*[A-Za-z])[\w\-+/=.]{20,}/g, SECRET)
+		.replace(URL_OR_TOKEN, (_all, url?: string) => (url ? keepUrl(url) : SECRET))
 		.replace(/\b\d+(?:\.\d+)*\b/g, "<n>")
 		.replace(/\s+/g, " ")
 		.trim()
@@ -171,9 +181,9 @@ export function formatRetro(found: RetroFinding[], jobsRead: number, skipped = 0
 	const unreadable = skipped ? ` (skipped ${skipped} unreadable job files)` : "";
 	if (!found.length) return `crew retro: ${jobsRead} job(s) read${unreadable}, no repeating problem (a problem needs ${REPEAT} jobs).`;
 	const rows = found.map((f, i) => [
-		`${i + 1}. [${f.kind}] ${f.signal}: ${f.text}`,
+		`${i + 1}. [${f.id}] [${f.kind}] ${f.signal}: ${f.text}`,
 		`   ${f.count} jobs x severity ${f.severity} = score ${f.score}; ${f.first} to ${f.last}; jobs: ${f.jobs.join(", ")}`,
 		`   next: ${f.next}`,
 	].join("\n"));
-	return [`crew retro: ${jobsRead} job(s) read${unreadable}, ${found.length} repeating problem(s), worst first.`, "", ...rows, "", "File some as GitHub issues: crew retro --file <n,m> (a dry run shows the text; --yes files)."].join("\n");
+	return [`crew retro: ${jobsRead} job(s) read${unreadable}, ${found.length} repeating problem(s), worst first.`, "", ...rows, "", "File some as GitHub issues: crew retro --file <key,key> --repo <folder> (the [key] of a row; a dry run shows the text; --yes files, and takes keys only)."].join("\n");
 }
