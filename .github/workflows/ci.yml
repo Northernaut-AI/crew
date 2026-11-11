@@ -1,12 +1,55 @@
 name: CI
+# Billed minutes: private repo, macOS costs 10x. No run on push to main: branch protection needs the PR up to date with main, so the PR run tested that state.
+# Run it by hand: Actions > CI > Run workflow (all three jobs). A weekly run (Monday) checks macOS alone, for drift outside the `changes` path list.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
+  # Decides which of the two costly jobs a PR needs. No install: git and grep only. If this job fails, `macos` and `ui` run (see their `if`).
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.paths.outputs.macos }}
+      ui: ${{ steps.paths.outputs.ui }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        # Manual run: both. Weekly run: macOS only. Pull request: the files it changes against the base, matched below.
+        # macOS: what the macOS job exists for (#60, #266 to #271): the Docker sandbox and real paths (/var is /private/var), the engines and the Jev socket,
+        # the panel server's file watcher, every other src file that reads a real path, a temp folder, a socket or the platform, and the test setup.
+        # UI: the panel and its browser check.
+        run: |
+          set -euo pipefail
+          macos_paths='^(src/(sandbox[^/]*|engine\.ts|engines/.*|[^/]*jev[^/]*|run-options\.ts|actions\.ts|chat\.ts|config\.ts|decisions\.ts|flow-judge\.ts|flow-stops\.ts|gate-proof\.ts|gh-hosts\.ts|git-base\.ts|git-checkpoint\.ts|git-guard\.ts|git-push\.ts|improve/env\.ts|metrics\.ts|panel/(data|health|house-rules-api|server)\.ts|revert-net\.ts|run\.ts)|tests/(helpers/.*|setup\.ts|fake-claude\.ts|fake-job\.ts|sandbox[^/]*|[^/]*jev[^/]*|panel-server[^/]*|claude-engine\.test\.ts)|package(-lock)?\.json|\.node-version|\.github/workflows/.*)$'
+          ui_paths='^(src/panel/.*|scripts/ui-check\.mjs|package(-lock)?\.json|\.node-version|\.github/workflows/.*)$'
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            macos=true; ui=true
+          elif [ "$EVENT_NAME" = schedule ]; then
+            macos=true; ui=false
+          else
+            files=$(git diff --name-only "$BASE_SHA...HEAD")
+            macos=false; ui=false
+            if printf '%s\n' "$files" | grep -Eq "$macos_paths"; then macos=true; fi
+            if printf '%s\n' "$files" | grep -Eq "$ui_paths"; then ui=true; fi
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
   test:
+    # Always on a PR: the main gate. Not on the weekly run, which is for macOS.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       # No step pushes or fetches with git, so no token stays in .git/config for the tests and the Pi they run (#198).
@@ -43,7 +86,11 @@ jobs:
           CREW_PI_REPO: ${{ github.workspace }}/northernaut-pi
           CREW_CLAUDE: ${{ runner.temp }}/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude
   macos:
-    # macOS is checked on every PR. No Docker on this runner: the sandbox integration tests skip with their "no Docker" reason.
+    # A PR that changes a macOS path (see `changes`), a manual run and the weekly run. A job skipped by `if` reports success to a required check
+    # (GitHub docs, "Troubleshooting required status checks"), so keep this job's name. If `changes` fails, this job runs: a failure never skips it.
+    # No Docker on this runner: the sandbox integration tests skip with their "no Docker" reason.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.macos == 'true') }}
     runs-on: macos-latest
     steps:
       # No step pushes or fetches with git, so no token stays in .git/config for the tests and the Pi they run (#198).
@@ -80,6 +127,9 @@ jobs:
           CREW_CLAUDE: ${{ runner.temp }}/cc/node_modules/@anthropic-ai/claude-code-darwin-arm64/claude
   ui:
     # The panel in a real browser (#228): every screen at phone and PC size, light and dark, against a scratch crew home with fake jobs.
+    # Only when panel code changes (see `changes`) or on a manual run; skipped by `if` it reports success, and a failed `changes` runs it.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.ui == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

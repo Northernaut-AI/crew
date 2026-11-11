@@ -10,6 +10,20 @@ The two tests in `tests/sandbox.integration.test.ts` need Docker. They pass on L
 
 The real-gate test in `tests/e2e.test.ts` loads northernaut-pi's permission gate from `CREW_PI_REPO`. The tests never read this machine's northernaut-pi: with no `CREW_PI_REPO`, `tests/setup.ts` points it at an empty folder (and sets `CREW_TEST_NO_PI_REPO`), so set it to run the real-gate tests. CI checks out northernaut-pi at a pinned commit with the read-only `NORTHERNAUT_PI_TOKEN` secret, and with `CREW_E2E_REQUIRED=1` the test fails, not skips, when the gate is missing (#157). When the gate changes, move the pin in `.github/workflows/ci.yml` by hand, and refresh `tests/fixtures/gate-rules.ts` from the same commit. A PR from a fork gets no secret, so its CI cannot check out the gate.
 
+## What CI runs when
+
+The repo is private, so CI minutes are billed (macOS costs 10 times a Linux minute). `.github/workflows/ci.yml` runs on a pull request, by hand and once a week, never on a push to `main`: branch protection needs the PR up to date with `main`, so the PR run already tested what `main` becomes. A new push to a PR cancels the run before it.
+
+| Job | Pull request | Run workflow (by hand) | Weekly (Monday) |
+|---|---|---|---|
+| `test` (Linux) | always | yes | no |
+| `macos` | only if the PR changes a macOS path | yes | yes |
+| `ui` (browser check) | only if the PR changes panel code | yes | no |
+
+A `changes` job (no install, `git diff` against the base) decides `macos` and `ui`. A job it skips reports success to branch protection, so the required checks stay `test`, `macos` and `ui`. If `changes` itself fails, `macos` and `ui` run. The paths are in the `changes` job of `ci.yml`: `macos` for the sandbox, the engines and Jev, `run-options.ts`, every `src` file that reads a real path, a temp folder, a socket or the platform, `tests/helpers`, `package.json`, the lockfile, `.node-version` and the workflows; `ui` for `src/panel`, `scripts/ui-check.mjs`, `package.json`, the lockfile, `.node-version` and the workflows. `tests/ci-minutes.test.ts` pins these rules.
+
+To run all three jobs on any branch (before a risky merge, or when a macOS path is missing from the list): Actions, CI, Run workflow. The weekly macOS run catches a macOS break outside the list. When a macOS-only bug shows up in a PR that did not run `macos`, add its file to the list.
+
 ## How we decide
 
 The tier of the paths a PR touches sets who must approve it. The tiers are in `risk-map.yml`.
