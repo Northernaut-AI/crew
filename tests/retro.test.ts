@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { commandName, normalise, retro } from "../src/retro.ts";
@@ -129,7 +129,7 @@ describe("filing", () => {
 		assert.match(dry, /Dry run/);
 		assert.deepEqual(calls, []);
 		const out = await retroMain(["--file", "2", "--yes", "--repo", REPO], s, actions, target);
-		assert.deepEqual(calls, [[REPO, "Repeated failure in 2 jobs: boom", "bug"]]);
+		assert.deepEqual(calls, [[resolve(REPO), "Repeated failure in 2 jobs: boom", "bug"]]);
 		assert.match(out, /filed: https:\/\/github.com\/o\/r\/issues\/7/);
 	});
 
