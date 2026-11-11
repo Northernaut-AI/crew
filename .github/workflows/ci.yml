@@ -1,11 +1,9 @@
 name: CI
-# Billed minutes: private repo, macOS costs 10x. No run on push to main: branch protection needs the PR up to date with main, so the PR run tested that state.
-# Run it by hand: Actions > CI > Run workflow (all three jobs). A weekly run (Monday) checks macOS alone, for drift outside the `changes` path list.
+# Manual only: the `test` gate is the owner's local run (Linux and Windows, end-to-end tests required), posted as the commit status `test`
+# (CONTRIBUTING, "The local gate"). Run this by hand for macOS: Actions > CI > Run workflow. Adding `pull_request:` back brings the PR run
+# with its `changes` path gating (macos and ui only when their paths change).
 on:
-  pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "17 5 * * 1"
 permissions:
   contents: read
 concurrency:
@@ -24,7 +22,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: paths
-        # Manual run: both. Weekly run: macOS only. Pull request: the files it changes against the base, matched below.
+        # Manual run: both. Pull request (when `pull_request:` is back): the files it changes against the base, matched below.
         # macOS: what the macOS job exists for (#60, #266 to #271): the Docker sandbox and real paths (/var is /private/var), the engines and the Jev socket,
         # the panel server's file watcher, every other src file that reads a real path, a temp folder, a socket or the platform, and the test setup.
         # UI: the panel and its browser check.
@@ -34,8 +32,6 @@ jobs:
           ui_paths='^(src/panel/.*|scripts/ui-check\.mjs|package(-lock)?\.json|\.node-version|\.github/workflows/.*)$'
           if [ "$EVENT_NAME" = workflow_dispatch ]; then
             macos=true; ui=true
-          elif [ "$EVENT_NAME" = schedule ]; then
-            macos=true; ui=false
           else
             files=$(git diff --name-only "$BASE_SHA...HEAD")
             macos=false; ui=false
@@ -48,8 +44,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
   test:
-    # Always on a PR: the main gate. Not on the weekly run, which is for macOS.
-    if: github.event_name != 'schedule'
+    # Always: the main gate.
     runs-on: ubuntu-latest
     steps:
       # No step pushes or fetches with git, so no token stays in .git/config for the tests and the Pi they run (#198).
@@ -86,7 +81,7 @@ jobs:
           CREW_PI_REPO: ${{ github.workspace }}/northernaut-pi
           CREW_CLAUDE: ${{ runner.temp }}/cc/node_modules/@anthropic-ai/claude-code-linux-x64/claude
   macos:
-    # A PR that changes a macOS path (see `changes`), a manual run and the weekly run. A job skipped by `if` reports success to a required check
+    # A manual run, and a PR that changes a macOS path (see `changes`). A job skipped by `if` reports success to a required check
     # (GitHub docs, "Troubleshooting required status checks"), so keep this job's name. If `changes` fails, this job runs: a failure never skips it.
     # No Docker on this runner: the sandbox integration tests skip with their "no Docker" reason.
     needs: changes
