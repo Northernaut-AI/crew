@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { spentSince, storeCapReached, withChatSpend } from "../src/budget.ts";
 import { askChat, chatPrompt, chatRequest, MAX_MESSAGE_CHARS, messageProblem } from "../src/chat.ts";
@@ -336,7 +336,7 @@ describe("a folder's chat: history file, size cap, folded spend", () => {
 
 	test("the CLI reads the question after -- whatever it says", () => {
 		assert.deepEqual(chatArgs([ID, "--", "-rf", "why?"]), { target: { jobId: ID }, message: "-rf why?" });
-		assert.deepEqual(chatArgs(["--repo", "/work/app", "where?"]).target, { folder: "/work/app" });
+		assert.deepEqual(chatArgs(["--repo", "/work/app", "where?"]).target, { folder: resolve("/work/app") });
 		assert.throws(() => chatArgs([ID]), /usage/);
 	});
 });
