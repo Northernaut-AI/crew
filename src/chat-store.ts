@@ -90,7 +90,10 @@ export async function withChatLock<T>(home: string, work: () => Promise<T>): Pro
 	let ran = false;
 	try {
 		mkdirSync(chatsDir(home), { recursive: true });
-		return await withJobLock(chatsDir(home), CHAT_LOCK, () => ((ran = true), work()));
+		return await withJobLock(chatsDir(home), CHAT_LOCK, () => {
+			ran = true;
+			return work();
+		});
 	} catch (e) {
 		if (!ran && lockHolder(chatsDir(home), CHAT_LOCK) !== undefined) throw new Error(CHAT_BUSY);
 		throw e;
