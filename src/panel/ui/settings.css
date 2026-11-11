@@ -1,7 +1,7 @@
 /* Settings: the list of sections and their pages (#view[data-sec], set by settingsScreen), the scope rows, the files that need a person (Risk map, #149), your earlier answers and the models table. Loaded after app.css. */
 .scope-row { margin-top: 0; }
 /* A rule a person must not miss: in the page's flow, next to what it is about, not in a collapsed list. */
-.note { margin: 0.5rem 0 0; padding: 0.6rem 0.8rem; border-left: 3px solid var(--line); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 0.875rem; }
+.note { margin: 0.5rem 0 0; padding: 0.6rem 0.8rem; border-left: 3px solid var(--line); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 0.875rem; overflow-wrap: anywhere; }
 .note.warn { border-left-color: var(--attn); }
 .options { margin: 0; padding: 0 0 0.8rem; font-size: 0.875rem; }
 .options dt { margin-top: 0.6rem; font-weight: 600; }
