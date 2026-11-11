@@ -25,6 +25,7 @@ import { operatorModels, parseModelArgs, type RoleModels, withJobModels } from "
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
 import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
+import { chatMain } from "./chat-cli.ts";
 import { improveMain } from "./improve-cli.ts";
 import { APPROVALS, type Approvals } from "./owner-rules.ts";
 import { issuesLine } from "./issues.ts";
@@ -74,6 +75,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
+  crew chat <job> [--] "<question>" | crew chat --repo <path> [--] "<question>"   one read-only answer about a job or a folder, saved in its chat; costs a few cents, counted toward the spending cap
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
@@ -334,6 +336,8 @@ async function main(argv: string[]) {
 		}
 		case "improve":
 			return improveMain(rest, store, home);
+		case "chat":
+			return chatMain(rest, store, home);
 		case "board":
 			return boardMain(rest, { store, home, getCrew, summary });
 		case "merge":

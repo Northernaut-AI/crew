@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { chatSpend } from "./chat-store.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
 import { lockHolder, sendCostCap, stillHeld, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
 import { pause, withWaitedLock } from "./lock-wait.ts";
@@ -22,13 +23,17 @@ export function windowStart(window: SpendWindow, now = new Date()): Date | undef
  * What the steps of these jobs spent since `since` (all of it without). A step counts at its end (`endedAt`), and a step with no
  * end (failed, cut off, still running) at its start: a step's cost is never lost. A date that does not parse counts too.
  */
-export function spentSince(jobs: Pick<Job, "steps">[], since?: Date): number {
+export function spentSince(jobs: (Pick<Job, "steps"> & Partial<Pick<Job, "events">>)[], since?: Date): number {
 	let sum = 0;
 	for (const job of jobs) {
 		for (const s of job.steps ?? []) if (!since || !(Date.parse(s.endedAt ?? s.startedAt) < since.getTime())) sum += s.cost ?? 0;
+		for (const e of job.events ?? []) if (e.kind === "chat" && (!since || !(Date.parse(e.time) < since.getTime()))) sum += e.cost ?? 0; // a chat answer's step (#265, ADR 0031)
 	}
 	return sum;
 }
+
+/** `jobs` and every folder chat's spend (#265), for a report of what crew spent: a repo-level chat has no job file. */
+export const withChatSpend = <T extends Pick<Job, "steps">>(home: string, jobs: T[]): (T | Pick<Job, "id" | "steps" | "events">)[] => [...jobs, ...chatSpend(home)];
 
 export interface SpendReport {
 	/** settings.json `spendCapUsd`; absent: no cap. */
@@ -43,7 +48,7 @@ export interface SpendReport {
 }
 
 /** The cap, its window and the spend in it, for `crew stats` and the panel's Settings. `reservedUsd`: the open reservations, shown apart (#200). */
-export function spendReport(settings: CrewSettings, jobs: Pick<Job, "steps">[], now = new Date(), reservedUsd = 0): SpendReport {
+export function spendReport(settings: CrewSettings, jobs: (Pick<Job, "steps"> & Partial<Pick<Job, "events">>)[], now = new Date(), reservedUsd = 0): SpendReport {
 	const window = settings.spendWindow ?? "month";
 	const since = windowStart(window, now);
 	return { ...(settings.spendCapUsd !== undefined ? { capUsd: settings.spendCapUsd } : {}), window, ...(since ? { since: since.toISOString() } : {}), spentUsd: spentSince(jobs, since), ...(reservedUsd > 0 ? { reservedUsd } : {}) };
@@ -56,7 +61,7 @@ const spendText = (r: SpendReport): string => `$${r.spentUsd.toFixed(2)} spent $
 export const spendLine = (r: SpendReport): string => (r.capUsd === undefined ? "spending cap for all jobs: none (spendCapUsd in settings.json)" : `spending cap for all jobs: $${r.capUsd}, ${spendText(r)}`);
 
 /** Why crew's spending cap stops new jobs and steps now, or undefined: no cap, or the spend is under it. At the cap is reached. */
-export function capReached(settings: CrewSettings, jobs: Pick<Job, "steps">[], now = new Date()): string | undefined {
+export function capReached(settings: CrewSettings, jobs: (Pick<Job, "steps"> & Partial<Pick<Job, "events">>)[], now = new Date()): string | undefined {
 	if (settings.spendCapUsd === undefined) return undefined;
 	const r = spendReport(settings, jobs, now);
 	return r.spentUsd >= settings.spendCapUsd ? `crew's spending cap for all jobs is reached: ${spendText(r)}, cap $${settings.spendCapUsd} (spendCapUsd in settings.json)` : undefined;
@@ -66,8 +71,8 @@ export function capReached(settings: CrewSettings, jobs: Pick<Job, "steps">[], n
  * Every job file that can be read, for the spend. A file that vanished or does not parse (another process writes it, or it broke) is
  * skipped and counted: one bad file must not stop every job. The count goes to a warning on stderr, as the panel skips them too.
  */
-function readableJobs(dir: string): Job[] {
-	const jobs: Job[] = [];
+function readableJobs(dir: string): Pick<Job, "id" | "steps" | "events">[] {
+	const jobs: Pick<Job, "id" | "steps" | "events">[] = [];
 	let skipped = 0;
 	for (const f of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
 		try {
@@ -77,7 +82,7 @@ function readableJobs(dir: string): Job[] {
 		}
 	}
 	if (skipped) console.error(`crew: the spending cap skipped ${skipped} job file${skipped === 1 ? "" : "s"} in ${dir} that could not be read; their cost is not counted`);
-	return jobs;
+	return [...jobs, ...chatSpend(dirname(dir))]; // and what the folder chats spent (#265)
 }
 
 /**

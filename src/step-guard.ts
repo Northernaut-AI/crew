@@ -40,8 +40,11 @@ export function stepAncestor(pid = process.ppid, read: (path: string) => string 
 
 export const realProbe: StepProbe = { stepAncestor: () => stepAncestor() };
 
-/** A person-only command (`issues --file` too) as the CLI gets it. */
-const forPerson = (cmd: string, rest: string[]) => PERSON_ONLY.has(cmd) || (cmd === "issues" && rest.includes("--file"));
+/**
+ * A person-only command (`issues --file` too) as the CLI gets it. `chat` (#265) is one too, here only: a chat step must not start chats of its own,
+ * each of which spends. It is not in `PERSON_ONLY`, which is the permission gate's own list (a test keeps both equal).
+ */
+const forPerson = (cmd: string, rest: string[]) => PERSON_ONLY.has(cmd) || cmd === "chat" || (cmd === "issues" && rest.includes("--file"));
 
 /** Why `crew <cmd>` may not run here, or undefined. */
 export function refusedInStep(cmd: string | undefined, rest: string[], env: NodeJS.ProcessEnv = process.env, probe: StepProbe = realProbe): string | undefined {
