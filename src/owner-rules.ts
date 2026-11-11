@@ -40,6 +40,9 @@ const overlaps = (a: string, b: string): boolean => {
 	return x.prefix || y.prefix ? x.base.startsWith(y.base) || y.base.startsWith(x.base) : x.base === y.base;
 };
 
+/** Whether a command-list entry is one the `askOnly` patterns of a list job name, so the list must not take it (`prefix`: the gate's allowed list reads the entry as a start). */
+export const askedFor = (askOnly: readonly string[] | undefined, entry: string, prefix: boolean): boolean => askPatterns(askOnly).some((p) => overlaps(prefix ? `${entry}*` : entry, p));
+
 export const isAskName = (entry: string): boolean => (ASK_ONLY_NAMES as readonly string[]).includes(entry);
 
 /** The command patterns of an `askOnly` list: the entries that are no name. */

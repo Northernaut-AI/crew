@@ -18,10 +18,12 @@ export async function ownerCommandProblems(entries: readonly string[], cwd: stri
 		const own = entryProblem(entry, true);
 		if (own) return [own];
 		const command = entry.trim().replace(/\*$/, "").trim();
+		const probes = entry.trim().endsWith("*") ? [command, `${command} `] : [command]; // a prefix runs with a space and more after it: the rule for -exec needs the space after it (#299 M4)
+		const any = (test: (c: string) => boolean) => probes.some(test);
 		if (!rules) return [`${shown}: refused, crew could not load the permission gate's rules to check it (set CREW_PI_REPO, or install northernaut-pi in Pi)`];
-		if (personOnly(command) || rules.isOutbound(command)) return [`${shown}: refused, it sends work outside or acts for a person (push, deploy, publish, ssh, curl that posts, crew approve): a person runs it by hand`];
-		if (rules.isDangerous(command)) return [`${shown}: refused, the permission gate treats it as dangerous (rm -rf, git push --force, git reset --hard, sudo, publish): it is never allowed without a person`];
-		if (reads(command) || beforeGrants(command)) return [`${shown}: refused, it reads the environment or a credential file: the gate refuses these before any allowed list`];
+		if (any(personOnly) || any(rules.isOutbound)) return [`${shown}: refused, it sends work outside or acts for a person (push, deploy, publish, ssh, curl that posts, crew approve): a person runs it by hand`];
+		if (any(rules.isDangerous)) return [`${shown}: refused, the permission gate treats it as dangerous (rm -rf, git push --force, git reset --hard, sudo, publish): it is never allowed without a person`];
+		if (any(reads) || any(beforeGrants)) return [`${shown}: refused, it reads the environment or a credential file: the gate refuses these before any allowed list`];
 		return keepable(command) ? [] : [`${shown}: refused, it is too long, or has a character you cannot see, or looks like a secret`];
 	});
 }

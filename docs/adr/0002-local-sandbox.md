@@ -140,3 +140,9 @@ repo's `.crew.json`, settings `"on"`, or the default). On macOS the container's 
 container run as the host's `uid:gid` (checked on macOS 27.2.1, arm64, OrbStack (Docker Engine 29.8.2), not on Docker Desktop: both tests in
 `tests/sandbox.integration.test.ts` pass, #60); `hostUser` is unchanged. The write probe keeps a setup where they
 do not (another file sharing, rootless Docker, podman) working on the host, with a note.
+
+Update (northernaut-pi ADR 0008, phase 1, crew side): the static proof above stays as the cheap early message, and a sandboxed step now also
+starts Pi with `--no-extensions` and an explicit `-e` for the gate and `sandbox-bash` of the installed package, and needs northernaut-pi's
+`northernaut.sandbox-bash` marker (exactly one, `active: true`, before the first tool call) in the JSON stream, else crew stops the step and
+the job fails with the reason (`src/pi-markers.ts`). That closes the limit named in fix round 1 for what loads in Pi's process: another
+package's `bash` is named in the marker (`bash-not-sandbox`) and the gate refuses the call. The marker is evidence, not a boundary.

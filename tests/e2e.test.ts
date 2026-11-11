@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
 import { DEFAULTS, piRepoDir, validateConfig } from "../src/config.ts";
@@ -111,11 +112,55 @@ describe("crew against real Pi", () => {
 		mkdirSync(repo);
 		const job = newJob("t", repo, DEFAULTS, {}, home);
 		const req = stepRequest(job, { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 }, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["write"] } }, "go", false, home);
-		assert.ok(req.tier2Globs?.includes(".env*") && !req.tier2Globs.includes("package.json"), "the joined list leaves the excluded entries out");
+		assert.ok(req.tier2Globs?.includes("**/.env*") && !req.tier2Globs.includes("package.json"), "the joined list leaves the excluded entries out");
 		const result = await new PiEngine(pi).runStep(req);
 		assert.ok(existsSync(join(repo, "package.json")) && existsSync(join(repo, "web", "package.json")), "the excluded files were written");
 		assert.deepEqual(result.tier2Blocked, [".pi/x", ".env"]);
 		assert.ok(!existsSync(join(repo, ".pi")) && !existsSync(join(repo, ".env")), "the gate's own rules and the other built-ins still hold");
+	});
+
+	test("a crew step on the real gate gets the gate marker (version, GATE_RULES_SCHEMA, CREW_TIER2_EXCLUDE echoed) and no marker warning is logged (ADR 0008 phase 1)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { GATE_RULES_SCHEMA } = (await import(pathToFileURL(join(piRepoDir(), "extensions", "lib", "gate-rules.ts")).href)) as { GATE_RULES_SCHEMA?: number };
+		assert.equal(typeof GATE_RULES_SCHEMA, "number", "the checkout's gate-rules.ts exports GATE_RULES_SCHEMA (northernaut-pi 7c74211 or later)");
+		const { dir, agentDir } = setup(t, { worker: [{ text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const home = join(dir, "home");
+		mkdirSync(home);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ tier2Exclude: ["package.json", "**/package.json"] }));
+		const repo = join(dir, "repo");
+		mkdirSync(repo);
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const req = stepRequest(job, { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 }, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["write"] } }, "go", false, home);
+		// Pi's own stdout, read beside the engine: the marker as Pi sent it.
+		let out = "";
+		const tap = ((cmd: string, args: string[], opts: object) => {
+			const child = spawn(cmd, args, opts);
+			child.stdout?.on("data", (d) => (out += d));
+			return child;
+		}) as typeof spawn;
+		const logged: string[] = [];
+		t.mock.method(console, "error", (...a: unknown[]) => void logged.push(a.join(" ")));
+		await new PiEngine(pi, 45 * 60_000, [], tap).runStep(req);
+		const markers = out.split("\n").flatMap((l) => {
+			try {
+				const e = JSON.parse(l) as { type?: string; message?: { role?: string; customType?: string; details?: Record<string, unknown> } };
+				return e.type === "message_end" && e.message?.role === "custom" && e.message.customType === "northernaut.gate" ? [e.message.details ?? {}] : [];
+			} catch {
+				return [];
+			}
+		});
+		assert.equal(markers.length, 1, "exactly one gate marker in the stream");
+		const m = markers[0] as { version?: unknown; schema?: unknown; error?: unknown; vars?: { CREW_TIER2_EXCLUDE?: { set?: boolean; sent?: number; accepted?: number } } };
+		assert.ok(!("error" in m), "the marker did not fail");
+		assert.ok(typeof m.version === "string" && m.version !== "", "the marker carries the gate's version");
+		assert.equal(m.schema, GATE_RULES_SCHEMA, "and GATE_RULES_SCHEMA");
+		const echoed = m.vars?.CREW_TIER2_EXCLUDE;
+		assert.deepEqual([echoed?.set, echoed?.sent, echoed?.accepted], [true, 2, 2], "CREW_TIER2_EXCLUDE echoed: both entries sent and accepted");
+		assert.deepEqual(logged.filter((l) => /gate marker|does not report/.test(l)), [], "no gate marker warning");
 	});
 
 	test("a repo's own script from its start commit runs with no Jev, only exactly as collected, with crew's script shell; a deploy script is never collected (#176)", async (t) => {

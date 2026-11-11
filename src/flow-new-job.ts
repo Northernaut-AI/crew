@@ -19,6 +19,9 @@ export interface StartSetup {
 	base?: string;
 }
 
+/** The note of an issue or fix job that was asked to run with approvals set to `list`: the setting never loosens a job that acts on other people's text and code (#123, ADR 0029). */
+export const APPROVALS_IGNORED = "approvals \"list\" is ignored for this job: it works from an issue or a PR fix, text and code other people wrote, so a person is asked as in the default mode";
+
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
 export type StartOptions = { issue?: number; issueRepo?: string; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; approvals?: Approvals; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
@@ -37,6 +40,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	const ownJob = opts.issue === undefined && !opts.fixBranch; // the person's own local job: a board, issue or fix job is driven by other people's text and code, so the settings never loosen it (#123, ADR 0029)
 	const list = rules && ownJob && (opts.approvals ?? rules.approvals) === "list" && process.env.CREW_PI_NO_EXTENSIONS !== "1" ? rules.askOnly : undefined; // no gate: nothing refuses what is not listed
 	const mode = { askOnly: list };
+	const listIgnored = !!rules && !ownJob && (opts.approvals ?? rules.approvals) === "list"; // asked for, and silently dropped before (#299)
 	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
 	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(cfg.sandboxFrom)}, or start this job on another engine`);
 	const job: Job = {
@@ -44,6 +48,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		steps: [], events: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
 		...(opts.issue !== undefined ? { issue: opts.issue, ...(opts.issueRepo ? { issueRepo: opts.issueRepo } : {}) } : {}),
 		...(opts.assignedByCrew ? { assignedByCrew: true } : {}),
+		...(listIgnored ? { startNote: APPROVALS_IGNORED } : {}),
 		...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.mergeBase ? { mergeBase: opts.mergeBase } : {}), ...(opts.fixPr ? { fixPr: opts.fixPr } : {}), ...(opts.reviewComments ? { reviewComments: opts.reviewComments, ...(opts.reviewNote ? { reviewNote: opts.reviewNote } : {}) } : {}) } : {}),
 		...(opts.noIssues ? { noIssues: true } : {}), ...(opts.fileEnhancements && !opts.ci ? { fileEnhancements: true } : {}), ...(opts.listRun && !opts.ci ? { listRun: opts.listRun } : {}), ...(opts.handPickedSkips && opts.issue !== undefined && !opts.ci && !opts.listRun && !opts.fixBranch ? { handPickedSkips: true } : {}),
 		// Opt-in only: the worker can edit what the test command runs, and crew runs it on the host, outside the gate (#76).
@@ -94,7 +99,7 @@ export async function prepareTree(actions: Actions, job: Job, repo: string, opts
 			cancel(`branch setup failed: ${err instanceof Error ? err.message : err}`);
 			throw err;
 		}
-		if (start?.note) job.note = job.startNote = start.note;
+		if (start?.note) job.note = job.startNote = [job.startNote, start.note].filter(Boolean).join("; ");
 		if (!start?.sha) return void save();
 		job.baseRepo = repo; // saved before the setup, as newJob does for a worktree job: a crash mid-setup leaves repo === baseRepo, which advance() refuses to run
 		save();

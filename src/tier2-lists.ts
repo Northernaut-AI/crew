@@ -8,7 +8,7 @@
  * checks every path the gate refuses. A settings list adds to them, as the gate adds CREW_TIER2_GLOBS (#153, ADR 0013).
  * `tests/ci.test.ts` fails when these differ from the gate's copy in tests/fixtures/gate-rules.ts.
  */
-export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", ".npmrc", "**/.npmrc", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
+export const DEFAULT_TIER2: readonly string[] = ["risk-map.yml", ".env*", "**/.env*", ".pi/**", ".github/**", "package.json", "**/package.json", ".npmrc", "**/.npmrc", "**/.gitattributes", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**", "**/product-pack.yml"];
 /** The gate's own rules, and product-pack.yml, whose `commands` become the CI allowlist. The gate never removes these (northernaut-pi ADR 0004). */
 export const ALWAYS_TIER2: readonly string[] = ["risk-map.yml", ".pi/**", "**/product-pack.yml"];
 /**
@@ -84,10 +84,15 @@ export function cleanExclude(v: unknown, where: string, exact: boolean): string[
 
 export const MAX_TIER2_GLOBS = 100;
 /**
+ * `globs` without each `X` whose `**\/X` is also there: the gate reads `**\/` as zero or more whole folders, so `**\/X` already matches `X`.
+ * What crew sends the gate (CREW_TIER2_GLOBS) and what the settings' share counts, so a new built-in entry never shrinks an owner's cap.
+ */
+export const dropCovered = (globs: readonly string[]): string[] => globs.filter((g) => !globs.includes(`**/${g}`));
+/**
  * The settings' share of the gate's MAX_TIER2_GLOBS: a job with no risk-map.yml sends the gate the built-in list (the gate's always list in
  * it) and crew's always list (#193) in CREW_TIER2_GLOBS too, so with the most the settings take it still fits.
  */
-export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2]).size;
+export const MAX_SETTINGS_TIER2_GLOBS = MAX_TIER2_GLOBS - dropCovered([...new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2])]).length;
 export const MAX_GLOB_LENGTH = 200;
 
 /**

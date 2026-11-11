@@ -32,6 +32,7 @@ src/
   lock-wait.ts      waits for a lock while its holder beats (start lock, spending reservations)
   engine.ts         runs Pi
   pi-json.ts        reads Pi's JSON event stream (PiJsonCollector)
+  pi-markers.ts     northernaut-pi's start-of-session markers and the refusals crew draws from them
   engines/          select.ts, durable.ts, durable-gate.ts, claude*.ts, jev.ts, jev-broker.ts
   sandbox.ts        Docker sandbox for local jobs
   git-guard.ts      filter-driver pins for crew's own git commands
@@ -371,6 +372,7 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | Name | Purpose |
 | --- | --- |
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
+| `APPROVALS_IGNORED` | The note an issue or fix job gets when it was asked to run with approvals `list` (by the run or the settings): the mode never loosens a job that acts on other people's text and code. Shown at its first stop. |
 | `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
 | `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A job asked for in your checkout gets a worktree too when `prepareBranch` returns a `StartAt` with a commit (#115): `baseRepo` is saved first, and the note becomes `startNote`, with what the worktree lacks when `.crew.json` sets no `worktreeSetup` or `worktreeCopy` (review I4). A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
@@ -468,7 +470,7 @@ The one wait for a lock that another crew process may hold (#225): the checkout 
 | `defaultPiCommand` | Pi's command when `CREW_PI` is not set: `pi`, `pi.cmd` on Windows. `PiEngine`, Jev's key lookup and the panel (`piCommand`) use it. |
 | `defaultPiDir`, `gatePackageInstalled`, `gatePackageSources` | Pi's agent folder (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), whether its `settings.json` lists the northernaut-pi package, and those package sources. |
 | `missingGate` | Why a step must not start: plain `pi` with no northernaut-pi package in Pi's settings. Not for `crew-plain` on purpose or a `CREW_PI` command of your own. |
-| `SANDBOX_UNPROVEN` | Why `PiEngine` refuses a step that has a sandbox when `sandboxBashProven` fails in the step's folder (#186 review C1), for an explicit or a default sandbox: the step never falls back to the host, where bash would run with the allowed list. `prepareSandbox` throws it too, before Docker is asked (fix round 2 N4). |
+| `SANDBOX_UNPROVEN` | Why `PiEngine` refuses a step that has a sandbox when `sandboxBashProven` fails in the step's folder (#186 review C1), for an explicit or a default sandbox: the step never falls back to the host, where bash would run with the allowed list. `prepareSandbox` throws it too, before Docker is asked (fix round 2 N4). | A sandboxed step also starts with `--no-extensions` and an explicit `-e` for the gate and sandbox-bash of the installed package (`sandboxExtensionArgs`), and is stopped, its process group killed, when the markers do not show that setup (`PiJsonCollector.refused`); the job fails with the reason and `crew resume` runs it again once fixed.
 
 ## src/pi-json.ts
 
@@ -476,10 +478,22 @@ Reads Pi's JSON event stream (moved from `src/engine.ts`, which re-exports `PiJs
 
 | Name | Purpose |
 | --- | --- |
-| `PiJsonCollector` | Reads Pi's event stream line by line. `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
+| `PiJsonCollector` | Reads Pi's event stream line by line (with a `MarkerExpect` it also reads northernaut-pi's markers: `markerProblem`, `refused`, `gateMarked`; ADR 0008). `push` takes output, `line` and `tool` read one event, and `result` returns the step's result. It keeps the cost, the last message, the tool calls, the blocked commands (120 characters) and the full ones a person may grant (`asks`). |
 | `parsePiJson` | Reads a whole stream at once. |
 | `textOf` | The text of a message's content. |
 | `GATE_BLOCK` | How crew recognizes a gate refusal. What it keeps of one is `Refusals` in `src/engines/durable-gate.ts`. |
+
+## src/pi-markers.ts
+
+The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). Pi puts each in the JSON stream as one `message_end` with role `custom`; crew reads only that event's type, role and `details`, never assistant text or a tool result.
+
+| Name | Purpose |
+| --- | --- |
+| `SANDBOX_MARKER`, `GATE_MARKER` | The custom types `northernaut.sandbox-bash` and `northernaut.gate`. |
+| `RESTRICTING_VARS`, `ADVISORY_VARS` | `RESTRICTING_VARS`: the variables crew sends whose silent loss would loosen a step, which the gate must echo with the count crew sent or the step is refused. Empty until phase 2 sends `CREW_COMMAND_RULES`. `ADVISORY_VARS` (`CREW_TIER2_EXCLUDE`): a gate that drops them only asks more, so a missing or silent gate marker is warned about once and the step runs (`PiJsonCollector.gateAdvice`, `warnOnce`). |
+| `MarkerExpect`, `restrictingSent` | What a step needs from the markers (a sandbox marker; the restricting variables and their counts), and the counts read from the step's environment. |
+| `Markers` | The markers of one run. `problem` gives the reason a run is refused, or undefined: for a sandboxed step exactly one sandbox marker with `active: true` before the first assistant `message_start` or tool call (`Markers.checkpoint`; none, two, `active: false` with its reason, or one that comes after the first tool each refuse); for a sandboxed step whose `--tools` has no `bash` (`MarkerExpect.noBash`) exactly one marker with `reason: "no-bash-tool"` and not `active: true` instead, since bash cannot run at all; for each restricting variable crew sent, one gate marker without `error` that echoes it (`set`, `sent` and `accepted` equal to the count) or "the installed gate does not report <field>". |
+| `warnNoGateMarker`, `warnOnce` | Once for the process for each text: an older gate sent no gate marker; the step runs. |
 
 ## src/engines/select.ts
 
@@ -987,6 +1001,7 @@ The owner's rules (#273, #278, `docs/adr/0029-owner-rules.md`): `allowedCommands
 | `MAX_OWNER_ENTRIES`, `MAX_OWNER_ENTRY_CHARS` | 40 entries of at most 160 characters per list. |
 | `OwnerRules`, `OWNER_KEYS` | The three keys, in the file and in a folder's entry. |
 | `matchesEntry` | An entry is an exact command, or a prefix with one trailing `*`, matched against the whole trimmed command. |
+| `askedFor` | Whether a command-list entry (an exact command, or for the gate's allowed list a start) is one a list job's `askOnly` patterns name, so the job's allowed list and the repo's script commands leave it out: a listed command always asks (#299). |
 | `isAskName`, `askPatterns`, `asked`, `listedBy` | Which entries are names and which patterns; whether a job's mode still asks for a row; the pattern that makes a command park. |
 | `entryProblem` | Why one entry cannot be saved (a variable, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&`, a redirect, a bracket, a hidden character, a wildcard that is not the last character, a length over the cap). |
 | `checkOwnerRules` | The file's own check: a bad shape stops the command. |
@@ -998,13 +1013,13 @@ The owner's rules (#273, #278, `docs/adr/0029-owner-rules.md`): `allowedCommands
 
 | Name | Purpose |
 | --- | --- |
-| `ownerCommandProblems` | The save-time refusals of the allowed commands: the grant checks of #180 and the gate's own `isOutbound` and `isDangerous`. Gate rules that do not load refuse every entry. |
+| `ownerCommandProblems` | The save-time refusals of the allowed commands: the grant checks of #180 and the gate's own `isOutbound` and `isDangerous`. Gate rules that do not load refuse every entry. | A prefix entry is also checked with the space after it, so `find . -exec *` meets the `-exec` rule (#299).
 
 ## src/owner-job.ts
 
 | Name | Purpose |
 | --- | --- |
-| `ownerCommandsFor` | The owner's allowed commands for a job's next step, read fresh from `settings.json` (never `.crew.json`): empty for a CI job, a fix job and a plain job. |
+| `ownerCommandsFor` | The owner's allowed commands for a job's next step, read fresh from `settings.json` (never `.crew.json`): empty for a CI job, a fix job and a plain job. | With the gate's environment readers for the job's folder (`reads`, `envReaderFor`, passed at each step by `roleStep`) an exact entry that reads the environment is left out (#299).
 
 ## src/list-mode.ts
 
@@ -1054,7 +1069,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `TIER2_PAIRS`, `pairProblem` | The entries that only free a file together (`.env*` with `**/.env*`, `package.json` with `**/package.json`, `.npmrc` with `**/.npmrc`), and why a list that applies holds half of one. `checkSettings` refuses that, for the global list and for each folder's with it. |
 | `orphanHalves`, `dropOrphans` | The entries of a folder's list that are half a pair once the global list applies with it, and the `repos` with those taken out (an entry left empty goes). A save that only puts protection back uses them (#167). |
 | `cleanGlobs`, `checkGlobs`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH` | Trims and checks a list of Tier 2 globs (`checkGlobs`: the file's own list must already be trimmed and listed once). A glob that could never match a repo path is an error. |
-| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (77): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 23 globs (#193). A settings file near the limit gets this error, not the gate's limit at a job's start. |
+| `MAX_SETTINGS_TIER2_GLOBS` | The settings' share of the gate's `MAX_TIER2_GLOBS` (83): a list, and a folder's list with the global one, hold at most this, since a job with no `risk-map.yml` sends the gate the built-in list (`DEFAULT_TIER2`, with `ALWAYS_TIER2` in it) and `CREW_ALWAYS_TIER2` in `CREW_TIER2_GLOBS` too, 17 globs once `dropCovered` leaves out each entry whose `**/` form is also there (#193). A new built-in entry must not lower it. A settings file near the limit gets this error, not the gate's limit at a job's start. |
 | `globProblem` | Why one Tier 2 glob cannot be saved, or undefined. `cleanGlobs` uses it, and so does the panel's `POST /api/globs`, so the rule is in one place (#149). |
 
 ## src/config.ts
@@ -1269,7 +1284,7 @@ Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate 
 | `gateRulesSource`, `gateRulesRepo`, `GateRulesFrom`, `installedGateRoots` | The one resolver for every place crew loads gate rules (#221 N3): the durable engine's gate, the Claude Code hook's copy, the layers, the repo scripts and the System tab. `CREW_PI_REPO` when set; else the gate package Pi loads from its personal settings (a git entry where Pi installs it, or a local path entry, `installedGateRoots`, in Pi's order; each only when its `package.json` name is `northernaut-pi` and it has `extensions/lib/gate-rules.ts`, #221 final review I2); else `~/dev/northernaut-pi`. So crew's gate is the one Pi runs. `gateProven` reads the same settings entries. |
 | `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
 | `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
-| `sandboxBashProven` | `gateProven` with `extensions/sandbox-bash.ts` among the package's files that must load (#186 review C1): false for crew-plain, a `CREW_PI` of your own, a filter in Pi's settings or in the repo's `.pi/settings.json` that drops sandbox-bash, or a source crew cannot read. `PiEngine` refuses a sandboxed step without it, and the default sandbox falls back to the host. A static proof: another package that registers its own `bash` is past it. |
+| `sandboxBashProven` | `gateProven` with `extensions/sandbox-bash.ts` among the package's files that must load (#186 review C1): false for crew-plain, a `CREW_PI` of your own, a filter in Pi's settings or in the repo's `.pi/settings.json` that drops sandbox-bash, or a source crew cannot read. `PiEngine` refuses a sandboxed step without it, and the default sandbox falls back to the host. A static proof: another package that registers its own `bash` is past it. | `sandboxExtensionArgs` gives a sandboxed step's `--no-extensions` and `-e` arguments for exactly the gate and sandbox-bash of the package Pi's personal settings name (undefined when no such folder has both files). The static proof stays as the early message; the load marker (`src/pi-markers.ts`) is the proof at run time.
 | `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
 | `filterKeepsGate` | Pi's `applyPatterns` for the gate's file in a package entry: absent all, `[]` none, plain globs select, then every `!glob` drops, `+path` adds back, `-path` drops, whatever their order (what `pi config` writes). |
 | `gitRepoOf` | A package source as Pi reads it: a git repo (host, `owner/repo`), `other` (npm, or a local path), or undefined for a git spelling crew does not read. |

@@ -7,7 +7,8 @@ import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { removeOnExit } from "./exit-cleanup.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
-import { sandboxBashProven } from "./gate-proof.ts";
+import { sandboxBashProven, sandboxExtensionArgs } from "./gate-proof.ts";
+import { ADVISORY_VARS, restrictingSent, warnNoGateMarker, warnOnce } from "./pi-markers.ts";
 import { STEP_VARS } from "./step-guard.ts";
 import { PiJsonCollector } from "./pi-json.ts";
 export { parsePiJson, PiJsonCollector } from "./pi-json.ts";
@@ -127,9 +128,13 @@ export class PiEngine implements Engine {
 		if (req.noContext) args.push("--no-context-files"); // the judge (#208): no AGENTS.md or CLAUDE.md (Pi 1.4.0 and 1.5.0 have the flag)
 		const noGate = missingGate(this.command);
 		if (noGate) return Promise.reject(new Error(noGate));
-		if (req.sandbox && !sandboxBashProven(process.env, req.cwd)) return Promise.reject(new Error(SANDBOX_UNPROVEN));
+		// ADR 0008 decision 6: a sandboxed step loads only crew's two extensions (the load marker then confirms them), never Pi's settings, packages or the checkout's.
+		const sandboxExtensions = req.sandbox ? sandboxExtensionArgs() : undefined;
+		if (req.sandbox && (!sandboxExtensions || !sandboxBashProven(process.env, req.cwd))) return Promise.reject(new Error(SANDBOX_UNPROVEN));
+		const unsafe = sandboxExtensions?.find((a) => !SAFE_PATH.test(a));
+		if (unsafe) return Promise.reject(new Error(`Refusing unsafe extension path: ${unsafe}`));
 		// #186 fix round 2 (N1): the container writes this folder, so Pi must not load its .pi settings, extensions, skills, prompts or mcp.json on the host.
-		if (req.sandbox) args.push("--no-approve");
+		if (req.sandbox) args.push("--no-approve", ...(sandboxExtensions ?? []));
 		args.push(...extensionArgs());
 		const rules = req.noContext ? undefined : houseRulesBlock(req.houseRules); // never for the judge (#208, #272)
 		const rulesDir = rules === undefined ? undefined : houseRulesDir(rules);
@@ -140,6 +145,8 @@ export class PiEngine implements Engine {
 			}
 			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
 		}
+		const env = stepEnv(req, process.env, this.dropEnv);
+		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env) };
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// cmd /s /c strips one outer pair of quotes, so the inner quotes keep a path with spaces intact.
 		// Every argument is quoted; validation above guarantees none contains a quote or % ! ^ characters.
@@ -152,10 +159,10 @@ export class PiEngine implements Engine {
 				windowsVerbatimArguments: isCmd,
 				// Own process group off Windows, so a timeout can stop everything the step started.
 				detached: process.platform !== "win32",
-				env: stepEnv(req, process.env, this.dropEnv),
+				env,
 			});
 			// Pi streams every token as an event: never keep the whole stream, only what parsing needs.
-			const collector = new PiJsonCollector();
+			const collector = new PiJsonCollector(expect);
 			// A failed or cut-off step has spent model money too: the error carries what Pi reported so far (#54).
 			const fail = (e: unknown) => reject(withCost(e, collector.spent));
 			// A reject from another process: stop this step's whole process group (#55).
@@ -169,7 +176,16 @@ export class PiEngine implements Engine {
 				killTree(child.pid);
 				fail(new Error(`${req.role} step timed out after ${Math.round(limit / 60_000)} min`));
 			}, limit);
-			child.stdout.on("data", (d) => collector.push(String(d)));
+			let refused = false;
+			child.stdout.on("data", (d) => {
+				collector.push(String(d));
+				if (refused || !collector.refused) return;
+				// The markers do not show the setup the step was asked for: stop it before it goes on.
+				refused = true;
+				clearTimeout(timer);
+				killTree(child.pid);
+				fail(new Error(collector.refused));
+			});
 			child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
 			child.on("error", (e) => {
 				clearTimeout(timer);
@@ -178,8 +194,11 @@ export class PiEngine implements Engine {
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (code !== 0) return fail(new Error(`pi exited ${code}: ${err.slice(-500) || collector.tail}`));
+					if (code !== 0) return fail(new Error(collector.refused ?? `pi exited ${code}: ${err.slice(-500) || collector.tail}`));
 					const result = collector.result();
+					const advice = collector.gateAdvice(restrictingSent(env, ADVISORY_VARS));
+					if (advice) warnOnce(advice);
+					else if (!collector.gateMarked) warnNoGateMarker();
 					resolve(result);
 				} catch (e) {
 					fail(e);

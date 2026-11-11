@@ -1159,7 +1159,7 @@ describe("panel Risk map section", () => {
 	test("built-in rows: Remove on each removable one, the pairs as one row, Always rows with a reason and no button (#143)", () => {
 		const { defaults, always } = tier2Builtins();
 		const rows = builtinRows(always, defaults);
-		assert.deepEqual(rows.map((r) => r.globs.join(" ")), ["risk-map.yml", ".pi/**", "**/product-pack.yml", ".env* **/.env*", ".github/**", "package.json **/package.json", ".npmrc **/.npmrc", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"]);
+		assert.deepEqual(rows.map((r) => r.globs.join(" ")), ["risk-map.yml", ".pi/**", "**/product-pack.yml", ".env* **/.env*", ".github/**", "package.json **/package.json", ".npmrc **/.npmrc", "**/.gitattributes", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"]);
 		const html = section({}, { defaults, always, sources: [], excluded: { global: [], folder: [] } });
 		for (const g of always) assert.match(html, new RegExp(`<li><code>${g.replace(/[.*]/g, "\\$&")}</code> <span class="chip">Always</span> <span class="muted">[^<]+</span> <span class="muted">Cannot be removed: the permission gate keeps it for every job\\.</span></li>`), g);
 		assert.match(html, /<li><code>package\.json<\/code> <code>\*\*\/package\.json<\/code> <span class="muted">dependencies and scripts<\/span> <button id="rm-builtin-5" class="btn small" type="button" data-rm-exclude="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" aria-label="Remove package\.json and \*\*\/package\.json from the built-in list">Remove<\/button><\/li>/);

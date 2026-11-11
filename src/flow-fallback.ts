@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import type { CrewConfig } from "./config.ts";
+import type { EnvReader } from "./decisions.ts";
 import type { StepError } from "./engine.ts";
 import { runCounted, stepRequest } from "./flow-steps.ts";
 import { recordCall } from "./calls.ts";
@@ -102,12 +103,12 @@ async function runReserved(engine: Engine, store: Store, job: Job, step: Step, r
  * with the whole prompt. A resume after a crash goes on with the fallback. Crew does not fall back when the job is over its cap or
  * crew's spending cap: the step fails with the reason. `followUp`: a new message in the step's session (#231), also when a cut-off one goes on.
  */
-export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, followUp?: string): Promise<void> {
+export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, followUp?: string, reads?: EnvReader): Promise<void> {
 	const save = () => store.save(job);
 	if (followUp !== undefined) prompt = `${prompt}\n\n${followUp}`; // the whole prompt, for an engine with no session to go on and for the fallback
 	try {
 		const again = resume || followUp !== undefined;
-		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, followUp ?? (resume ? RESUME_PROMPT : prompt), again, dirname(store.dir)), ...(again ? { startPrompt: prompt } : {}), ...(followUp !== undefined ? { followUp: true as const, countedUsd: step.cost - (step.sessionCostFrom ?? 0) } : {}) }, save);
+		return await runBudgeted(engine, store, job, step, { ...stepRequest(job, step, cfg, followUp ?? (resume ? RESUME_PROMPT : prompt), again, dirname(store.dir), reads), ...(again ? { startPrompt: prompt } : {}), ...(followUp !== undefined ? { followUp: true as const, countedUsd: step.cost - (step.sessionCostFrom ?? 0) } : {}) }, save);
 	} catch (e) {
 		if (step.fallbackFrom && !cancelRequested(store.dir, job.id)) throw fallbackFailed(step, e, save); // it already ran on its fallback (a resume)
 		const why = fallbackReason(e);
@@ -123,7 +124,7 @@ export async function runWithFallback(engine: Engine, store: Store, job: Job, st
 		save();
 	}
 	try {
-		await runBudgeted(engine, store, job, step, stepRequest(job, step, cfg, prompt, false, dirname(store.dir)), save);
+		await runBudgeted(engine, store, job, step, stepRequest(job, step, cfg, prompt, false, dirname(store.dir), reads), save);
 	} catch (e) {
 		throw cancelRequested(store.dir, job.id) ? e : fallbackFailed(step, e, save);
 	}

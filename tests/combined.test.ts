@@ -352,7 +352,7 @@ describe("the northernaut-pi pin at 3edf66f (#47)", () => {
 	test("crew's built-in Tier 2 list is the gate's DEFAULT_TIER2", async () => {
 		const gate = await import("./fixtures/gate-rules.ts");
 		const { DEFAULT_TIER2 } = await import("../src/tier2-lists.ts");
-		assert.deepEqual([...DEFAULT_TIER2], [...gate.DEFAULT_TIER2]);
+		assert.deepEqual(DEFAULT_TIER2, [...gate.DEFAULT_TIER2]);
 	});
 
 	test("the Claude Code hook refuses crew bench and crew precedents, however a step wraps them", async () => {

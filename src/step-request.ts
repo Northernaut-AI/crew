@@ -2,7 +2,8 @@ import { gateTier2Globs, jobTier2Exclude } from "./ci-checks.ts";
 import type { CrewConfig } from "./config.ts";
 import { grantedTo } from "./flow-asks.ts";
 import { testsLocally } from "./flow-steps.ts";
-import { listedBy } from "./owner-rules.ts";
+import type { EnvReader } from "./decisions.ts";
+import { askedFor, listedBy } from "./owner-rules.ts";
 import { ownerCommandsFor } from "./owner-job.ts";
 import { sandboxRoot, sandboxWidens } from "./sandbox.ts";
 import type { Job, Step, StepRequest } from "./types.ts";
@@ -12,13 +13,15 @@ import type { Job, Step, StepRequest } from "./types.ts";
  * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
  * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`).
  * The owner's allowed commands (settings, ADR 0029) join them: exact ones as grants, prefixes on the allowed list only in a no-network sandbox.
+ * A list mode job's `askOnly` patterns also take entries out of the job's own allowed list and the repo's script commands: a listed command always asks (#299 M2).
+ * `reads` (#299 M1): the gate's environment readers for the job's folder, which the owner's exact entries are filtered with at each step (`ownerCommandsFor`).
  * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
  */
-export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string): StepRequest {
-	const own = ownerCommandsFor(job, home);
-	const list = allowedFor(job);
+export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string, reads?: EnvReader): StepRequest {
+	const own = ownerCommandsFor(job, home, reads);
+	const list = allowedFor(job)?.filter((c) => !askedFor(job.askOnly, c, true));
 	const allowed = list ? [...list, ...(sandboxWidens(job) ? own.prefix : [])] : []; // the owner's prefixes only in a no-network sandbox, never on the host, not even with crew's test run (ADR 0029)
-	const repo = list ? (job.repoCommands ?? []) : []; // only where the job has an allowed list at all (#69)
+	const repo = list ? (job.repoCommands ?? []).filter((c) => !askedFor(job.askOnly, c, false)) : []; // only where the job has an allowed list at all (#69)
 	const precedents = (step.precedents ?? []).filter((c) => !listedBy(job, c)); // the person's precedents (#180, `usePrecedents`), never one the list mode asks for
 	const granted = [...new Set([...grantedTo(job, step), ...repo, ...own.exact, ...precedents])]; // and the owner's exact commands (ADR 0029)
 	const tier2 = gateTier2Globs(job, home);

@@ -1,10 +1,11 @@
 import { MAX_ASK_CHARS, Refusals } from "./engines/durable-gate.ts";
 import type { StepError } from "./engine.ts";
+import { Markers, type MarkerExpect } from "./pi-markers.ts";
 import type { StepResult } from "./types.ts";
 
 interface PiEvent {
 	type?: string;
-	message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; usage?: { cost?: { total?: number } } };
+	message?: { role?: string; customType?: unknown; details?: unknown; content?: unknown; stopReason?: string; errorMessage?: string; usage?: { cost?: { total?: number } } };
 }
 
 function textOf(content: unknown): string {
@@ -41,6 +42,44 @@ export class PiJsonCollector {
 	/** Every tool call started and not yet ended, so a Tier 2 refusal of a file change is seen too. */
 	private open = new Set<string>();
 	tail = "";
+	private readonly markers = new Markers();
+	private violation: string | undefined;
+	private readonly expect: MarkerExpect | undefined;
+	/** `expect`: what the step needs from northernaut-pi's markers (src/pi-markers.ts); without it none are checked. */
+	constructor(expect?: MarkerExpect) {
+		this.expect = expect;
+	}
+
+	/** Why this run is refused for its markers, or undefined: decided at the first tool call and kept, else read as the stream stands. Ask after the last line. */
+	markerProblem(): string | undefined {
+		return this.violation ?? (this.expect ? this.markers.problem(this.expect) : undefined);
+	}
+	/** Set once a tool call or a late marker made the run refused: the engine stops the step at once, before the stream ends. */
+	get refused(): string | undefined {
+		return this.violation;
+	}
+	/** Whether the stream carried a gate marker (an older gate sends none). */
+	get gateMarked(): boolean {
+		return this.markers.gate.length > 0;
+	}
+	/** What the gate marker says about variables that only make the gate ask more (src/pi-markers.ts `ADVISORY_VARS`): a text to warn with, never a refusal. */
+	gateAdvice(sent: Readonly<Record<string, number>>): string | undefined {
+		const why = Object.keys(sent).length ? this.markers.problem({ sandbox: false, restricting: sent }) : undefined;
+		return why && `${why.replace(/^crew refuses this step: /, "crew: ")} The step ran: a gate that drops it only asks more.`;
+	}
+	private checked(): void {
+		if (this.expect && this.markers.checkpoint) this.violation ??= this.markers.problem(this.expect);
+	}
+	/** The first event where a tool could follow: the verdict is taken now and kept. */
+	private reach(): void {
+		this.markers.checkpoint = true;
+		this.checked();
+	}
+	/** A line over 5 MB was dropped unread: if it came before the check and the step needs markers, it may have been the first tool, so the step is refused. */
+	private dropped(): void {
+		const needs = this.expect && (this.expect.sandbox || Object.keys(this.expect.restricting).length > 0);
+		if (needs && !this.markers.checkpoint) this.violation ??= "crew refuses this step: a line over 5 MB arrived before crew could check the markers";
+	}
 
 	push(chunk: string): void {
 		this.buf += chunk;
@@ -53,6 +92,7 @@ export class PiJsonCollector {
 		// A single huge line is never kept: streaming updates are dropped, and an oversized final message fails the step.
 		if (this.buf.length > 5_000_000) {
 			if (this.buf.startsWith('{"type":"message_end"')) this.tooLarge = true;
+			this.dropped();
 			this.buf = "";
 		}
 	}
@@ -60,11 +100,12 @@ export class PiJsonCollector {
 	private line(raw: string): void {
 		if (raw.length > 5_000_000) {
 			if (raw.includes('"type":"message_end"')) this.tooLarge = true;
-			return;
+			return this.dropped();
 		}
 		const line = raw.trim();
 		if (line) this.tail = line.slice(-500);
 		if (line.startsWith('{"type":"tool_execution_')) return this.tool(line);
+		if (line.startsWith('{"type":"message_start"')) return this.messageStart(line);
 		if (!line.startsWith('{"type":"message_end"') && !line.includes('"type":"message_end"')) return;
 		let ev: PiEvent;
 		try {
@@ -72,13 +113,27 @@ export class PiJsonCollector {
 		} catch {
 			return;
 		}
+		if (ev.type === "message_end" && ev.message?.role === "custom") {
+			this.markers.add(ev.message.customType, ev.message.details);
+			return this.checked();
+		}
 		if (ev.type !== "message_end" || ev.message?.role !== "assistant") return;
 		this.cost += ev.message.usage?.cost?.total ?? 0;
 		this.last = ev.message;
 	}
 
+	private messageStart(line: string): void {
+		if (this.markers.checkpoint) return;
+		try {
+			if ((JSON.parse(line) as PiEvent).message?.role === "assistant") this.reach();
+		} catch {
+			// not a message_start we can read: the first tool call still takes the verdict
+		}
+	}
+
 	private tool(line: string): void {
 		const start = line.startsWith('{"type":"tool_execution_start"');
+		if (start) this.reach();
 		if (!start && (!line.startsWith('{"type":"tool_execution_end"') || !this.open.size)) return;
 		let ev: { toolCallId?: string; toolName?: string; args?: { command?: unknown }; isError?: boolean; durationMs?: number; result?: { content?: unknown } };
 		try {
@@ -107,6 +162,8 @@ export class PiJsonCollector {
 	result(): StepResult {
 		if (this.buf) this.line(this.buf);
 		this.buf = "";
+		const unmarked = this.markerProblem();
+		if (unmarked) throw new Error(unmarked);
 		if (this.tooLarge) throw new Error("pi's final message was larger than 5 MB; refusing it");
 		const last = this.last;
 		if (!last) throw new Error("pi produced no assistant message");

@@ -15,6 +15,7 @@ tier2:
   - "src/git-base.ts"
   - "src/engine.ts"
   - "src/pi-json.ts"
+  - "src/pi-markers.ts"
   - "src/config.ts"
   - "src/settings.ts"
   - "src/flow-steps.ts"
