@@ -457,7 +457,7 @@ The one wait for a lock that another crew process may hold (#225): the checkout 
 | Name | Purpose |
 | --- | --- |
 | `piArgs` | Builds Pi's arguments. Refuses MCP tools outside the Arc list, and a model name Pi would read as a flag (#82). |
-| `isClosedPipe` | A write to a Pi that already exited (EPIPE, and EOF or ECONNRESET on Windows, #82): the exit code reports the failure, so the write error is ignored. |
+| `isClosedPipe` | A write to a Pi that already exited (EPIPE, EOF or ECONNRESET on Windows, #82, and ENOTCONN on macOS): the exit code reports the failure, so the write error is ignored. |
 | `PiEngine` | Runs one step as a Pi process, in `runStep`. Its constructor takes the command, the timeout and the variables to drop. A step with a sandbox gets `--no-approve` (#186 fix round 2 N1): Pi loads none of the checkout's `.pi` settings, extensions, skills, prompts or `mcp.json`, which a command in the container can write. |
 | `killTree` | Stops a process and everything that it started. |
 | `killOrphans` | Stops what an exited process left running. On Windows it rebuilds the tree from parent process ids, started after a given time. |

@@ -45,7 +45,7 @@ test("piArgs refuses a model name that Pi would read as a flag (#82)", () => {
 
 test("a write to a Pi that already exited is no error of its own: EPIPE, and EOF and ECONNRESET as Windows reports it (#82)", () => {
 	const err = (code: string) => Object.assign(new Error(`write ${code}`), { code });
-	for (const code of ["EPIPE", "EOF", "ECONNRESET"]) assert.ok(isClosedPipe(err(code)), code);
+	for (const code of ["EPIPE", "EOF", "ECONNRESET", "ENOTCONN"]) assert.ok(isClosedPipe(err(code)), code);
 	for (const code of ["EACCES", "ENOENT", "ERR_STREAM_DESTROYED"]) assert.ok(!isClosedPipe(err(code)), code);
 	assert.ok(!isClosedPipe(new Error("no code")));
 });
