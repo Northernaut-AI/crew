@@ -87,7 +87,7 @@ describe("Claude Code's config files are Tier 2 for every engine (#193)", () => 
 		const home = homeWith(undefined);
 		assert.deepEqual(tier2Hits([...CLAUDE_FILES, "src/a.ts", "docs/CLAUDE.md.bak"], tier2Sources(repo, home).map((s) => s.glob)), CLAUDE_FILES);
 		const globs = gateTier2Globs(job(repo, { riskMap: { globs: ["src/flow.ts"] } }), home);
-		assert.ok(CREW_ALWAYS_TIER2.every((g) => globs.includes(g)), "CREW_TIER2_GLOBS carries them");
+		assert.ok(CREW_ALWAYS_TIER2.every((g) => globs.includes(g) || globs.includes(`**/${g}`)), "CREW_TIER2_GLOBS carries them, a root form as its double-star form");
 		for (const f of CLAUDE_FILES) assert.ok(rules.isTier2Path(repo, f, globs), `the gate refuses a change of ${f} with crew's globs`);
 		assert.equal(rules.isTier2Path(repo, ".claude/settings.json", []), undefined, "northernaut-pi alone does not: crew's globs are what protect them");
 	});

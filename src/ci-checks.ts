@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "./run.ts";
 import { MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, settingsTier2 } from "./settings.ts";
-import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "./tier2-lists.ts";
+import { ALWAYS_TIER2, builtinTier2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropCovered } from "./tier2-lists.ts";
 import type { Job, Scenario } from "./types.ts";
 
 /** An added line that would stop a test from running or failing (`.skip`, `.only`, `.todo`, `xit`, `fit`...). */
@@ -195,7 +195,7 @@ export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap">, h
 export class GateLimitError extends Error {}
 
 export function gateTier2Globs(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci">, home: string): string[] {
-	const globs = job.ci ? [...new Set([...job.ci.tier2Globs, ...settingsTier2Globs(job.baseRepo ?? job.repo, home)])] : jobTier2Globs(job, home);
+	const globs = dropCovered(job.ci ? [...new Set([...job.ci.tier2Globs, ...settingsTier2Globs(job.baseRepo ?? job.repo, home)])] : jobTier2Globs(job, home));
 	const long = globs.find((g) => g.length > MAX_GLOB_LENGTH);
 	if (long) throw new GateLimitError(`a Tier 2 glob is over ${MAX_GLOB_LENGTH} characters (${JSON.stringify(long.slice(0, 40))}...), so the permission gate would drop it: shorten it in risk-map.yml or the settings`);
 	if (globs.length > MAX_TIER2_GLOBS) throw new GateLimitError(`risk-map.yml and the settings have ${globs.length} Tier 2 globs together, and the permission gate takes at most ${MAX_TIER2_GLOBS}: it would drop the rest. Remove some from risk-map.yml or the settings (tier2Paths)`);

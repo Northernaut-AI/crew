@@ -144,7 +144,9 @@ describe("crew's checks and the gate leave out the same entries (#143)", () => {
 		const req = stepRequest(job, step, DEFAULTS, "p", false, h);
 		assert.deepEqual(req.tier2Exclude, PKG);
 		const gate = gateRules.tier2Globs(repo, { add: req.tier2Globs ?? [], exclude: req.tier2Exclude ?? [] });
-		assert.deepEqual(new Set(gate), new Set(jobTier2Globs(job, h)), "crew checks what the gate checks");
+		const crew = jobTier2Globs(job, h);
+		assert.ok(crew.every((g) => gate.includes(g) || gate.includes(`**/${g}`)), "crew checks what the gate checks (a root form is covered by its double-star form)");
+		assert.ok(gate.every((g) => crew.includes(g)), "and the gate checks nothing more");
 		assert.ok(!gate.includes("package.json") && gate.includes("web/**"));
 		assert.equal(stepRequest(newJob("t", folder(), DEFAULTS, {}, home()), step, DEFAULTS, "p", false, home()).tier2Exclude, undefined, "none: not passed");
 	});
@@ -166,7 +168,7 @@ describe("crew's checks and the gate leave out the same entries (#143)", () => {
 			const job = newJob("t", folder(main), DEFAULTS, { worktree: true }, h);
 			addWorktreeMap(Object.assign(job, { repo: folder(here) }), h, riskMapGlobs(job.repo));
 			assert.ok(job.riskMap?.globs?.includes("package.json") && job.riskMap.globs.includes("**/package.json"));
-			assert.ok(gateTier2Globs(job, h).includes("package.json"));
+			assert.ok(gateTier2Globs(job, h).includes("**/package.json"), "package.json itself is covered by its double-star form");
 			assert.equal(stepRequest(job, step, DEFAULTS, "p", false, h).tier2Exclude, undefined);
 		}
 		const neither = newJob("t", folder(), DEFAULTS, { worktree: true }, h);

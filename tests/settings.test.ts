@@ -5,7 +5,8 @@ import { describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
 import { checkSettings, folderKey, globProblem, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 import { gateTier2Globs } from "../src/ci-checks.ts";
-import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "../src/tier2-lists.ts";
+import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropCovered } from "../src/tier2-lists.ts";
+import { globMatcher } from "./fixtures/gate-rules.ts";
 import { proofOnlySkips } from "../src/run-options.ts";
 import { tempDir } from "./helpers/temp.ts";
 
@@ -311,22 +312,46 @@ describe("tier2Paths", () => {
 		for (const g of ["src/payments/**", "**/*.sql", " a/** ", "a..b"]) assert.equal(globProblem(g), undefined, g);
 	});
 
-	test("a folder's list and the global one together hold at most 76 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145), and the built-in and always lists take 24 (#193, .npmrc from northernaut-pi bfd6f12, and .gitattributes from phase 0b)", () => {
-		assert.equal(MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS - new Set([...DEFAULT_TIER2, ...ALWAYS_TIER2, ...CREW_ALWAYS_TIER2]).size);
-		assert.equal(MAX_SETTINGS_TIER2_GLOBS, 76);
+	test("a folder's list and the global one together hold at most 83 globs: the gate uses only the first 100 of CREW_TIER2_GLOBS (#145), and the built-in and always lists take 17 once a root form is left out for its `**/` form (#193)", () => {
+		assert.equal(MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS - dropCovered([...new Set([...DEFAULT_TIER2, ...ALWAYS_TIER2, ...CREW_ALWAYS_TIER2])]).length);
+		assert.equal(MAX_SETTINGS_TIER2_GLOBS, 83);
 		const globs = (from: number, n: number) => Array.from({ length: n }, (_, i) => `d${from + i}/**`);
-		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 76) } } }), "a glob in both counts once");
-		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 36) } } }));
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 77) }), /tier2Paths: at most 76 globs \(the gate takes 100, and 24 go to the built-in and always-Tier-2 files\): remove 1$/);
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 86) }), /: remove 10$/, "says how many to remove");
-		assert.throws(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 37) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 76 globs \(77\): remove 1/);
-		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 20) }), /at most 76 globs/, "a panel save of the global list too");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 60), repos: { "/r": { tier2Paths: globs(0, 83) } } }), "a glob in both counts once");
+		assert.doesNotThrow(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 43) } } }));
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 84) }), /tier2Paths: at most 83 globs \(the gate takes 100, and 17 go to the built-in and always-Tier-2 files\): remove 1$/);
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 93) }), /: remove 10$/, "says how many to remove");
+		assert.throws(() => checkSettings({ tier2Paths: globs(0, 40), repos: { "/r": { tier2Paths: globs(40, 44) } } }), /repos: \/r: tier2Paths: with the global tier2Paths, at most 83 globs \(84\): remove 1/);
+		assert.throws(() => updateSettings({ repos: { "/r": { tier2Paths: globs(0, 60) } } }, { tier2Paths: globs(60, 24) }), /at most 83 globs/, "a panel save of the global list too");
 		const repo = tempDir("crew-limit-");
 		const home = tempDir("crew-limit-home-");
-		saveSettings(home, { tier2Paths: globs(0, 76) });
+		saveSettings(home, { tier2Paths: globs(0, 83) });
 		assert.equal(gateTier2Globs({ repo, riskMap: {} }, home).length, 100, "no risk-map.yml: the most the settings take still fits the gate, with the built-in and always lists");
 		writeFileSync(join(repo, "risk-map.yml"), "tier2:\n");
-		assert.equal(gateTier2Globs({ repo, riskMap: { globs: [] } }, home).length, 87, "an empty map: the always lists and the settings");
+		assert.equal(gateTier2Globs({ repo, riskMap: { globs: [] } }, home).length, 90, "an empty map: the always lists and the settings");
+	});
+
+	test("a settings file with 77 tier2Paths still loads and, with the built-in and always lists, still fits the gate's 100 (a built-in entry never shrinks an owner's list)", () => {
+		const home = tempDir("crew-77-home-");
+		const repo = tempDir("crew-77-");
+		const owner = Array.from({ length: 77 }, (_, i) => `d${i}/**`);
+		writeFileSync(settingsFile(home), JSON.stringify({ tier2Paths: owner }));
+		assert.deepEqual(readSettings(home).tier2Paths, owner);
+		assert.ok(MAX_SETTINGS_TIER2_GLOBS >= 77);
+		const sent = gateTier2Globs({ repo, riskMap: {} }, home);
+		assert.ok(sent.length <= MAX_TIER2_GLOBS, `${sent.length} globs`);
+		assert.ok(owner.every((g) => sent.includes(g)) && sent.includes("**/.gitattributes"), "every owner glob and the new built-in entry reach the gate");
+		assert.ok(JSON.stringify(sent).length < 32_000, "and the variable is small");
+	});
+
+	test("a root form left out for its `**/` form matches nothing the `**/` form does not (the gate reads `**/` as zero or more folders)", () => {
+		const all = [...new Set([...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2])];
+		const dropped = all.filter((g) => !dropCovered(all).includes(g));
+		assert.deepEqual(dropped, [".env*", "package.json", ".npmrc", ".claude/**", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"]);
+		for (const g of dropped) {
+			const path = g.replace(/\*\*/g, "x").replace(/\*/g, "y");
+			assert.ok(globMatcher(`**/${g}`).test(path), `**/${g} matches ${path}`);
+			assert.ok(globMatcher(g).test(path), `${g} matches ${path}`);
+		}
 	});
 
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {
