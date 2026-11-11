@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, parse, resolve } from "node:path";
 import { spendingLeftUsd, storeCapReached } from "./budget.ts";
 import { appendChat, appendSpent, readChat } from "./chat-store.ts";
 import { redact } from "./ci-pr-body.ts";
@@ -105,6 +107,19 @@ function folderProblem(store: Store, folder: string): string | undefined {
 	return known ? undefined : `${folder} is not a folder crew knows: a chat needs a folder with a job, or one named in settings.json "repos"`;
 }
 
+/** The chat reads only its own git top level (a repo or a job's worktree): a job saved on `/` or the home folder must not widen it (review I1b). */
+function cwdProblem(cwd: string): string | undefined {
+	const real = realpathSync.native(cwd);
+	if (real === parse(real).root || folderKey(real) === folderKey(homedir())) return `${cwd} is the top or home folder: a chat reads only a repo`;
+	let top = "";
+	try {
+		top = execFileSync("git", ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"], { cwd: real, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
+	} catch {
+		// not a repo: refused below
+	}
+	return top && folderKey(realpathSync.native(top)) === folderKey(real) ? undefined : `${cwd} is not the top folder of a git repo: a chat reads only a repo or a job's worktree`;
+}
+
 /** Saves one message in the job's `events`, under its lock and from a fresh read: a thread keeps the chat after a reload (#242). */
 async function saveInJob(store: Store, id: string, message: Parameters<typeof chatEvent>[1]): Promise<void> {
 	await withJobLock(store.dir, id, async () => {
@@ -129,12 +144,14 @@ export async function askChat(d: ChatDeps, target: { jobId: string } | { folder:
 	const folder = job ? (job.baseRepo ?? job.repo) : resolve((target as { folder: string }).folder);
 	const unknown = job ? undefined : folderProblem(d.store, folder);
 	if (unknown) throw new Error(unknown);
+	// The job's worktree when it is still on disk, else the main folder; a folder chat reads the folder.
+	const cwd = job && existsSync(job.repo) ? job.repo : folder;
+	const outside = existsSync(cwd) ? cwdProblem(cwd) : undefined;
+	if (outside) throw new Error(outside);
 	const budgetUsd = budgetFor(d.store);
 	const history = job ? (job.events ?? []).filter((e) => e.kind === "chat").map((e) => ({ from: e.from ?? "crew", text: e.text ?? "" })) : readChat(home, folder).map((e) => ({ from: e.from, text: e.text }));
 	if (job) await saveInJob(d.store, job.id, { from: "person", text: message });
 	else appendChat(home, folder, { from: "person", text: message });
-	// The job's worktree when it is still on disk, else the main folder; a folder chat reads the folder.
-	const cwd = job && existsSync(job.repo) ? job.repo : folder;
 	let text: string;
 	let cost = 0;
 	try {

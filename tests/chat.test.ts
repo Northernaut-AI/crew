@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -20,11 +21,18 @@ import * as rules from "./fixtures/gate-rules.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const ID = "j202611101200ab12";
+
+/** A temp folder that is a git repo's top folder: the chat reads only those (review I1b). */
+function gitRepo(prefix: string): string {
+	const dir = tempDir(prefix);
+	execFileSync("git", ["init", "-q"], { cwd: dir });
+	return dir;
+}
 const NOW = "2026-11-10T12:00:00.000Z";
 
 function setup(over: Partial<Job> = {}, settings: object = {}) {
 	const home = tempDir("crew-chat-");
-	const repo = tempDir("crew-chat-repo-");
+	const repo = gitRepo("crew-chat-repo-");
 	writeFileSync(join(home, "settings.json"), JSON.stringify(settings));
 	const store = new Store(home);
 	const job: Job = { id: ID, task: "Fix the cookie", repo, branch: "crew/x", status: "done", round: 1, steps: [], events: [], costTotal: 0, costCap: 5, createdAt: NOW, updatedAt: NOW, ...over } as Job;
@@ -217,11 +225,53 @@ describe("a folder chat only for a folder crew knows (I1)", () => {
 	});
 
 	test("accepted for the folder of a job, its base repo, and a `repos` entry of the settings", async () => {
-		const base = tempDir("crew-chat-base-");
-		const listed = tempDir("crew-chat-listed-");
+		const base = gitRepo("crew-chat-base-");
+		const listed = gitRepo("crew-chat-listed-");
 		const s = setup({ baseRepo: base }, { repos: { [listed]: {} } });
 		for (const folder of [s.repo, base, listed]) await askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { folder }, "q");
 		assert.deepEqual(s.calls.map((c) => c.cwd), [s.repo, base, listed]);
+	});
+});
+
+describe("the chat reads only a repo's top folder, whatever folder a job names (review I1b)", () => {
+	test("a job saved on /, on the home folder or on a plain folder: no job chat and no folder chat, nothing saved, no step", async () => {
+		for (const repo of ["/", homedir(), tempDir("crew-chat-plain-")]) {
+			const s = setup({ repo, status: "cancelled" });
+			const deps = { engine: s.engine(), store: s.store, cfg: s.cfg };
+			await assert.rejects(askChat(deps, { jobId: ID }, "read it"), /a chat reads only a repo/, repo);
+			await assert.rejects(askChat(deps, { folder: repo }, "read it"), /a chat reads only a repo/, repo);
+			assert.deepEqual(s.store.load(ID).events, [], repo);
+			assert.deepEqual(readChat(s.home, repo), [], repo);
+			assert.equal(s.calls.length, 0, repo);
+		}
+	});
+
+	test("a home folder that is itself a git repo (a dotfiles repo) is still refused", async () => {
+		const home = gitRepo("crew-chat-dotfiles-");
+		const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+		process.env.HOME = home;
+		process.env.USERPROFILE = home;
+		try {
+			const s = setup({ repo: home, status: "cancelled" });
+			await assert.rejects(askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { jobId: ID }, "read it"), /the top or home folder/);
+			assert.equal(s.calls.length, 0);
+		} finally {
+			for (const [k, v] of Object.entries(was)) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+		}
+	});
+
+	test("a subfolder of a repo is not its top folder: refused; the repo itself runs", async () => {
+		const s = setup();
+		const sub = join(s.repo, "src");
+		mkdirSync(sub);
+		const settings = { repos: { [sub]: {} } };
+		writeFileSync(join(s.home, "settings.json"), JSON.stringify(settings));
+		await assert.rejects(askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { folder: sub }, "q"), /not the top folder of a git repo/);
+		await askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { folder: s.repo }, "q");
+		assert.deepEqual(s.calls.map((c) => c.cwd), [s.repo]);
 	});
 });
 
