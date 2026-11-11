@@ -227,6 +227,16 @@ When the thread moves on (a step starts or ends, a card comes), a screen reader 
 
 **Job details** opens a drawer at the right (the whole screen on a phone): folder, worktree, branch, job id, engine, **Sandbox** (on, with the image and network, or off and why, #186; none for a CI job or a job saved before), the model of each role, the cost bar, the job's notes, every action of the job (also **Delete** and **Change cost cap**), the CLI command to copy (`crew approve <job>` while a push waits, else `crew status <job>`), discovered issues, **Answered without you** with the judge's checkpoints, auto merge, and every step with its model, cost, time, blocked commands and raw output, newest first. Esc or the close button closes it. While it is open, the thread behind it is inert (Tab skips it); the list and the navigation stay usable on a wide screen. Its buttons are refused like a card's when the job moved on, and a refresh redraws it.
 
+### Chat with crew
+
+A read-only chat with crew (#265, ADR 0031), in two places: under the messages of a thread (about that job), and at `#chat` (about the folder the New job box has; the **Ask about this folder** link under the folder chip opens it). Type a question and tap Send. Crew reads the repo (the job's worktree, else the folder) and the job, and answers once the step ends, with no streaming: "crew is answering" shows meanwhile. It changes nothing: the step runs as a reviewer step under the permission gate, with the reviewer's tools at most.
+
+- **Cost.** An answer costs a few cents (`chatBudget`, default $0.05) and counts toward the [spending cap](configuration.md#settingsjson). At the cap crew refuses the question and the page shows why. The model is `models.chat` (the reviewer's by default).
+- **History.** A thread's chat is saved in the job file and is there after a reload (up to 100 messages). A folder's chat is saved in `<CREW_HOME>/chats/`, cut at 256 KB with the oldest messages dropped; their cost stays in the spending count. A job saved before this feature, a CI job and a job with no gate (`crew-plain`) have no box in the thread; the folder's chat works for every folder.
+- **Do this.** A button under an answer copies its text into the New job box. Nothing starts: you check the text, the options and the approvals, and tap Start as for any job.
+- **Waiting job.** While a job runs, its box is disabled: the job's file belongs to its runner. Ask again when it waits.
+- **Text.** The question and the answer are shown as text, never as markup. Send is a panel action, so it needs the token like every action.
+
 ### Buttons
 
 The card's buttons, by job state (the details drawer has these and Change cost cap and Delete):
