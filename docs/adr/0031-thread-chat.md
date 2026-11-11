@@ -60,4 +60,5 @@ A button on an answer copies its text into the New job composer, and nothing els
 - A chat on a job that runs now is refused (the job's file belongs to its runner). A chat on a job that waits works.
 - On Pi a step can cost more than `chatBudget`: the real cost is counted, and the next message is refused only when the cap is reached.
 - A job saved before #177 has no chat. The repo-level chat works for every folder.
+- One chat at a time in the crew home (#303): `askChat` takes the job lock's file lock on `<CREW_HOME>/chats/chat.lock`, so the CLI and the panel cannot answer together, and every write to a chat file (message and `spent` line) is under it, so the cut-and-rename cannot lose a `spent` line. A chat reserves `chatBudget` against the spending cap (`reserveChat`, as #200) while it runs; other steps see it.
 - Who watches: the code owner approves `src/chat.ts`, `src/budget.ts`, `src/config.ts` and `src/settings.ts` (Tier 2).

@@ -19,7 +19,7 @@ import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
 import { rulesView, saveChecked } from "./rules-save.ts";
-import { chatApi } from "./chat-api.ts";
+import { chatApi, chatChecked } from "./chat-api.ts";
 import { houseRulesApi, SETTINGS_BODY_MAX } from "./house-rules-api.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
@@ -239,7 +239,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				}
 			}
 			try {
-				const run = runner.start(body as never);
+				const run = runner.start(chatChecked(home, body) as never);
 				return sendJson(res, 202, { run });
 			} catch (e) {
 				const msg = e instanceof Error ? e.message : "error";

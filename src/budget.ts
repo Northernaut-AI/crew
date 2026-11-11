@@ -221,6 +221,38 @@ export const RESERVE_POLL_MS = 30_000;
 export const RESERVE_WAIT_MS = 10 * 60_000;
 
 /**
+ * Removes a reservation once the cost it covered is saved, under the lock. No lock (its wait limit, or lost to a takeover): marked released
+ * in `dropFile`, so no other job waits up to an hour on it; the next lock holder removes it from the file.
+ */
+const releaser = (store: Store, job: string, step: string, lockWaitMs?: number) => async (): Promise<void> => {
+	try {
+		await withReservations(store.dir, () => replaceReservation(store, job), lockWaitMs);
+	} catch (e) {
+		const home = dirname(store.dir);
+		appendFileSync(dropFile(home), `${job}\t${step}\n`);
+		console.error(`crew: could not take the lock to release the spending reservation of ${step} (${e instanceof Error ? e.message : e}); it is marked released in ${dropFile(home)}, and the next step that takes the lock removes it`);
+	}
+};
+
+/** The reservation key of a chat (#303): no job id looks like it, so every job's step counts it. */
+export const CHAT_RESERVATION = "chat";
+
+/**
+ * A chat's budget `usd`, reserved against crew's spending cap while it answers (#303, ADR 0031), as a step's is (#200): read and written under
+ * the reservations' lock, so the whole budget must fit in what is left after the others' reservations (else it throws and reserves nothing),
+ * and a step that starts meanwhile sees it. `release` removes it once the answer's cost is saved. No spending cap: nothing is reserved.
+ */
+export async function reserveChat(store: Store, usd: number, sessionId: string, lockWaitMs?: number): Promise<{ release: () => Promise<void> }> {
+	if (readSettings(dirname(store.dir)).spendCapUsd === undefined) return { release: async () => undefined };
+	await withReservations(store.dir, () => {
+		const left = spendingLeftUsd(store);
+		if (left < usd) throw new Error(`no chat: an answer may cost up to $${usd} (chatBudget) and only $${Math.max(left, 0).toFixed(2)} is left under crew's spending cap (what other steps reserved is counted)`);
+		replaceReservation(store, CHAT_RESERVATION, { job: CHAT_RESERVATION, step: sessionId, usd, at: new Date().toISOString(), pid: process.pid });
+	}, lockWaitMs);
+	return { release: releaser(store, CHAT_RESERVATION, sessionId, lockWaitMs) };
+}
+
+/**
  * Reserves what this step may spend (`remainingUsd`, read under the lock, so a concurrent step gets only what is left after it) and
  * returns it with `release`, which removes the reservation once the step's real cost is saved (without the lock: marks it released, `dropFile`). No spending cap: nothing is reserved.
  * Under $0.01 left after the others' reservations while the real spend is still under the cap: it checks again every `pollMs` until they
@@ -230,15 +262,7 @@ export const RESERVE_WAIT_MS = 10 * 60_000;
 export async function reserveBudget(job: Job, step: Step, store: Store, o: { signal?: AbortSignal; pollMs?: number; waitMs?: number; lockWaitMs?: number } = {}): Promise<{ usd: number; release: () => Promise<void> }> {
 	const home = dirname(store.dir);
 	if (readSettings(home).spendCapUsd === undefined) return { usd: remainingUsd(job, store), release: async () => undefined };
-	const release = async () => {
-		try {
-			await withReservations(store.dir, () => replaceReservation(store, job.id), o.lockWaitMs);
-		} catch (e) {
-			// No lock (its wait limit, or lost to a takeover): marked released, so no other job waits up to an hour on it.
-			appendFileSync(dropFile(home), `${job.id}\t${step.sessionId}\n`);
-			console.error(`crew: could not take the lock to release the spending reservation of ${step.sessionId} (${e instanceof Error ? e.message : e}); it is marked released in ${dropFile(home)}, and the next step that takes the lock removes it`);
-		}
-	};
+	const release = releaser(store, job.id, step.sessionId, o.lockWaitMs);
 	const waitMs = o.waitMs ?? RESERVE_WAIT_MS;
 	const watch = o.signal ? undefined : watchCancel(store.dir, job.id);
 	const signal = o.signal ?? watch!.signal;

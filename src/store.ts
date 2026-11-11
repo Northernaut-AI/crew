@@ -20,11 +20,14 @@ export const givesBack = (job: Pick<Job, "status" | "proposalUrl">): boolean => 
  */
 export const holdsIssue = (job: Pick<Job, "issue" | "ci" | "status" | "proposalUrl">): boolean => (job.issue !== undefined || !!job.ci?.issue) && !givesBack(job);
 
+/** crew's home: `$CREW_HOME`, else `~/.crew`. */
+export const crewHome = (): string => process.env.CREW_HOME ?? join(homedir(), ".crew");
+
 /** The logbook: one JSON file per job, written atomically after every change. */
 export class Store {
 	readonly dir: string;
 
-	constructor(dir = process.env.CREW_HOME ?? join(homedir(), ".crew")) {
+	constructor(dir = crewHome()) {
 		this.dir = join(dir, "jobs");
 		mkdirSync(this.dir, { recursive: true });
 	}
