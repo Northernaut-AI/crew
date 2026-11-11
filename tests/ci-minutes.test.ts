@@ -61,13 +61,22 @@ describe("the `changes` script", () => {
 	const run = (event: string, files: string[]): Record<string, string> => {
 		assert.ok(script, "the script was found in ci.yml");
 		const dir = tempDir("crew-ci-");
-		const git = (...a: string[]) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+		const git = (...a: string[]) => {
+			const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+			assert.equal(r.status, 0, r.stderr);
+			return r.stdout.trim();
+		};
 		git("init", "-q");
 		writeFileSync(join(dir, "README.md"), "x");
-		git("add", "."); git("commit", "-qm", "base");
+		git("add", ".");
+		git("commit", "-qm", "base");
 		const base = git("rev-parse", "HEAD");
-		for (const f of files) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), "y"); }
-		git("add", "."); git("commit", "-qm", "pr", "--allow-empty");
+		for (const f of files) {
+			mkdirSync(dirname(join(dir, f)), { recursive: true });
+			writeFileSync(join(dir, f), "y");
+		}
+		git("add", ".");
+		git("commit", "-qm", "pr", "--allow-empty");
 		const out = join(dir, "..", `out-${base}`);
 		const r = spawnSync("bash", ["-c", script as string], { cwd: dir, encoding: "utf8", env: { ...process.env, EVENT_NAME: event, BASE_SHA: base, GITHUB_OUTPUT: out } });
 		assert.equal(r.status, 0, r.stderr);
