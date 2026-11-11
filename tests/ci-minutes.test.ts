@@ -56,7 +56,8 @@ describe("ci.yml triggers and cost rules", () => {
 	});
 });
 
-describe("the `changes` script", () => {
+// The script runs on the ubuntu runner only; on Windows `bash` is often WSL, which sees another file system.
+describe("the `changes` script", { skip: process.platform === "win32" ? "a bash script for the ubuntu runner" : false }, () => {
 	const script = /^      - id: paths\n(?:        #.*\n)*        run: \|\n((?:          .*\n|\n)+?)        env:/m.exec(ci)?.[1].replace(/^ {10}/gm, "");
 	const run = (event: string, files: string[]): Record<string, string> => {
 		assert.ok(script, "the script was found in ci.yml");
