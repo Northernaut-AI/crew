@@ -24,7 +24,8 @@ function readLines(file: string): Line[] {
 	return readFileSync(file, "utf8").split("\n").flatMap<Line>((l) => {
 		try {
 			const v = JSON.parse(l) as Line;
-			return v?.kind === "chat" && typeof v.text === "string" && typeof v.time === "string" ? [v] : v?.kind === "spent" && typeof v.day === "string" && typeof v.cost === "number" ? [v] : [];
+			const costOk = (c: unknown) => typeof c === "number" && Number.isFinite(c) && c >= 0;
+			return v?.kind === "chat" && typeof v.text === "string" && typeof v.time === "string" && (v.cost === undefined || costOk(v.cost)) ? [v] : v?.kind === "spent" && typeof v.day === "string" && costOk(v.cost) ? [v] : [];
 		} catch {
 			return [];
 		}
@@ -60,6 +61,13 @@ export function appendChat(home: string, folder: string, message: Omit<ChatEvent
 	const tmp = `${file}.${process.pid}.tmp`;
 	writeFileSync(tmp, `${cut(lines).map((l) => JSON.stringify(l)).join("\n")}\n`, { mode: 0o600 });
 	renameSync(tmp, file);
+}
+
+/** Records a cost that has no message to hang on (an answer that could not be saved in its job): a `spent` line of today, which the cap counts. */
+export function appendSpent(home: string, folder: string, cost: number, now = new Date()): void {
+	if (!(cost > 0)) return;
+	mkdirSync(chatsDir(home), { recursive: true });
+	appendFileSync(chatFile(home, folder), `${JSON.stringify({ kind: "spent", day: now.toISOString().slice(0, 10), cost })}\n`, { mode: 0o600 });
 }
 
 /**

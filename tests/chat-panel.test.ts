@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { appendChat } from "../src/chat-store.ts";
-import { buildCommand } from "../src/panel/runner.ts";
+import { buildCommand, PanelRunner } from "../src/panel/runner.ts";
 import { startPanel } from "../src/panel/server.ts";
 import { refusedInStep } from "../src/step-guard.ts";
 import { chatMessages, threadMessages } from "../src/panel/ui/thread.js";
@@ -65,6 +65,24 @@ describe("the chat action and API (#265)", () => {
 		const { base } = await boot();
 		const r = await fetch(`${base}/api/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "chat", profile: "crew", repo, message: "q" }) });
 		assert.ok([401, 403].includes(r.status), String(r.status));
+	});
+});
+
+describe("one chat at a time in the whole panel (I2)", () => {
+	test("a second chat is refused while one runs, for another folder and for a job, and starts when the first ends", async () => {
+		const home = tempDir("chat-one-");
+		const cli = join(home, "slow.js");
+		writeFileSync(cli, "setTimeout(() => {}, 700);");
+		const runner = new PanelRunner(home, { cli });
+		const a = runner.start({ action: "chat", profile: "crew", repo, message: "one" });
+		const other = process.platform === "win32" ? "C:\\work\\other" : "/work/other";
+		assert.throws(() => runner.start({ action: "chat", profile: "crew", repo: other, message: "two" }), /a chat is already answering, try again when it ends/);
+		assert.throws(() => runner.start({ action: "chat", profile: "crew", jobId: ID, message: "three" }), /a chat is already answering/);
+		const end = Date.now() + 5000;
+		while (runner.get(a.id)?.exitCode === undefined && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+		const b = runner.start({ action: "chat", profile: "crew", repo: other, message: "two" });
+		assert.ok(b.id);
+		while (runner.get(b.id)?.exitCode === undefined && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
 	});
 });
 

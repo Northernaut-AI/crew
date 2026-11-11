@@ -224,8 +224,8 @@ export function buildCommand(r: ActionRequest): Command {
 
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
-/** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "bench" ? "bench" : r.action === "list" ? listBusyKey(r) : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : r.action === "chat" && r.repo ? `chat:${r.repo}` : undefined);
+/** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other); and one chat in the whole panel (#265, ADR 0031: each answer may spend, and nothing reserves it). */
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "bench" ? "bench" : r.action === "list" ? listBusyKey(r) : r.action === "chat" ? "chat" : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 const KEEP_RUNS = 200;
 const KEEP_DAYS = 30;
@@ -271,7 +271,7 @@ export class PanelRunner {
 		for (const f of this.records()) {
 			if (f.endedAt) continue;
 			if (!alive(f.pid, f.startedAt)) this.closeDead(f);
-			else if (busyKey(f) === key && !listRunEnded(this.home, f)) found = true;
+			else if ((busyKey(f) === key || (f.action === "chat" && f.jobId === key)) && !listRunEnded(this.home, f)) found = true; // a job's chat keeps the job busy too
 		}
 		return found;
 	}
@@ -300,7 +300,9 @@ export class PanelRunner {
 		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || handOver; // read only, or a cap that is only handed over
 		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" || (req.action === "chat" && req.repo !== undefined) ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
-		if (!mayOverlap && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
+		if (!mayOverlap && key === "chat" && this.busy("chat")) throw new Error("busy: a chat is already answering, try again when it ends");
+		if (!mayOverlap && key && key !== "chat" && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
+		if (!mayOverlap && req.action === "chat" && c.jobId && this.busy(c.jobId)) throw new Error(`busy: another action is running for ${c.jobId}`);
 		if (!mayOverlap && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`); // a `run` or `board` record has no job id, so busy() cannot see that it drives this job
 		const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.padEnd(13, "0");
 		const rec: RunRecord = { id, action: req.action, profile: c.profile, argv: c.args, jobId: c.jobId, ...started, startedAt: new Date().toISOString() };

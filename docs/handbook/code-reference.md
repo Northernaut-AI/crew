@@ -734,10 +734,10 @@ The thread chat (#265, ADR 0031, Tier 2): one read-only answer to one question a
 | --- | --- |
 | `MAX_MESSAGE_CHARS`, `MAX_ANSWER_CHARS`, `CHAT_TIMEOUT_MS` | A question holds at most 2,000 characters; a saved answer is cut at 20,000; a step has 5 minutes. |
 | `ChatDeps` | What a chat needs: the engine (a job's own), the logbook and the settings' config. |
-| `chatRequest` | The step request: `role: "reviewer"`, the model of `models.chat`, the tools of `tools.chat` cut to `tools.reviewer`, no allowed commands, grants, precedents or sandbox, `budgetUsd` and the time limit. Never wider than a reviewer step. |
-| `chatPrompt` | The rule first (read-only, a change is answered with "tap Do this"), then the job's task, plan, step summaries, answers, result and note, the last 10 messages and the question, each as data in a fence. Everything goes through `redact`. Never the gate log, the environment or a refused command. |
+| `chatRequest` | The step request: `role: "reviewer"`, the model of `models.chat`, the tools of `tools.chat` cut to `tools.reviewer` and never `bash`, no allowed commands, grants, precedents or sandbox, `budgetUsd` and the time limit. Never wider than a reviewer step. |
+| `chatPrompt` | The rule first (read-only, no command, a change is answered with "tap Do this"), then the job's task, plan, step summaries, answers, result and note (the note is left out when the job has pending or denied commands), the last 10 messages and the question, each as data in a fence. Everything goes through `redact`. Never the gate log, the environment or a refused command. |
 | `messageProblem` | Why a question cannot be sent (empty, too long, a NUL), or undefined. |
-| `askChat` | One question, one answer. Refused before anything is saved when the spending cap is reached (`no chat: ...`), the job is a CI job, the job has no `events` or its chat is full. Saves the person's message, runs the step with `min(chatBudget, what the cap has left)`, and saves the answer, or `crew could not answer: ...`, with its cost. A job's messages go in its `events`, a folder's in `chats/`. |
+| `askChat` | One question, one answer. Refused before anything is saved when the spending cap is reached or has less left than `chatBudget` (`no chat: ...`), the folder is not one crew knows (a `repos` entry or a job's folder), the job is a CI job, the job has no `events` or its chat is full. Saves the person's message, runs the step with `chatBudget`, and saves the answer, or `crew could not answer: ...`, with its cost. When the job's lock is held and the answer cannot be saved, its cost goes to the folder's chat file as a `spent` line, and the printed answer says so. A job's messages go in its `events`, a folder's in `chats/`. |
 
 ## src/chat-store.ts
 
@@ -747,6 +747,7 @@ The repo-level chat (#265): `<CREW_HOME>/chats/<hash of folderKey>.jsonl`, appen
 | --- | --- |
 | `MAX_BYTES` | The file is cut when it passes 256 KB, to 75% of that, newest messages kept. |
 | `chatsDir`, `chatFile` | The folder and the file of a project folder; the name is the first 32 hex digits of the SHA-256 of `folderKey`. |
+| `appendSpent` | Writes a cost with no message as a `spent` line of today, for an answer that could not be saved in its job (the job's lock was held); the spending cap counts it. |
 | `readChat` | The messages of a folder, oldest first; a line that does not parse is skipped. |
 | `appendChat` | Adds a message. On a cut, the cost of each dropped message goes first into a `spent` line of its UTC day, so the spending cap never loses money. |
 | `chatSpend` | Every chat file as a job-shaped record for `spentSince` (a `spent` line is one event at the start of its day). |

@@ -309,9 +309,9 @@ crew chat <job> [--] "<question>"
 crew chat --repo <path> [--] "<question>"
 ```
 
-One read-only answer (#265, ADR 0031). With a job, crew reads the job (task, plan, step summaries, answers, result) and its worktree, or the main folder when the worktree is gone; the question and the answer are saved in the job's `events`. With `--repo`, crew reads the folder, and the messages go to `<CREW_HOME>/chats/`. Words after `--` are the question, so one that starts with `-` is fine. The chat step runs as a reviewer step for the permission gate, with the reviewer's tools at most: it cannot write a file, push or post. The answer is printed.
+One read-only answer (#265, ADR 0031). With a job, crew reads the job (task, plan, step summaries, answers, result) and its worktree, or the main folder when the worktree is gone; the question and the answer are saved in the job's `events`. With `--repo`, crew reads the folder, and the messages go to `<CREW_HOME>/chats/`. Words after `--` are the question, so one that starts with `-` is fine. The chat step runs as a reviewer step for the permission gate, with the reviewer's read tools at most (never `bash`): it cannot run a command, write a file, push or post. `--repo` takes only a folder crew knows: one with a job, or a `repos` entry of the settings. The answer is printed.
 
-- It costs a few cents (`chatBudget` in [settings](configuration.md#settingsjson)), and the cost counts toward the spending cap. At the cap crew starts nothing and says so.
+- It costs a few cents (`chatBudget` in [settings](configuration.md#settingsjson)), and the cost counts toward the spending cap. At the cap, or when less than `chatBudget` is left under it, crew starts nothing and says so.
 - It refuses a CI job, a job saved before `events` existed, a job whose chat holds 100 messages, a question over 2,000 characters, and `crew-plain` (`CREW_PI_NO_EXTENSIONS=1`): a chat with no gate would not be read-only.
 - It is for a person: a step cannot run it.
 - The panel runs it as the `chat` action. See [Chat with crew](panel.md#chat-with-crew).

@@ -76,8 +76,8 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	coach: ["read", "grep", "find", "ls"],
 	// Reads only: crew runs the gh reads itself and puts the issues and PRs in the prompt (#114), so it never needs bash or gh.
 	triager: ["read", "grep", "find", "ls"],
-	// The reviewer's, and no more (ADR 0031): `chatTools` cuts it to what the reviewer has, so a narrower reviewer narrows the chat.
-	chat: ["read", "grep", "find", "ls", "bash", ...ARC_TOOLS],
+	// The reviewer's reads, and no more (ADR 0031): no `bash`, so the chat runs no command on the host, whatever the job's sandbox is.
+	chat: ["read", "grep", "find", "ls", ...ARC_TOOLS],
 };
 
 export const DEFAULTS: CrewConfig = {

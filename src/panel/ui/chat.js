@@ -45,7 +45,7 @@ export function chatBarHtml(target, { why, busy, error } = {}) {
 	return `<div class="chat-bar" role="group" aria-label="Ask crew">
 		<div class="composer-row"><label class="sr" for="chat-text">Ask crew about ${what}</label><textarea id="chat-text" class="composer-field" rows="1" maxlength="2000" data-chat-key="${esc(key)}" placeholder="Ask about ${what}…" aria-describedby="chat-help"${busy ? " disabled" : ""}>${esc(state.chatDrafts?.[key] ?? "")}</textarea>
 		<button type="button" class="send" data-chat-send ${target.id ? `data-id="${esc(target.id)}"` : `data-repo="${esc(target.repo)}"`} aria-label="Send question"${busy ? " disabled" : ""}>${SEND}</button></div>
-		<p id="chat-help" class="meta">${busy ? "This job runs now: ask again when it waits. " : ""}Read-only: crew reads the repo and answers, and changes nothing. An answer costs a few cents and counts toward the spending cap. Do this on an answer fills the New job box; nothing starts until you tap Start there.</p>
+		<p id="chat-help" class="meta">${busy ? "This job runs now: ask again when it waits. " : ""}Read-only: crew reads the files and answers. It runs no command and changes nothing. One chat answers at a time. An answer costs a few cents and counts toward the spending cap. Do this on an answer fills the New job box; nothing starts until you tap Start there.</p>
 		${error ? `<p class="bad-text" role="alert">${esc(error)}</p>` : ""}
 	</div>`;
 }
