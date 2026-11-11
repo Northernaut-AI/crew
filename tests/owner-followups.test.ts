@@ -37,8 +37,7 @@ describe("#299 M1: the owner's exact entries are checked with the gate's environ
 		t.after(() => (was === undefined ? delete process.env.CREW_PI_REPO : (process.env.CREW_PI_REPO = was)));
 		const m = makeJob({ rounds: [{ edit: true }], settings: { allowedCommands: ["ls config", "docker context ls"] }, start: { skipPlanApproval: true } });
 		await m.run();
-		assert.equal(m.workers()[0].grantedCommands, undefined);
-		assert.deepEqual(JSON.parse(m.workers()[0].commandRules ?? "{}").rows, [{ id: "crew.allow.0", do: "allow", cmd: "docker context ls" }], "the reader is left out; the other entry goes as an allow row (ADR 0008 phase 2b)");
+		assert.deepEqual(m.workers()[0].grantedCommands, ["docker context ls"]);
 	});
 });
 

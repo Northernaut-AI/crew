@@ -377,9 +377,9 @@ describe("list mode in a running job", () => {
 		assert.equal(named.workers()[0]?.grantedCommands, undefined);
 		const free = makeJob({ rounds: [{ edit: true }], ...mode([], { allowedCommands: ["docker context ls"] }) });
 		await free.run();
-		assert.equal(free.workers()[0]?.grantedCommands, undefined, "an exact entry goes to the gate as an allow row now, not as a grant (ADR 0008 phase 2b)");
-		assert.deepEqual(JSON.parse(free.workers()[0]?.commandRules ?? "{}").rows, [{ id: "crew.allow.0", do: "allow", cmd: "docker context ls" }]);
-		assert.equal(named.workers()[0]?.commandRules?.includes("allow"), false);
+		assert.deepEqual(free.workers()[0]?.grantedCommands, ["docker context ls"]);
+		assert.equal(free.workers()[0]?.commandRules, undefined, "allowedCommands and askOnly are not command rows (ADR 0008 phase 2b)");
+		assert.equal(named.workers()[0]?.commandRules, undefined);
 	});
 
 	test("the judge never answers in the list mode", async () => {

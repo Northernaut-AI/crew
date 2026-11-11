@@ -79,6 +79,42 @@ describe("the Rules view and its save, from the installed gate (ADR 0008 phase 2
 		assert.match(ruleRow({ id: "r", source: "yours", action: "refuse", pattern: "x", reason: "", inactive: "old gate" }), /Inactive.*old gate/);
 	});
 
+	test("the folder view shows what is in force: a global row replaced by a folder row is replaced, a global-off built-in row is off and cannot be toggled", () => {
+		const settings = {
+			commandRows: [{ id: "same", do: "block", cmd: "terraform apply" }, { id: "kept", do: "ask", cmd: "make deploy" }],
+			outsideRows: [{ id: "o", path: "/Applications", do: "allow" }],
+			turnedOff: ["danger:git-clean", "danger:git-reset-hard"],
+			repos: { "/proj": { commandRows: [{ id: "same", do: "ask", cmd: "terraform plan" }], outsideRows: [{ id: "o", path: "/opt", do: "ask" }], turnedOff: ["danger:git-reset-hard"] } },
+		};
+		const f = view(settings, {}, "/proj");
+		assert.match(byId(f, "row:all folders:same")?.replaced ?? "", /replaces it here/);
+		assert.match(byId(f, "row:all folders:o")?.replaced ?? "", /replaces it here/);
+		assert.equal(byId(f, "row:all folders:kept")?.replaced, undefined);
+		assert.equal(byId(f, "row:this folder:same")?.replaced, undefined);
+		const clean = byId(f, "danger:git-clean");
+		assert.deepEqual([clean?.off, clean?.inherited, clean?.canTurnOff], [true, true, undefined]);
+		assert.deepEqual([byId(f, "danger:git-reset-hard")?.off, byId(f, "danger:git-reset-hard")?.inherited, byId(f, "danger:git-reset-hard")?.canTurnOff], [true, undefined, true], "off in this folder too: its own checkbox stays");
+		const all = view(settings);
+		assert.equal(byId(all, "row:all folders:same")?.replaced, undefined, "the All folders view has nothing to replace it");
+		assert.deepEqual([byId(all, "danger:git-clean")?.inherited, byId(all, "danger:git-clean")?.canTurnOff], [undefined, true]);
+		assert.match(ruleRow(clean as never), /Turned off for all folders/);
+		assert.doesNotMatch(ruleRow(clean as never), /data-off-id/);
+		assert.match(ruleRow(byId(f, "row:all folders:same") as never), /Replaced/);
+	});
+
+	test("Save never drops saved turned-off ids that have no checkbox: the gate's rules did not load", () => {
+		const base = { approvals: "ask", approvalsInitial: "ask", ticked: [], patterns: "", initialAsk: [], allowed: "", initialAllowed: [] };
+		const lost = view({ turnedOff: ["danger:git-clean"] }, { schema: 0, rows: [], problem: "gate rules x not found" });
+		assert.equal(lost.rows.some((r) => r.canTurnOff), false);
+		assert.match(rulesSection(lost as never, ""), /id="s-off-kept" role="status" >the installed gate&#39;s rules could not be read; turned-off rows kept as they are/);
+		assert.deepEqual(rulesUpdate({ ...base, turnedOff: [], initialOff: ["danger:git-clean"], offBoxes: [] }), {}, "nothing sent: saved ids stay");
+		assert.deepEqual(rulesUpdate({ ...base, turnedOff: ["danger:git-clean"], initialOff: ["danger:git-clean", "x:gone"], offBoxes: ["danger:git-clean"] }), {}, "an unchanged box with a kept id sends nothing")
+		assert.deepEqual(rulesUpdate({ ...base, turnedOff: ["danger:git-reset-hard"], initialOff: ["danger:git-clean"], offBoxes: ["danger:git-reset-hard", "danger:git-clean"] }), { turnedOff: ["danger:git-reset-hard"] }, "a box that is there and unchecked turns the row on");
+		assert.deepEqual(rulesUpdate({ ...base, turnedOff: ["danger:git-reset-hard"], initialOff: ["danger:git-clean"], offBoxes: ["danger:git-reset-hard"] }).turnedOff?.sort(), ["danger:git-clean", "danger:git-reset-hard"], "one with no box is kept beside a new one");
+		const live = view({ turnedOff: ["danger:git-clean"] });
+		assert.match(rulesSection(live as never, ""), /id="s-off-kept" role="status" hidden/);
+	});
+
 	test("a save is read by the gate's own parser first: an unreadable row, a locked or unknown off id saves nothing", async (t) => {
 		const was = process.env.CREW_PI_REPO;
 		process.env.CREW_PI_REPO = fakePiRepo();

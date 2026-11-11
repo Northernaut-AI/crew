@@ -1055,8 +1055,8 @@ The owner's command rows in `settings.json` (ADR 0008 decision 4 of northernaut-
 
 | Name | Purpose |
 | --- | --- |
-| `commandRulesFor` | The value for a job's next step, or undefined when the owner has no rows (no variable, the gate behaves as before). `commandRows` become `rows`; `askOnly` command patterns of a list mode job become ask rows (`crew.ask.<n>`); exact `allowedCommands` become allow rows (`crew.allow.<n>`) and leave the grants; `outsideRows` become `outside`; `turnedOff` becomes `off`, only ids the gate marks `locked: false` and never a folder deleter. `list` is 0 (phase 3); `exposes` and `runsCode` are never sent (northernaut-pi #101). A CI, fix or plain job gets block and ask rows only. A value the parser calls unreadable, or gate rules that do not load, throw: the step does not start. |
-| `runsWorkerCode`, `MAX_ROWS`, `BuiltRules`, `unreadable` | `run: 1` only where crew already accepts running worker code with no person (a sandbox with no network, or `testsLocally`): the rule `allowedFor` uses. At most 60 rows: block and ask first, the extra exact allows stay grants. The value, with the exact commands that became allow rows; the park text. |
+| `commandRulesFor` | The value for a job's next step, or undefined when none of the three new keys applies (no variable, and the gate's rules are not even loaded: the step is main's). `commandRows` become `rows`; `outsideRows` become `outside`; `turnedOff` becomes `off`, only ids the gate marks `locked: false` and never a folder deleter. `allowedCommands` (exact and prefix) and `askOnly` are not mapped: they keep the grants, `CREW_ALLOWED_COMMANDS` and crew's own list mode on every engine. `list` is 0 (phase 3); `exposes` and `runsCode` are never sent (northernaut-pi #101). A CI, fix or plain job gets block and ask rows only. A value the parser calls unreadable, or gate rules that do not load, throw: the step does not start. |
+| `runsWorkerCode`, `BuiltRules`, `unreadable` | `run: 1` only where crew already accepts running worker code with no person (a sandbox with no network, or `testsLocally`): the rule `allowedFor` uses. The value; the park text. |
 | `rowsProblem` | The save-time check: the gate's parser reads the scope's rows, and a `turnedOff` id must be a row the installed gate lets an owner turn off. |
 
 ## src/gate-rows-api.ts
@@ -1987,8 +1987,8 @@ The Rules page of Settings (#278): every rule with its source, the commands you 
 | `ruleRow`, `rulesSection` | One row, and the page: locked gate rows, your rows, the allowed commands, the approvals choice and the `askOnly` list. |
 | `askParts`, `linesOf` | The ticked names and the typed patterns of an `askOnly` list; a textarea's lines, once each. |
 | `approvalsWarning` | Whether the list-mode warning shows. |
-| `BLOCK_NOTE`, `rowLines`, `rowsOfLines` | The words under every block row (it does not stop code the worker writes and then runs); command rows or outside rows as the form's `id \| do \| command-or-path \| note` lines, and the lines back as rows (a short line keeps what it has and the server names the problem). |
-| `rulesUpdate` | What **Save changes** sends for the rules: only what changed, now also `commandRows`, `outsideRows` and `turnedOff`. |
+| `OFF_KEPT`, `BLOCK_NOTE`, `rowLines`, `rowsOfLines` | The words under every block row (it does not stop code the worker writes and then runs); command rows or outside rows as the form's `id \| do \| command-or-path \| note` lines, and the lines back as rows (a short line keeps what it has and the server names the problem).  `OFF_KEPT` is the note shown when saved turned-off rows have no switch. |
+| `rulesUpdate` | What **Save changes** sends for the rules: only what changed, now also `commandRows`, `outsideRows` and `turnedOff`. A turned-off id with no checkbox (the gate's rules did not load) is sent back as it was, never dropped (`offBoxes` names the ids that have one). |
 
 ## src/panel/ui/house-rules.js
 

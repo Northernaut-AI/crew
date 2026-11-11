@@ -106,7 +106,7 @@ async function runReserved(engine: Engine, store: Store, job: Job, step: Step, r
  */
 export async function runWithFallback(engine: Engine, store: Store, job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, followUp?: string, reads?: EnvReader): Promise<void> {
 	const save = () => store.save(job);
-	const rules = await commandRulesFor(job, dirname(store.dir), reads); // the owner's rows, checked by the gate's parser: an unreadable value stops the step here, before it starts (ADR 0008 phase 2b)
+	const rules = await commandRulesFor(job, dirname(store.dir)); // the owner's rows, checked by the gate's parser: an unreadable value stops the step here, before it starts (ADR 0008 phase 2b)
 	if (followUp !== undefined) prompt = `${prompt}\n\n${followUp}`; // the whole prompt, for an engine with no session to go on and for the fallback
 	try {
 		const again = resume || followUp !== undefined;

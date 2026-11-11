@@ -220,9 +220,9 @@ describe("crew against real Pi", () => {
 		assert.equal(result.text, "done", "the gate echoed every count crew sent, so the step ran");
 		assert.ok(!existsSync(join(repo, "blocked.txt")), "the block row stopped the command");
 		assert.equal(result.refusalRules?.["touch blocked.txt"], "row:no-blocked");
-		assert.ok(existsSync(join(repo, "fine.txt")), "the owner's exact allowed command ran as an allow row");
+		assert.ok(existsSync(join(repo, "fine.txt")), "the owner's exact allowed command still runs as a grant, as before phase 2b");
 		const lines = readFileSync(gateLogPath(home, job.id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { command: string; decision: string; rule: string });
-		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule]), [["touch blocked.txt", "refuse", "row:no-blocked"], ["touch fine.txt", "allow", "row:crew.allow.0"]]);
+		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule]), [["touch blocked.txt", "refuse", "row:no-blocked"], ["touch fine.txt", "allow", "grant"]]);
 	});
 
 	test("a step that sent the owner's rows parks when the gate does not echo them: no gate marker at all, or a gate that reads none (ADR 0008 phase 2b)", async (t) => {

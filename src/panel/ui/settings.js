@@ -375,6 +375,7 @@ const rulesChange = () => rulesUpdate({
 	commandRows: $("#s-command-rows").value, initialCommandRows: JSON.parse($("#s-command-rows").dataset.initial),
 	outsideRows: $("#s-outside-rows").value, initialOutsideRows: JSON.parse($("#s-outside-rows").dataset.initial),
 	turnedOff: [...view.querySelectorAll("[data-off-id]")].filter((c) => c.checked).map((c) => c.dataset.offId), initialOff: JSON.parse($("#s-off-initial").dataset.initial),
+	offBoxes: [...view.querySelectorAll("[data-off-id]")].map((c) => c.dataset.offId),
 });
 document.addEventListener("change", (ev) => ev.target.id === "s-approvals" && ($("#s-approvals-warn").hidden = approvalsWarning(ev.target.value).hidden));
 

@@ -16,7 +16,7 @@ import type { Job, Step, StepRequest } from "./types.ts";
  * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`).
  * The owner's allowed commands (settings, ADR 0029) join them: exact ones as grants, prefixes on the allowed list only in a no-network sandbox.
  * A list mode job's `askOnly` patterns also take entries out of the job's own allowed list and the repo's script commands: a listed command always asks (#299 M2).
- * `rules`: the owner's command rows for CREW_COMMAND_RULES (`commandRulesFor`, ADR 0008 phase 2b); the exact allowed commands among them leave the grants.
+ * `rules`: the owner's command rows for CREW_COMMAND_RULES (`commandRulesFor`, ADR 0008 phase 2b): only `commandRows`, `outsideRows` and `turnedOff`, never `allowedCommands` or `askOnly`.
  * `reads` (#299 M1): the gate's environment readers for the job's folder, which the owner's exact entries are filtered with at each step (`ownerCommandsFor`).
  * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
  */
@@ -26,7 +26,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 	const allowed = list ? [...list, ...(sandboxWidens(job) ? own.prefix : [])] : []; // the owner's prefixes only in a no-network sandbox, never on the host, not even with crew's test run (ADR 0029)
 	const repo = list ? (job.repoCommands ?? []).filter((c) => !askedFor(job.askOnly, c, false)) : []; // only where the job has an allowed list at all (#69)
 	const precedents = (step.precedents ?? []).filter((c) => !listedBy(job, c)); // the person's precedents (#180, `usePrecedents`), never one the list mode asks for
-	const granted = [...new Set([...grantedTo(job, step), ...repo, ...own.exact.filter((c) => !rules?.moved.includes(c)), ...precedents])]; // and the owner's exact commands (ADR 0029), unless they go as allow rows
+	const granted = [...new Set([...grantedTo(job, step), ...repo, ...own.exact, ...precedents])]; // and the owner's exact commands (ADR 0029)
 	const tier2 = gateTier2Globs(job, home);
 	const exclude = jobTier2Exclude(job, home);
 	return {

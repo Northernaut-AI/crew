@@ -21,15 +21,20 @@ export const LIST_RISK = "In list mode a person is asked only for the entries be
 const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
 const ACTION = { ask: "Asks you", refuse: "Refused", allow: "Allowed" };
 
+/** Said when saved turned-off rows have no checkbox because the gate's rules did not load: Save sends them back unchanged. */
+export const OFF_KEPT = "the installed gate's rules could not be read; turned-off rows kept as they are";
+
 /** The line under an owner's block row, in the words of ADR 0008 decision 4. */
 export const BLOCK_NOTE = "stops the command when it is typed; it does not stop code the worker writes and then runs";
 
-/** The chips a row may carry besides its source and action: its kind, not in force, never fires, can be turned off, turned off. */
+/** The chips a row may carry besides its source and action: its kind, not in force, never fires, can be turned off, replaced by a folder row, turned off (here or for all folders). */
 const chips = (row) => [
 	row.kind && row.source === "yours" ? `<span class="chip">${esc(row.kind)}</span>` : "",
 	row.inactive ? `<span class="chip attention" title="${esc(row.inactive)}">Inactive</span> <span class="muted">${esc(row.inactive)}</span>` : "",
 	row.neverFires ? `<span class="chip attention" title="The command is plainly read-only, so the gate allows it before it reaches an ask row">Never fires</span>` : "",
 	row.canTurnOff ? `<label class="check"><input type="checkbox" data-off-id="${esc(row.id)}" ${row.off ? "checked" : ""}> <span class="chip">Can turn off</span></label>` : "",
+	row.replaced ? `<span class="chip attention" title="${esc(row.replaced)}">Replaced</span> <span class="muted">${esc(row.replaced)}</span>` : "",
+	row.inherited ? `<span class="chip attention">Turned off for all folders</span> <span class="muted">change it under All folders</span>` : row.off ? `<span class="chip attention">Off</span>` : "",
 	row.note ? `<span class="muted">${esc(row.note)}</span>` : "",
 ].filter(Boolean).join(" ");
 
@@ -87,6 +92,7 @@ export function rulesSection(rules, scope) {
 		<textarea id="s-outside-rows" class="field mono" rows="3" data-initial="${esc(JSON.stringify(rules.outsideRows ?? []))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-outside-help">${esc(rowLines(rules.outsideRows, true))}</textarea>
 		<p id="s-outside-help" class="muted">One per line: <code>id | allow | /Applications | note</code>, with <code>ask</code> or <code>block</code> in place of <code>allow</code>. A path is absolute, with one <code>*</code> at the end at most; at most 20 rows. An <code>allow</code> row lets a read-only command name that place, and may never cover your home folder, crew's home, Pi's agent folder or a folder above them. The gate's parser checks every row when you save.</p>
 		<span id="s-off-initial" hidden data-initial="${esc(JSON.stringify(rules.turnedOff ?? []))}"></span>
+		<p class="note warn" id="s-off-kept" role="status" ${(rules.turnedOff ?? []).length && !rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_KEPT)}</p>
 		<h3>The rules in force</h3>
 		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above and under Tier 2 files.</p>
 		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}`;
@@ -96,14 +102,16 @@ export function rulesSection(rules, scope) {
 export const approvalsWarning = (value) => ({ hidden: value !== "list" });
 
 /** What Save sends for this section: only what changed, as the other per-folder values are. `read`: the page's controls as plain values. */
-export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed, commandRows = /** @type {string | undefined} */ (undefined), initialCommandRows = /** @type {unknown[]} */ ([]), outsideRows = /** @type {string | undefined} */ (undefined), initialOutsideRows = /** @type {unknown[]} */ ([]), turnedOff = /** @type {string[] | undefined} */ (undefined), initialOff = /** @type {string[]} */ ([]) }) {
+export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed, commandRows = /** @type {string | undefined} */ (undefined), initialCommandRows = /** @type {unknown[]} */ ([]), outsideRows = /** @type {string | undefined} */ (undefined), initialOutsideRows = /** @type {unknown[]} */ ([]), turnedOff = /** @type {string[] | undefined} */ (undefined), initialOff = /** @type {string[]} */ ([]), offBoxes = /** @type {string[] | undefined} */ (undefined) }) {
 	const ask = [...ticked, ...linesOf(patterns)];
+	// A saved id with no checkbox (the gate's rules did not load) is never dropped: it goes back as it was.
+	const kept = turnedOff === undefined ? initialOff : [...new Set([...turnedOff, ...initialOff.filter((id) => offBoxes && !offBoxes.includes(id))])];
 	return {
 		...(approvals !== approvalsInitial ? { approvals } : {}),
 		...(JSON.stringify([...ask].sort()) !== JSON.stringify([...initialAsk].sort()) ? { askOnly: ask } : {}),
 		...(JSON.stringify(linesOf(allowed)) !== JSON.stringify(initialAllowed) ? { allowedCommands: linesOf(allowed) } : {}),
 		...(commandRows !== undefined && JSON.stringify(rowsOfLines(commandRows, false)) !== JSON.stringify(initialCommandRows) ? { commandRows: rowsOfLines(commandRows, false) } : {}),
 		...(outsideRows !== undefined && JSON.stringify(rowsOfLines(outsideRows, true)) !== JSON.stringify(initialOutsideRows) ? { outsideRows: rowsOfLines(outsideRows, true) } : {}),
-		...(turnedOff !== undefined && JSON.stringify([...turnedOff].sort()) !== JSON.stringify([...initialOff].sort()) ? { turnedOff } : {}),
+		...(kept.length !== initialOff.length || kept.some((id) => !initialOff.includes(id)) ? { turnedOff: kept } : {}),
 	};
 }
