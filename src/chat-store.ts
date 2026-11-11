@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatEvent } from "./job-events.ts";
+import { lockHolder, withJobLock } from "./job-lock.ts";
 import { folderKey } from "./settings.ts";
 import type { Job } from "./types.ts";
 
 /**
  * The repo-level chat (#265, ADR 0031): `<CREW_HOME>/chats/<hash of folderKey>.jsonl`, append-only, one JSON line per message, in the shape
  * of a job's `ChatEvent`. The file is cut at MAX_BYTES: the oldest lines go, and the cost of each goes first into a `spent` line of its UTC
- * day, so crew's spending cap (src/budget.ts) never loses money. A line that does not parse is skipped.
+ * day, so crew's spending cap (src/budget.ts) never loses money. A line that does not parse is skipped. Every write is under the chat lock (`withChatLock`).
  */
 export const MAX_BYTES = 256 * 1024;
 const KEEP_BYTES = Math.floor(MAX_BYTES * 0.75);
@@ -51,11 +52,14 @@ function cut(lines: Line[]): Line[] {
 	return [...[...spent].map(([day, cost]): Spent => ({ kind: "spent", day, cost })), ...kept];
 }
 
-/** Adds a message to a folder's chat. Not atomic across processes: the panel runs one chat per folder at a time (`busyKey`). */
-export function appendChat(home: string, folder: string, message: Omit<ChatEvent, "time" | "kind">, now = new Date()): void {
+/**
+ * The one write path of a folder's chat file, for a message and for a `spent` line: append, and cut when over MAX_BYTES. The cut rewrites
+ * the file, so a writer that is not alone could lose a line: every caller holds the chat lock (`withChatLock`, taken by `askChat`).
+ */
+function write(home: string, folder: string, line: Line): void {
 	mkdirSync(chatsDir(home), { recursive: true });
 	const file = chatFile(home, folder);
-	appendFileSync(file, `${JSON.stringify({ time: now.toISOString(), kind: "chat", ...message })}\n`, { mode: 0o600 });
+	appendFileSync(file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
 	const lines = readLines(file);
 	if (lines.reduce((n, l) => n + JSON.stringify(l).length + 1, 0) <= MAX_BYTES) return;
 	const tmp = `${file}.${process.pid}.tmp`;
@@ -63,11 +67,36 @@ export function appendChat(home: string, folder: string, message: Omit<ChatEvent
 	renameSync(tmp, file);
 }
 
-/** Records a cost that has no message to hang on (an answer that could not be saved in its job): a `spent` line of today, which the cap counts. */
+/** Adds a message to a folder's chat. Under the chat lock (`withChatLock`). */
+export const appendChat = (home: string, folder: string, message: Omit<ChatEvent, "time" | "kind">, now = new Date()): void => write(home, folder, { time: now.toISOString(), kind: "chat", ...message });
+
+/** Records a cost that has no message to hang on (an answer that could not be saved in its job): a `spent` line of today, which the cap counts. Under the chat lock, as `appendChat`. */
 export function appendSpent(home: string, folder: string, cost: number, now = new Date()): void {
-	if (!(cost > 0)) return;
-	mkdirSync(chatsDir(home), { recursive: true });
-	appendFileSync(chatFile(home, folder), `${JSON.stringify({ kind: "spent", day: now.toISOString().slice(0, 10), cost })}\n`, { mode: 0o600 });
+	if (cost > 0) write(home, folder, { kind: "spent", day: now.toISOString().slice(0, 10), cost });
+}
+
+const CHAT_LOCK = "chat";
+export const CHAT_BUSY = "a chat is already answering, try again when it ends";
+const answering = new Set<string>();
+
+/**
+ * Runs `work` as the only chat of this crew home (#303, ADR 0031): the lock file `<CREW_HOME>/chats/chat.lock` (the job lock's file lock,
+ * src/job-lock.ts: kept fresh by its holder, taken over when its beat stopped after a crash), shared by `crew chat` and the panel's chats.
+ * A second chat, in this process or another, gets CHAT_BUSY and nothing runs. Any other failure to take the lock is thrown as it is.
+ */
+export async function withChatLock<T>(home: string, work: () => Promise<T>): Promise<T> {
+	if (answering.has(home)) throw new Error(CHAT_BUSY); // the job lock lets a nested call of the same process through
+	answering.add(home);
+	let ran = false;
+	try {
+		mkdirSync(chatsDir(home), { recursive: true });
+		return await withJobLock(chatsDir(home), CHAT_LOCK, () => ((ran = true), work()));
+	} catch (e) {
+		if (!ran && lockHolder(chatsDir(home), CHAT_LOCK) !== undefined) throw new Error(CHAT_BUSY);
+		throw e;
+	} finally {
+		answering.delete(home);
+	}
 }
 
 /**
