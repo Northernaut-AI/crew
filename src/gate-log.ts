@@ -23,8 +23,9 @@ export const gateLogPath = (home: string, jobId: string): string => join(home, "
 export function prepareGateLog(file: string): boolean {
 	try {
 		mkdirSync(dirname(file), { recursive: true });
+		if (lstatSync(dirname(file)).isSymbolicLink()) return false; // a linked job folder (a junction on Windows) is not written through
 		const noFollow = constants.O_NOFOLLOW ?? 0;
-		if (!noFollow && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return false; // Windows has no O_NOFOLLOW: a link (a junction too) is not written through
+		if (!noFollow && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return false; // Windows has no O_NOFOLLOW: a file link is not written through
 		closeSync(openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | noFollow, 0o600));
 		return true;
 	} catch {

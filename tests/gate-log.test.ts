@@ -363,6 +363,16 @@ describe("round 2 minors", () => {
 		assert.equal(existsSync(target), false, "the link's target was not created");
 	});
 
+	test("prepareGateLog does not write into a linked job folder (a junction on Windows)", () => {
+		const dir = tempDir("crew-gl-");
+		const target = join(dir, "elsewhere");
+		mkdirSync(target);
+		mkdirSync(join(dir, "jobs"));
+		symlinkSync(target, join(dir, "jobs", ID), "junction");
+		assert.equal(prepareGateLog(gateLogPath(dir, ID)), false);
+		assert.equal(existsSync(join(target, "gate.log")), false, "nothing was created through the link");
+	});
+
 	test("a Tier 2 path that ends in the suffix text is kept whole, and read once", () => {
 		const r = new Refusals();
 		r.add("write", rules.ruleNote("Tier 2 file (blocked: no UI to confirm): odd [rule x]", "tier2"));
