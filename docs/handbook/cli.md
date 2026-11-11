@@ -19,6 +19,7 @@ Run `crew` with no command to see the short help.
 | [`crew log`](#crew-log) | Shows the outputs of steps. |
 | [`crew issues`](#crew-issues) | Lists the bugs and ideas that a job's steps reported, and can file them. |
 | [`crew improve`](#crew-improve) | Tests skill edits from a finished job. |
+| [`crew chat`](#crew-chat) | Asks crew one read-only question about a job or a folder, and saves the answer in the chat. |
 | [`crew retro`](#crew-retro) | Finds problems that repeat across past jobs, with plain rules and no model, and can file the ones you pick as GitHub issues. |
 | [`crew bench`](#crew-bench) | Runs finished jobs again with today's skills, prompts, models and engine, and compares. |
 | [`crew board`](#crew-board) | Starts jobs for ready GitHub issues, one issue you chose, or a list of issues you chose (a list run). |
@@ -327,6 +328,20 @@ Tests skill edits from a finished job. The coach also reads recent failed and ma
 | `--compact <skill>` | off | Merge and cut: one shorter version of `skills/<skill>/SKILL.md`, with 5 runs per arm, kept when it is not worse in the trial and in the replay. `<job>` is then optional (default: the latest finished, approved job). See [Merge and cut](improve.md#merge-and-cut). |
 
 Full guide: [crew improve](improve.md).
+
+## crew chat
+
+```
+crew chat <job> [--] "<question>"
+crew chat --repo <path> [--] "<question>"
+```
+
+One read-only answer (#265, ADR 0031). With a job, crew reads the job (task, plan, step summaries, answers, result) and its worktree, or the main folder when the worktree is gone; the question and the answer are saved in the job's `events`. With `--repo`, crew reads the folder, and the messages go to `<CREW_HOME>/chats/`. Words after `--` are the question, so one that starts with `-` is fine. The chat step runs as a reviewer step for the permission gate, with the reviewer's read tools at most (never `bash`): it cannot run a command, write a file, push or post. `--repo` takes only a folder crew knows: one with a job, or a `repos` entry of the settings. The answer is printed.
+
+- It costs a few cents (`chatBudget` in [settings](configuration.md#settingsjson)), and the cost counts toward the spending cap. At the cap, or when less than `chatBudget` is left under it, crew starts nothing and says so.
+- It refuses a CI job, a job saved before `events` existed, a job whose chat holds 100 messages, a question over 2,000 characters, and `crew-plain` (`CREW_PI_NO_EXTENSIONS=1`): a chat with no gate would not be read-only.
+- It is for a person: a step cannot run it.
+- The panel runs it as the `chat` action. See [Chat with crew](panel.md#chat-with-crew).
 
 ## crew bench
 

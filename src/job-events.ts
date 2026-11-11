@@ -11,11 +11,27 @@ export const TOUCH_CAUSES: TouchCause[] = ["plan", "push", "park", "tier2", "tes
 
 export interface JobEvent {
 	time: string;
-	/** `stop`: crew stopped for a person; `person`: a person answered (the stop before it). */
-	kind: "stop" | "person";
-	cause: TouchCause;
+	/** `stop`: crew stopped for a person; `person`: a person answered (the stop before it); `chat`: a message of the thread chat (#265, ADR 0031). */
+	kind: "stop" | "person" | "chat";
+	/** Of a stop or a person's answer; a chat message has none, and no metric reads it. */
+	cause?: TouchCause;
 	act?: "approve" | "reject" | "resume";
+	/** A chat message: who wrote it, its text, and for crew's answer the model and the `cost` of its step, which crew's spending cap counts (`spentSince`). */
+	from?: "person" | "crew";
+	text?: string;
+	cost?: number;
+	model?: string;
 }
+
+/** A chat message as the folder chat file keeps it (src/chat-store.ts): a `JobEvent` of kind `chat`. */
+export interface ChatEvent extends JobEvent {
+	kind: "chat";
+	from: "person" | "crew";
+	text: string;
+}
+
+/** Chat events in one job, at most: every answer's cost stays in the count, and the file stays small. */
+export const MAX_CHAT_EVENTS = 100;
 
 /** The statuses that wait for a person. */
 const WAITS: Job["status"][] = ["awaiting_plan_approval", "awaiting_push_approval", "needs_human", "proposal", "over_budget", "failed"];
@@ -56,10 +72,17 @@ export function stopCause(job: Pick<Job, "status" | "note" | "verdict" | "pendin
 function push(job: Job, e: JobEvent): void {
 	if (!job.events) return; // a job saved before #177: its history is unknown, and a few entries now would look like all of it
 	job.events.push(e);
-	while (job.events.length > MAX_EVENTS) {
+	while (job.events.filter((x) => x.kind !== "chat").length > MAX_EVENTS) { // chat events are cut by their own limit: dropping one would lose its cost
 		const oldestStop = job.events.findIndex((x) => x.kind === "stop"); // the touches are the facts: the oldest stops go first
-		job.events.splice(oldestStop >= 0 ? oldestStop : 0, 1);
+		job.events.splice(oldestStop >= 0 ? oldestStop : job.events.findIndex((x) => x.kind !== "chat"), 1);
 	}
+}
+
+/** A chat message in the job's `events`; false when the job has none (saved before #177, so no chat) or its chat is full. A person's message needs room for its answer too: the answer's cost must always be saved. */
+export function chatEvent(job: Job, message: Omit<ChatEvent, "time" | "kind">, now = new Date()): boolean {
+	if (!job.events || job.events.filter((e) => e.kind === "chat").length >= MAX_CHAT_EVENTS - (message.from === "person" ? 1 : 0)) return false;
+	push(job, { time: now.toISOString(), kind: "chat", ...message });
+	return true;
 }
 
 /** `Crew.stop`: a status that waits for a person is a stop. */

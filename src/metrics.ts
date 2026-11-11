@@ -124,7 +124,7 @@ export function jobMetrics(job: Job, reverted: Set<string> = new Set()): JobMetr
 	let touches: Partial<Record<TouchCause, number>> | undefined;
 	if (events) {
 		touches = {};
-		for (const e of events) if (e.kind === "person") touches[e.cause] = (touches[e.cause] ?? 0) + 1;
+		for (const e of events) if (e.kind === "person" && e.cause) touches[e.cause] = (touches[e.cause] ?? 0) + 1;
 	}
 	const stops = events?.filter((e) => e.kind === "stop");
 	return {

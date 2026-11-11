@@ -76,6 +76,8 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	coach: ["read", "grep", "find", "ls"],
 	// Reads only: crew runs the gh reads itself and puts the issues and PRs in the prompt (#114), so it never needs bash or gh.
 	triager: ["read", "grep", "find", "ls"],
+	// The reviewer's reads, and no more (ADR 0031): no `bash`, so the chat runs no command on the host, whatever the job's sandbox is.
+	chat: ["read", "grep", "find", "ls", ...ARC_TOOLS],
 };
 
 export const DEFAULTS: CrewConfig = {
@@ -88,6 +90,8 @@ export const DEFAULTS: CrewConfig = {
 		coach: "anthropic/claude-opus-5-5",
 		// New job's duplicate check (#114). Writes no code and reviews none; crew checks its answer.
 		triager: "anthropic/claude-sonnet-5-5",
+		// The reviewer's model (ADR 0031): `layerModels` makes it follow the reviewer when no layer names `chat`.
+		chat: "openai/gpt-6-sol",
 	},
 	tools: {
 		planner: [...ALLOWED_TOOLS.planner],
@@ -97,6 +101,7 @@ export const DEFAULTS: CrewConfig = {
 		reviewer: [...ALLOWED_TOOLS.reviewer],
 		coach: [...ALLOWED_TOOLS.coach],
 		triager: [...ALLOWED_TOOLS.triager],
+		chat: [...ALLOWED_TOOLS.chat],
 	},
 	maxReviewRounds: 3,
 	costCapUsd: 5,
@@ -109,6 +114,9 @@ export const DEFAULTS: CrewConfig = {
 export const MAX_COST_CAP_USD = 50;
 /** The highest spending cap for all jobs together (settings.json `spendCapUsd`, #112): a typo of a few zeros is refused. */
 export const MAX_SPEND_CAP_USD = 100 * MAX_COST_CAP_USD;
+/** The thread chat's budget for one answer (#265, ADR 0031, settings `chatBudget`): the default, and the most a typo may set. */
+export const DEFAULT_CHAT_BUDGET_USD = 0.05;
+export const MAX_CHAT_BUDGET_USD = 5;
 /** How long crew's own test run may take, on the host or in a sandbox container. */
 export const TEST_TIMEOUT_MS = 30 * 60_000;
 
@@ -190,6 +198,7 @@ export function layerModels(base: Record<Role, string>, layers: (ModelSettings |
 			fallbacks[role] = setting.fallback;
 		}
 	}
+	if (!layers.some((l) => l && "chat" in l)) models.chat = models.reviewer; // the chat's default is the reviewer's model (ADR 0031)
 	return { models, fallbacks };
 }
 
@@ -272,7 +281,7 @@ export function operatorModels(raw: string | undefined): Record<Role, string> | 
 	const bad = CI_ROLES.filter((r) => typeof m[r] !== "string" || !validModelName(m[r] as string));
 	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
 	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
-	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager };
+	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, chat: (m as Record<Role, string>).reviewer };
 }
 
 /** The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. One rule for the CLI, the panel and the durable engine (#56). */

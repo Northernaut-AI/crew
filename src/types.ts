@@ -16,8 +16,12 @@ export type { Engine, StepRequest, StepResult } from "./engine-types.ts";
 export type { ReviewComment } from "./fix-review.ts";
 export type { Answer, AutoCause, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 
-/** `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists. */
-export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager";
+/**
+ * `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists.
+ * `chat` (#265, ADR 0031): answers a person's question about a repo or a job. It has a model and tools of its own in the settings, but its step runs as the `reviewer`
+ * for the gate (src/chat.ts), and it is never a job step: no job's `steps` has one.
+ */
+export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager" | "chat";
 
 export type JobStatus =
 	| "planning"

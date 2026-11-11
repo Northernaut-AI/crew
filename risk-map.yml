@@ -50,6 +50,8 @@ tier2:
   - "src/flow-judge.ts"
   - "src/review-model.ts"
   - "src/calls.ts"
+  - "src/chat.ts"
+  - "src/chat-store.ts"
   - "src/git-checkpoint.ts"
   - "src/flow-role-step.ts"
   - "src/flow-stops.ts"

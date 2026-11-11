@@ -351,7 +351,7 @@ export function relTime(t, now = Date.now()) {
 	return at.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-const TABS = ["jobs", "board", "logs", "improve", "system", "settings", "tools"];
+const TABS = ["jobs", "board", "logs", "improve", "system", "settings", "tools", "chat"];
 
 /** The screen an address names: untrusted, and a job id goes into an API path. A Settings section is checked by settings.js. #more: old Tools. */
 export function parseRoute(hash) {

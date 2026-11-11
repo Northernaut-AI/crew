@@ -40,6 +40,7 @@ src/
   retro.ts          crew retro: repeating problems across past jobs, by plain rules (#298)
   retro-read.ts     crew retro: reads job files one by one, skips what is not a job record
   retro-cli.ts      crew retro: its arguments, the issue text and the filing
+  log-cli.ts        crew log: each step's output
   step-guard.ts     no person-only command inside a crew step
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
   job-events.ts     each stop for a person and each person's answer, on the job (#177)
@@ -698,6 +699,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `askCostCap` | `crew resume --cost-cap` on a job another process runs: checks the cap, hands it to that process (`sendCostCap`) and starts no second runner. If that process let go meanwhile, it takes the cap itself under the job's lock. Returns the job as it will be, with a note. |
 | `setCostCap` | The new cap on a job this process holds, saved. A cap sent earlier is dropped first, so it cannot undo this one. |
 | `takeCostCap` | The running loop takes a sent cap at each check, checked again; a file that is not a number fails the job. A stop and a resume take it in drop mode: a cap that no longer fits is dropped with a warning, never thrown. |
+| `withChatSpend` | The jobs plus one job-shaped record per folder chat file (`chatSpend`), so the spending cap counts a repo-level chat as it counts a job's (#265). Used by `readableJobs`, `crew stats` and the panel's summary. |
 
 ## src/retro.ts
 
@@ -722,6 +724,12 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | --- | --- |
 | `issueTitle`, `issueText` | The title and body of the GitHub issue for a finding: the normalised text, counts, job ids and dates only, cleaned with `cleanModelText`. |
 | `retroMain` | `crew retro`: the list or `--json`; with `--file <n,m> --repo <folder>` the dry run (target first), or with `--yes` the duplicate search and the filing of the picked rows. |
+
+## src/log-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `logMain` | `crew log <job> [role]`: each step's role, round, model, status, cost and output (or error). |
 
 ## src/stats.ts
 
@@ -751,6 +759,58 @@ The one fact the metrics need that a job file did not keep (#177, ADR 0025). A j
 | `stopEvent` | `Crew.stop`: a status that waits for a person is a stop. At most 200 entries a job: the oldest stops go first, never a touch. |
 | `undoEvent` | A person's undo of a deny without them (#221) while the job waits: a touch of its own cause, `undo`; it answers no stop. |
 | `personEvent` | Approve, reject, and the resume of a `failed` or `over_budget` job that runs again: a person touch, with the cause of the stop it answers (the last stop no approve answered yet: a park keeps its cause through a deny), else `stopCause`. A reject of a running job is none. Every base-branch hold (`hold` in `src/base-sync.ts`) records its stop too. |
+| `ChatEvent`, `MAX_CHAT_EVENTS`, `chatEvent` | A message of the thread chat (#265, ADR 0031) as an entry of kind `chat`: `from` (person or crew), `text`, and for crew's answer its `model` and `cost`, which `spentSince` counts. `chatEvent` adds one to a job under its lock; it refuses (false) a job with no `events` and a job with `MAX_CHAT_EVENTS` (100) chat messages, and keeps one place free for crew's answer. The trim of the 200 entries never drops a chat message. |
+
+## src/chat.ts
+
+The thread chat (#265, ADR 0031, Tier 2): one read-only answer to one question about a job or a folder. The engine request says `role: "reviewer"`, so the permission gate, the Claude Code hook and the durable gate treat the step as a reviewer step.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_MESSAGE_CHARS`, `MAX_ANSWER_CHARS`, `CHAT_TIMEOUT_MS` | A question holds at most 2,000 characters; a saved answer is cut at 20,000; a step has 5 minutes. |
+| `ChatDeps` | What a chat needs: the engine (a job's own), the logbook and the settings' config. |
+| `chatRequest` | The step request: `role: "reviewer"`, the model of `models.chat`, the tools of `tools.chat` cut to `tools.reviewer` and never `bash`, no allowed commands, grants, precedents or sandbox, `budgetUsd` and the time limit. Never wider than a reviewer step. |
+| `chatPrompt` | The rule first (read-only, no command, a change is answered with "tap Do this"), then the job's task, plan, step summaries, answers, result and note (the note is left out when the job has pending or denied commands), the last 10 messages and the question, each as data in a fence. Everything goes through `redact`. Never the gate log, the environment or a refused command. |
+| `messageProblem` | Why a question cannot be sent (empty, too long, a NUL), or undefined. |
+| `askChat` | One question, one answer. Refused before anything is saved when the spending cap is reached or has less left than `chatBudget` (`no chat: ...`), the folder is not one crew knows (a `repos` entry or a job's folder), the job is a CI job, the job has no `events` or its chat is full. Saves the person's message, runs the step with `chatBudget`, and saves the answer, or `crew could not answer: ...`, with its cost. When the job's lock is held and the answer cannot be saved, its cost goes to the folder's chat file as a `spent` line, and the printed answer says so. A job's messages go in its `events`, a folder's in `chats/`. |
+
+## src/chat-store.ts
+
+The repo-level chat (#265): `<CREW_HOME>/chats/<hash of folderKey>.jsonl`, append-only, owner-only.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_BYTES` | The file is cut when it passes 256 KB, to 75% of that, newest messages kept. |
+| `chatsDir`, `chatFile` | The folder and the file of a project folder; the name is the first 32 hex digits of the SHA-256 of `folderKey`. |
+| `appendSpent` | Writes a cost with no message as a `spent` line of today, for an answer that could not be saved in its job (the job's lock was held); the spending cap counts it. |
+| `readChat` | The messages of a folder, oldest first; a line that does not parse is skipped. |
+| `appendChat` | Adds a message. On a cut, the cost of each dropped message goes first into a `spent` line of its UTC day, so the spending cap never loses money. |
+| `chatSpend` | Every chat file as a job-shaped record for `spentSince` (a `spent` line is one event at the start of its day). |
+
+## src/chat-cli.ts
+
+| Name | Purpose |
+| --- | --- |
+| `chatArgs` | `crew chat <job> [--] "<question>"` or `crew chat --repo <path> [--] "<question>"`: the target and the question; the words after `--` are the question whatever they say. |
+| `chatMain` | Runs one chat with the job's own engine and prints the answer. Refuses `CREW_PI_NO_EXTENSIONS=1`: a chat with no gate would not be read-only. |
+
+## src/panel/chat-api.ts and src/panel/chat-command.ts
+
+| Name | Purpose |
+| --- | --- |
+| `chatApi` | `GET /api/chat?repo=<folder>`: a folder's chat, after the panel's token check; the folder must be an absolute local path. |
+| `chatCommand` | The panel's `chat` action as `crew chat` arguments: a `jobId` or a `repo`, not both, never `crew-plain`; the question goes after `--`. |
+
+## src/panel/ui/chat.js
+
+The chat in the page. Every text goes through `esc` or `agentMarkdown`. "Do this" copies an answer into the New job box and starts nothing.
+
+| Name | Purpose |
+| --- | --- |
+| `chatKey` | The key of a chat: a job's id or a folder's path. |
+| `chatRunState` | From the panel's run records: whether an answer is on its way, or the reason the newest question was refused (the spending cap, a full chat). |
+| `chatMessageHtml`, `chatBarHtml`, `threadChatBar` | One message, the question box (with the reasons it may be missing: a job saved before the chat, a job with no gate), and the box of a job's thread. |
+| `chatScreen` | The folder's chat page at `#chat`. |
 
 ## src/metrics.ts
 
@@ -978,6 +1038,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | Name | Purpose |
 | --- | --- |
 | `costCapArgs`, `approvalsArgs` | The panel's `costCap` and `approvals` as `crew run` arguments, or the error. `approvals` is for a local job only. Moved here from `src/panel/runner.ts` for its file limit. |
+| `modelArgs` | The panel's `models` as `--model role=model` arguments, or the error. Moved here from `runner.ts` (400-line limit). |
 
 ## src/tier2-lists.ts
 
@@ -1024,6 +1085,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
+| `DEFAULT_CHAT_BUDGET_USD`, `MAX_CHAT_BUDGET_USD` | What one chat answer may spend by default ($0.05) and at most ($5): the bounds of `chatBudget` in settings (#265). |
 
 ## src/types.ts
 
@@ -1760,6 +1822,7 @@ A job as one conversation (Job threads), built from the job file alone. No DOM a
 | `cardButtons` | The last card's buttons, each a `data-confirm` action: a parked job's **Allow once** (`scope: "once"`), **Allow for this repo…** and **Deny**, or **Go on without them**; **Approve plan**, **Create PR**, the approve or resume of another stop; **Reject**; a result's **File issues (N)**. |
 | `verdictOf` | The reviewer's verdict line (`VERDICT: APPROVE`) in a step's output. |
 | `sandboxText` | The details drawer's Sandbox row (#186): on with the image and network (`sandboxCfg`), or off and why (`sandboxOff`); nothing for a CI job or one saved before. |
+| `chatMessages` | The chat messages of a job (`events` of kind `chat`) or of a folder, oldest first: `chat-person` and `chat-crew` (with `cost`, `model` and `index`), and a `chat-pending` row while an answer is on its way. `threadMessages` includes them in time order. |
 
 ## src/panel/ui/thread-view.js
 

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { Bench, BENCH_LAST, formatBench, pickBenchJobs, testsWhere } from "./bench.ts";
 import { MAX_COST_CAP_USD } from "./config.ts";
-import { refuseNewJob, reservedUsd, spendLine, spendReport } from "./budget.ts";
+import { refuseNewJob, reservedUsd, spendLine, spendReport, withChatSpend } from "./budget.ts";
 import { optionValue, parseCostCap, shellTestRunner } from "./ci.ts";
 import { engineKind, jobEngine } from "./engines/select.ts";
 import { GitTrialEnv } from "./improve/env.ts";
@@ -23,7 +23,7 @@ export function statsMain(args: string[], store: Store, home: string, now = new 
 	const folder = optionValue(args, "--folder");
 	const jobs = store.list();
 	const outcomes = outcomeMetrics(jobs, home, { ...(days !== undefined ? { days: Number(days) } : {}), ...(folder !== undefined ? { folder: resolve(folder) } : {}), now });
-	const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), jobs, now, reservedUsd(home)), outcomes }; // crew's spending cap and its window (#112), and running steps' reservations (#200)
+	const stats = { ...jobStats(jobs), spend: spendReport(readSettings(home), withChatSpend(home, jobs), now, reservedUsd(home)), outcomes }; // crew's spending cap and its window (#112), and running steps' reservations (#200)
 	return args.includes("--json") ? JSON.stringify(stats, null, 2) : `${formatStats(stats)}\n${spendLine(stats.spend)}\n\n${formatMetrics(outcomes)}`;
 }
 

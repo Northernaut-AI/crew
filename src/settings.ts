@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
-import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
+import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
 import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor } from "./owner-rules.ts";
 import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
@@ -87,6 +87,8 @@ export interface CrewSettings extends OwnerRules {
 	engine?: SettingsEngine;
 	/** The user's house rules for every step, after the repo's AGENTS.md (#272, ADR 0030, src/house-rules.ts). At most MAX_HOUSE_RULES characters. Only here, never in `.crew.json`. */
 	houseRules?: string;
+	/** What one answer of the thread chat may spend, in USD (#265, ADR 0031, src/chat.ts): above 0, at most MAX_CHAT_BUDGET_USD. Absent: DEFAULT_CHAT_BUDGET_USD. Only here, never in `.crew.json`. */
+	chatBudget?: number;
 	/** Your own Claude Code plugins and skills for `claude` steps (#195, ADR 0021). Set by hand in `settings.json`; never from `.crew.json` or the panel. */
 	claude?: ClaudeSettings;
 }
@@ -186,7 +188,7 @@ function checkSpend(v: Record<string, unknown>): void {
  */
 export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(v)) throw new Error("settings must be an object");
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
@@ -194,6 +196,7 @@ export function checkSettings(v: unknown, platform: NodeJS.Platform = process.pl
 	checkEngine(v.engine);
 	checkSpend(v);
 	checkSummary(v.summaryMinutes);
+	if (v.chatBudget !== undefined && !(typeof v.chatBudget === "number" && v.chatBudget > 0 && v.chatBudget <= MAX_CHAT_BUDGET_USD)) throw new Error(`chatBudget must be a number above 0 and at most ${MAX_CHAT_BUDGET_USD}`);
 	if (v.houseRules !== undefined) checkHouseRules(v.houseRules);
 	const claude = v.claude === undefined ? undefined : checkClaudeSettings(v.claude, platform);
 	if (v.models !== undefined) checkModels(v.models, "models");

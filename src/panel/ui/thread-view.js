@@ -10,6 +10,7 @@ import { fallbackNotes } from "/models.js";
 import { mergeHtml, prNumber } from "/thread-merge.js";
 import { actionLabel, actionsFor, costPercent, esc, explainStop, findingsHtml, folderName, formatElapsed, jobFolder, jobIssue, nextHint } from "/render.js";
 import { api, skipChip, state, stuckChip, time } from "/core.js";
+import { chatMessageHtml, chatRunState, threadChatBar } from "/chat.js";
 import { cardButtons, sandboxText, threadMessages } from "/thread.js";
 
 export const STEP_TONE = { done: "good", failed: "bad", running: "active" };
@@ -128,6 +129,7 @@ function card(m, j, picker, merge) {
 const OUT_LABEL = { planner: "Show plan", reviewer: "Show review" };
 
 function message(m, j, picker, cardStep, merge) {
+	if (m.type.startsWith("chat-")) return chatMessageHtml(m, j.id);
 	if (m.type === "task") return `<li class="msg from-person"><div class="bubble person"><p class="task-title">${esc(m.title)}</p>${m.body ? `<details class="more" data-step="task:${esc(j.id)}" ${state.openSteps[`task:${j.id}`] ? "open" : ""}><summary>More</summary><div class="doc md">${agentMarkdown(m.body)}</div></details>` : ""}</div><p class="msg-meta">You · ${esc(time(m.time))}</p></li>`;
 	if (m.type === "person") return `<li class="msg from-person"><div class="bubble person">${esc(m.text)}</div><p class="msg-meta">You · ${esc(time(m.time))}</p></li>`;
 	if (m.type === "answered") return `<li class="msg from-crew"><p class="answered">${icon(ICON.answered)}<span>${esc(m.text).replace(/`([^`]+)`/g, "<code>$1</code>")}</span></p></li>`; // after esc: the code holds no markup
@@ -173,8 +175,9 @@ export async function threadScreen(id) {
 	const j = await api(`/api/jobs/${id}`);
 	const picker = j.status === "awaiting_push_approval" ? await prBasePicker(j) : "";
 	const merge = j.status === "done" ? mergeHtml(j, livePr(j), state.threadMethod) : "";
-	const msgs = threadMessages(j);
-	const now = msgs.at(-1);
+	const run = j.events?.some((e) => e.kind === "chat") || state.chatAsked === j.id ? await chatRunState({ id: j.id }, j.events?.filter((e) => e.kind === "chat").at(-1)?.time) : {};
+	const msgs = threadMessages(j, Date.now(), run.pending);
+	const now = msgs.findLast((m) => !m.type.startsWith("chat-")); // a chat under the result card is not the thread's state
 	announce(j.id, now);
 	const open = now.type === "decision" || now.type === "failed";
 	const note = actionsFor(j).includes("reject");
@@ -192,6 +195,7 @@ export async function threadScreen(id) {
 	</div>
 	${note ? `<div class="note-bar"><label class="sr" for="thread-note">Note for crew</label><textarea id="thread-note" class="note-field" rows="1" maxlength="1000" data-id="${esc(j.id)}" placeholder="Add a note with your answer…" aria-describedby="note-help">${esc(state.notes?.[j.id] ?? "")}</textarea>
 		<p id="note-help" class="meta">Goes only with a button: as the reason of Reject or Deny, or as what you did with Go on. Text alone never approves anything.</p></div>` : ""}
+	${threadChatBar(j, run)}
 	</article>${drawer(j)}</div>`;
 }
 

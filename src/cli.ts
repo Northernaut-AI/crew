@@ -25,7 +25,9 @@ import { operatorModels, parseModelArgs, type RoleModels, withJobModels } from "
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
 import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
+import { chatMain } from "./chat-cli.ts";
 import { improveMain } from "./improve-cli.ts";
+import { logMain } from "./log-cli.ts";
 import { retroMain } from "./retro-cli.ts";
 import { APPROVALS, type Approvals } from "./owner-rules.ts";
 import { issuesLine } from "./issues.ts";
@@ -75,6 +77,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
+  crew chat <job> [--] "<question>" | crew chat --repo <path> [--] "<question>"   one read-only answer about a job or a folder, saved in its chat; costs a few cents, counted toward the spending cap
   crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <n,m> --repo <folder> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
                                       --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
@@ -332,17 +335,14 @@ async function main(argv: string[]) {
 			process.exitCode = exitCodeFor(done);
 			return;
 		}
-		case "log": {
-			const job = store.load(need(rest[0]));
-			for (const s of job.steps.filter((s) => !rest[1] || s.role === rest[1])) {
-				console.log(`\n===== ${s.role} round ${s.round} (${s.model}${s.fallbackFrom ? `, fallback for ${s.fallbackFrom.model}` : ""}, ${s.status}, $${s.cost.toFixed(3)}) =====\n${s.output ?? s.error ?? ""}`);
-			}
-			return;
-		}
+		case "log":
+			return logMain(rest, store);
 		case "retro":
 			return void console.log(await retroMain(rest, store, new GitActions()));
 		case "improve":
 			return improveMain(rest, store, home);
+		case "chat":
+			return chatMain(rest, store, home);
 		case "board":
 			return boardMain(rest, { store, home, getCrew, summary });
 		case "merge":
@@ -388,7 +388,6 @@ async function main(argv: string[]) {
 			console.log(HELP);
 	}
 }
-
 
 /** After a person's command, never before it: one look at each open merge phase (#116), so a reject, delete or cancel always wins. */
 const afterCommand = async ([cmd, ...rest]: string[]) => (catchesUp(cmd, rest) ? catchUpAutoMerges(await mergeDeps(dirname(new Store().dir))) : undefined);

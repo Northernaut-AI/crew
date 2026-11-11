@@ -170,3 +170,13 @@ html:has(#view .thread) { scroll-padding: 10rem 0 8rem; }
 	.thread-head, .note-bar, .composer { position: static; }
 	html:has(#view .thread) { scroll-padding: calc(var(--top) + 0.5rem) 0 calc(var(--bar) + 0.5rem); }
 }
+
+/* The chat with crew (#265): a bar under the messages that scrolls with the page (the note-bar is the sticky one), and Do this under an answer. */
+a.chip-btn { text-decoration: none; }
+.chat-bar { margin: 0 -1rem; padding: 0.5rem 1rem 0.75rem; border-top: 1px solid var(--line); }
+.chat-bar .meta { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.75rem; }
+.chat-do { margin-top: 0.5rem; min-height: 44px; }
+.chat-text { white-space: pre-wrap; }
+@media (min-width: 960px) {
+	.chat-bar { margin: 0; padding-inline: 0; }
+}

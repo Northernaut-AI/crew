@@ -6,22 +6,22 @@ import { SAFE_BRANCH } from "../actions.ts";
 import { ISSUE_REF } from "../ci.ts";
 import { capHandedOver } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
-import { JOB_ROLES, validModelName } from "../config.ts";
 import { asksArgs, MAX_RESULT_CHARS } from "../flow-asks.ts";
 import { alive, getJob, piCommand, type Profile, type RunRecord } from "./data.ts";
 import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded } from "./list-command.ts";
 import { prCommand } from "./pr-command.ts";
 import { benchCommand } from "./bench-command.ts";
-import { approvalsArgs, costCapArgs } from "./run-args.ts";
+import { chatCommand } from "./chat-command.ts";
+import { approvalsArgs, costCapArgs, modelArgs } from "./run-args.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
 const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"];
-const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench"];
+const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench", "chat"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs", "message"];
 
 export interface ActionRequest {
 	action: string;
@@ -71,6 +71,8 @@ export interface ActionRequest {
 	reviews?: boolean; conflicts?: boolean;
 	/** bench (#228): the jobs to replay, as the Run benchmark sheet showed them. */
 	jobs?: string[];
+	/** chat (#265): the question, for a thread's chat (`jobId`) or a folder's (`repo`). */
+	message?: string;
 	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. */
 	costCap?: number;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
@@ -117,16 +119,6 @@ function flag(v: unknown, name: string): boolean {
 	return v === true;
 }
 
-function modelArgs(v: unknown): string[] {
-	if (v === undefined) return [];
-	if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("models must be an object of role: model");
-	return Object.entries(v).flatMap(([role, model]) => {
-		if (!(JOB_ROLES as string[]).includes(role)) throw new Error(`models: a job has no role named ${role}`);
-		if (typeof model !== "string" || !validModelName(model)) throw new Error(`models: invalid model name for ${role}`);
-		return ["--model", `${role}=${model}`];
-	});
-}
-
 /** Turns a request into the exact argv for the CLI. Throws on anything outside the allowlist. */
 export function buildCommand(r: ActionRequest): Command {
 	const unknown = Object.keys(r).filter((k) => !FIELDS.includes(k));
@@ -138,6 +130,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (profile === "crew-plain" && (r.action === "board" || r.action === "list")) throw new Error("the board reads issues that other people write, so it needs the permission gate");
 	for (const k of ["issues", "listRun", "listDo", "seen"] as const) if (r[k] !== undefined && r.action !== "list" && !(k === "seen" && r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for list${k === "seen" ? ", and for board with issueNumber" : ""}`);
 	if (r.jobs !== undefined && r.action !== "bench") throw new Error("jobs is only allowed for bench");
+	if (r.message !== undefined && r.action !== "chat") throw new Error("message is only allowed for chat");
 	if (profile === "crew-plain" && r.action === "bench") throw new Error("a bench replays jobs with today's agents, so it needs the permission gate");
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
@@ -192,6 +185,7 @@ export function buildCommand(r: ActionRequest): Command {
 			return cmd(prCommand(r, repoPath(r.repo)));
 		case "list": return cmd(listCommand(r, repoPath));
 		case "bench": return cmd(benchCommand(r, jobId));
+		case "chat": return cmd(chatCommand(r, jobId, repoPath), r.jobId === undefined ? undefined : jobId(r.jobId));
 		case "issues": {
 			const id = jobId(r.jobId);
 			return cmd(["issues", id, "--file"], id);
@@ -230,8 +224,8 @@ export function buildCommand(r: ActionRequest): Command {
 
 const defaultCli = () => fileURLToPath(new URL("../cli.ts", import.meta.url));
 
-/** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other). */
-const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "bench" ? "bench" : r.action === "list" ? listBusyKey(r) : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
+/** What must not run twice at once: a job, the board, or a new run in one repo (two would switch its branch under each other); and one chat in the whole panel (#265, ADR 0031: each answer may spend, and nothing reserves it). */
+const busyKey = (r: Pick<RunRecord, "action" | "jobId" | "repo" | "issueNumber" | "pr" | "listRun" | "listDo">) => r.action === "bench" ? "bench" : r.action === "list" ? listBusyKey(r) : r.action === "chat" ? "chat" : r.jobId ?? (r.pr ? `pr:${r.repo}#${r.pr}` : r.action === "board" ? (r.issueNumber ? `board:${r.repo}#${r.issueNumber}` : `board:${r.repo}`) : r.action === "run" && r.repo ? `repo:${r.repo}` : undefined);
 
 const KEEP_RUNS = 200;
 const KEEP_DAYS = 30;
@@ -277,7 +271,7 @@ export class PanelRunner {
 		for (const f of this.records()) {
 			if (f.endedAt) continue;
 			if (!alive(f.pid, f.startedAt)) this.closeDead(f);
-			else if (busyKey(f) === key && !listRunEnded(this.home, f)) found = true;
+			else if ((busyKey(f) === key || (f.action === "chat" && f.jobId === key)) && !listRunEnded(this.home, f)) found = true; // a job's chat keeps the job busy too
 		}
 		return found;
 	}
@@ -304,9 +298,11 @@ export class PanelRunner {
 		if (req.action === "improve" && this.piRepo) c.args.push("--pi", this.piRepo);
 		else if (handOver) c.args.push("--cap-only");
 		const mayOverlap = req.action === "log" || (req.action === "board" && req.dryRun) || handOver; // read only, or a cap that is only handed over
-		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" ? { repo: resolve(req.repo as string) } : {};
+		const started = req.action === "list" ? listRecord(req) : req.action === "run" ? { repo: resolve(req.repo as string), ...(req.issue !== undefined ? { issue: req.issue.trim() } : { task: (req.task as string).trim() }) } : req.issueNumber !== undefined ? { repo: resolve(req.repo as string), issueNumber: req.issueNumber } : req.pr !== undefined ? { repo: resolve(req.repo as string), pr: req.pr } : req.action === "board" || (req.action === "chat" && req.repo !== undefined) ? { repo: resolve(req.repo as string) } : {};
 		const key = busyKey({ action: req.action, jobId: c.jobId, ...started });
-		if (!mayOverlap && key && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
+		if (!mayOverlap && key === "chat" && this.busy("chat")) throw new Error("busy: a chat is already answering, try again when it ends");
+		if (!mayOverlap && key && key !== "chat" && this.busy(key)) throw new Error(`busy: another action is running for ${key}`);
+		if (!mayOverlap && req.action === "chat" && c.jobId && this.busy(c.jobId)) throw new Error(`busy: another action is running for ${c.jobId}`);
 		if (!mayOverlap && c.jobId && getJob(this.home, c.jobId)?.liveRun) throw new Error(`busy: another action is running for ${c.jobId}`); // a `run` or `board` record has no job id, so busy() cannot see that it drives this job
 		const id = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`.padEnd(13, "0");
 		const rec: RunRecord = { id, action: req.action, profile: c.profile, argv: c.args, jobId: c.jobId, ...started, startedAt: new Date().toISOString() };
