@@ -264,6 +264,11 @@ export type GateRulesFrom = "CREW_PI_REPO" | "package" | "dev";
  * when it is the gate (`isGateRoot`: its package.json name and its gate rules). A project's `.pi/settings.json` is never read here.
  */
 export function installedGateRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+	return personalGateRoots(env).filter(isGateRoot);
+}
+
+/** The folders Pi's personal settings name as the gate package (a git entry where Pi installs it, or a local path), before any check of what is in them. */
+function personalGateRoots(env: NodeJS.ProcessEnv): string[] {
 	const piDir = resolve(defaultPiDir(env));
 	const personal = read(join(piDir, "settings.json"));
 	const mine = personal && personal !== "broken" ? (packageEntries(personal) ?? []) : [];
@@ -271,7 +276,17 @@ export function installedGateRoots(env: NodeJS.ProcessEnv = process.env): string
 		const r = gitRepoOf(entry.source);
 		if (r && r !== "other") return isGate(r) ? [rootOf(piDir, r)] : [];
 		return r === "other" && !entry.source.trim().startsWith("npm:") ? [piPath(entry.source, piDir)] : [];
-	}).filter(isGateRoot);
+	});
+}
+
+/**
+ * Pi's arguments for a sandboxed step's extensions (ADR 0008 decision 6): `--no-extensions` and an explicit `-e` for exactly crew's two,
+ * the permission gate and sandbox-bash of the package Pi's personal settings name, so Pi's settings, packages and the checkout load nothing
+ * else. Undefined when no such folder holds both files. The load marker (src/pi-markers.ts) then confirms the set.
+ */
+export function sandboxExtensionArgs(env: NodeJS.ProcessEnv = process.env): string[] | undefined {
+	const root = personalGateRoots(env).find((r) => SANDBOX_FILES.every((f) => existsSync(join(r, f))));
+	return root === undefined ? undefined : ["--no-extensions", ...SANDBOX_FILES.flatMap((f) => ["-e", join(root, f)])];
 }
 
 /**

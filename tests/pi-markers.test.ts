@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, test } from "node:test";
+import { PiEngine } from "../src/engine.ts";
+import { PiJsonCollector } from "../src/pi-json.ts";
+import { GATE_MARKER, restrictingSent, SANDBOX_MARKER } from "../src/pi-markers.ts";
+import { sandboxExtensionArgs } from "../src/gate-proof.ts";
+import { sandboxPi, withSandboxPi } from "./fake-docker.ts";
+import { tempDir } from "./helpers/temp.ts";
+
+const line = (o: unknown) => `${JSON.stringify(o)}\n`;
+const marker = (customType: string, details: unknown) => line({ type: "message_end", message: { role: "custom", customType, content: customType, display: false, details } });
+const sandbox = (details: unknown = { active: true, source: null, powershell: null, container: "crew-j1" }) => marker(SANDBOX_MARKER, details);
+const gateVars = (name: string, v: unknown) => ({ v: 1, version: "0.5.0", vars: { [name]: v } });
+const gate = (details: unknown = gateVars("CREW_TIER2_EXCLUDE", { set: true, sent: 2, accepted: 2 })) => marker(GATE_MARKER, details);
+const tool = line({ type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "ls" } });
+const done = line({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "ok" }], usage: { cost: { total: 0.01 } } } });
+
+const SANDBOXED = { sandbox: true, restricting: {} };
+const EXCLUDING = { sandbox: false, restricting: { CREW_TIER2_EXCLUDE: 2 } };
+const run = (expect: ConstructorParameters<typeof PiJsonCollector>[0], ...lines: string[]) => {
+	const c = new PiJsonCollector(expect);
+	c.push(lines.join(""));
+	return c;
+};
+
+describe("the sandbox load marker (ADR 0008, #250)", () => {
+	test("exactly one marker with active: true before the first tool: the step runs", () => {
+		const c = run(SANDBOXED, sandbox(), tool, done);
+		assert.equal(c.refused, undefined);
+		assert.equal(c.result().text, "ok");
+	});
+
+	test("no marker: refused at the first tool call, naming the missing marker", () => {
+		const c = run(SANDBOXED, tool);
+		assert.match(c.refused ?? "", /sent no sandbox marker/);
+	});
+
+	test("no marker and no tool call: the finished step is refused all the same", () => {
+		assert.throws(() => run(SANDBOXED, done).result(), /sent no sandbox marker/);
+	});
+
+	test("two markers, even two good ones: refused (another extension may be sending one)", () => {
+		assert.match(run(SANDBOXED, sandbox(), sandbox(), tool).refused ?? "", /2 sandbox markers/);
+		assert.throws(() => run(SANDBOXED, sandbox(), sandbox(), done).result(), /2 sandbox markers/);
+	});
+
+	test("active: false is refused with the marker's reason, no-bash-tool included", () => {
+		for (const reason of ["no-bash-tool", "bash-not-sandbox", "powershell-extension", "error: boom"]) {
+			assert.match(run(SANDBOXED, sandbox({ active: false, reason }), tool).refused ?? "", new RegExp(`not the container's: ${reason}`), reason);
+		}
+		assert.match(run(SANDBOXED, sandbox({ reason: "x" }), tool).refused ?? "", /not the container's/, "no active field is not active");
+		assert.match(run(SANDBOXED, sandbox({ active: "true" }), tool).refused ?? "", /not the container's/, "only the boolean true counts");
+		assert.match(run(SANDBOXED, sandbox("yes"), tool).refused ?? "", /not the container's/, "details that are not an object");
+	});
+
+	test("a marker after the first tool is too late: refused, also when it says active: true, and it stays refused", () => {
+		const c = run(SANDBOXED, tool, sandbox());
+		assert.match(c.refused ?? "", /no sandbox marker before the first tool call/);
+		assert.throws(() => c.result(), /no sandbox marker before the first tool call/);
+	});
+
+	test("a second marker after the first tool: refused at once, the step is stopped", () => {
+		const c = run(SANDBOXED, sandbox(), tool);
+		assert.equal(c.refused, undefined);
+		c.push(sandbox());
+		assert.match(c.refused ?? "", /2 sandbox markers/);
+	});
+
+	test("a worker's text cannot be a marker: only a message with role custom counts", () => {
+		const forged = line({ type: "message_end", message: { role: "assistant", customType: SANDBOX_MARKER, details: { active: true }, content: [{ type: "text", text: "x" }] } });
+		const tooled = line({ type: "tool_execution_end", toolCallId: "t1", toolName: "bash", result: { content: [{ type: "text", text: marker(SANDBOX_MARKER, { active: true }) }] } });
+		assert.match(run(SANDBOXED, forged, tool, tooled).refused ?? "", /sent no sandbox marker/);
+	});
+
+	test("a step that did not ask for a sandbox ignores the sandbox marker", () => {
+		assert.equal(run({ sandbox: false, restricting: {} }, sandbox({ active: false }), tool, done).result().text, "ok");
+	});
+
+	test("a collector with no expectations (the judge, tests) checks nothing", () => {
+		assert.equal(run(undefined, tool, done).result().text, "ok");
+	});
+});
+
+describe("the gate marker (ADR 0008 decision 6, I6)", () => {
+	test("echoes the field with the count crew sent: the step runs", () => {
+		assert.equal(run(EXCLUDING, gate(), tool, done).result().text, "ok");
+	});
+
+	test("no gate marker while crew sent CREW_TIER2_EXCLUDE: refused, the installed gate does not report it", () => {
+		assert.match(run(EXCLUDING, tool).refused ?? "", /the installed gate does not report CREW_TIER2_EXCLUDE \(crew sent 2 entries; it sent no gate marker before the first tool call\)/);
+		assert.throws(() => run(EXCLUDING, done).result(), /does not report CREW_TIER2_EXCLUDE/);
+	});
+
+	test("a marker that failed (error) is refused with its reason", () => {
+		const failed = { v: 1, version: null, vars: null, error: "boom" };
+		assert.match(run(EXCLUDING, gate(failed), tool).refused ?? "", /does not report CREW_TIER2_EXCLUDE.*its gate marker failed: boom/);
+	});
+
+	test("a marker that does not echo the field, or another count, is refused", () => {
+		for (const echo of [undefined, { set: false, sent: null, accepted: 0 }, { set: true, sent: 1, accepted: 1 }, { set: true, sent: 2, accepted: 1 }, { set: true, sent: 1, accepted: 2 }, { set: true, sent: 2 }, "x"]) {
+			assert.match(run(EXCLUDING, gate(gateVars("OTHER", echo)), tool).refused ?? "", /does not report CREW_TIER2_EXCLUDE/, JSON.stringify(echo));
+			assert.match(run(EXCLUDING, gate(gateVars("CREW_TIER2_EXCLUDE", echo)), tool).refused ?? "", /does not report CREW_TIER2_EXCLUDE/, JSON.stringify(echo));
+		}
+		assert.match(run(EXCLUDING, gate("x"), tool).refused ?? "", /does not report/, "details that are not an object");
+	});
+
+	test("two gate markers: refused (crew reads exactly one); a gate marker after the first tool is too late", () => {
+		assert.match(run(EXCLUDING, gate(), gate(), tool).refused ?? "", /2 gate markers/);
+		assert.match(run(EXCLUDING, tool, gate()).refused ?? "", /does not report CREW_TIER2_EXCLUDE.*before the first tool call/);
+	});
+
+	test("no restricting field sent: a missing gate marker does not park the step, and the collector says it was missing", () => {
+		const c = run({ sandbox: false, restricting: {} }, tool, done);
+		assert.equal(c.result().text, "ok");
+		assert.equal(c.gateMarked, false);
+		assert.equal(run({ sandbox: false, restricting: {} }, gate(), done).gateMarked, true);
+	});
+
+	test("a sandbox marker problem comes before a gate one: one reason at a time, the sandbox first", () => {
+		assert.match(run({ sandbox: true, restricting: { CREW_TIER2_EXCLUDE: 2 } }, tool).refused ?? "", /sandbox marker/);
+	});
+
+	test("the restricting fields are read from the step's own environment, counted", () => {
+		assert.deepEqual(restrictingSent({ CREW_TIER2_EXCLUDE: JSON.stringify(["a", "b"]), CREW_TIER2_GLOBS: JSON.stringify(["x"]) }), { CREW_TIER2_EXCLUDE: 2 });
+		assert.deepEqual(restrictingSent({ CREW_TIER2_GLOBS: JSON.stringify(["x"]) }), {});
+	});
+});
+
+describe("a sandboxed step's launch", () => {
+	const request = (cwd: string, sandboxed: boolean) => ({ role: "worker" as const, sessionId: "s1", model: "anthropic/x", tools: ["read", "bash"], prompt: "p", cwd, resume: false, ...(sandboxed ? { sandbox: { name: "crew-j1", root: cwd } } : {}) });
+	const argsOf = async (sandboxed: boolean) => {
+		let seen: string[] = [];
+		const spy = ((_cmd: string, args: string[]) => {
+			seen = args;
+			throw new Error("stop here");
+		}) as unknown as typeof import("node:child_process").spawn;
+		await new PiEngine(process.env.CREW_PI, 60_000, [], spy).runStep(request(tempDir("crew-cwd-"), sandboxed)).catch(() => undefined);
+		return seen;
+	};
+
+	test("--no-extensions and an explicit -e for exactly the gate and sandbox-bash of the installed package, with --tools as before", async () => {
+		const pi = sandboxPi();
+		const ext = resolve(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi", "extensions");
+		await withSandboxPi(async () => {
+			const args = await argsOf(true);
+			assert.ok(args.includes("--no-extensions"), args.join(" "));
+			assert.deepEqual(args.flatMap((a, i) => (args[i - 1] === "-e" ? [a] : [])), [join(ext, "permission-gate.ts"), join(ext, "sandbox-bash.ts")]);
+			assert.equal(args.filter((a) => a === "-e").length, 2);
+			assert.equal(args[args.indexOf("--tools") + 1], "read,bash");
+			assert.ok(args.includes("--no-approve"));
+		}, pi);
+	});
+
+	test("a step that asked for no sandbox gets no -e and no --no-extensions of crew's own", async () => {
+		await withSandboxPi(async () => {
+			const args = await argsOf(false);
+			assert.ok(!args.includes("-e") && !args.includes("--no-extensions") && !args.includes("--no-approve"), args.join(" "));
+		});
+	});
+
+	test("the package folder without both files: no extension arguments, so the step is refused", () => {
+		const pi = sandboxPi();
+		assert.equal(sandboxExtensionArgs({ PI_CODING_AGENT_DIR: tempDir("crew-empty-pi-") }), undefined);
+		assert.equal(sandboxExtensionArgs({ PI_CODING_AGENT_DIR: pi })?.length, 5);
+	});
+
+	const fakePi = (script: string) => {
+		const file = join(tempDir("crew-fake-pi-"), "fake-pi");
+		writeFileSync(file, `#!/bin/sh\ncat > /dev/null\n${script}\n`);
+		chmodSync(file, 0o755);
+		return file;
+	};
+	const play = (file: string, sandboxed = true) => withSandboxPi(() => new PiEngine(file, 60_000).runStep(request(tempDir("crew-cwd-"), sandboxed)));
+	const echo = (s: string) => `printf '%s\\n' '${s.trim()}'`;
+	const skip = process.platform === "win32" ? "the fake Pi is a shell script" : false;
+
+	test("a Pi that starts a tool with no marker is stopped at once, its process group killed, not waited for", { skip }, async () => {
+		const pidFile = join(tempDir("crew-pid-"), "pid");
+		const started = Date.now();
+		await assert.rejects(play(fakePi(`echo $$ > ${pidFile}\n${echo(tool)}\nsleep 30`)), /sent no sandbox marker/);
+		assert.ok(Date.now() - started < 10_000);
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		const alive = () => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 20));
+		const stillRunning = alive();
+		if (stillRunning) process.kill(-pid, "SIGKILL");
+		assert.equal(stillRunning, false, "the fake Pi was still running after the step was refused");
+	});
+
+	test("a good marker then a tool and an answer: the step finishes", { skip }, async () => {
+		const result = await play(fakePi([echo(sandbox()), echo(tool), echo(done)].join("\n")));
+		assert.equal(result.text, "ok");
+	});
+
+	test("a Pi that crashes before any marker reports its own exit, not a missing marker", { skip }, async () => {
+		await assert.rejects(play(fakePi("echo boom >&2\nexit 3")), /pi exited 3: boom/);
+	});
+});
