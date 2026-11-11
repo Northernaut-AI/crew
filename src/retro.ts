@@ -36,6 +36,8 @@ export interface RetroOptions {
 export const REPEAT = 2;
 export const MANY_ROUNDS = 3;
 const MAX_TEXT = 160;
+/** Only the start of a text can reach the output, so a huge text is cut before the patterns run. */
+const MAX_INPUT = 20_000;
 const SEVERITY: Record<Signal, number> = { failure: 3, cap: 3, rounds: 2, refusal: 2, finding: 2, fallback: 1 };
 const NEXT: Record<Signal, string> = {
 	failure: "Find the cause in the logs of the jobs listed here, then fix it or make crew say it more clearly.",
@@ -46,20 +48,54 @@ const NEXT: Record<Signal, string> = {
 	fallback: "The first model failed often: check its settings, or change the role's model.",
 };
 
-/** Hides what differs between two jobs that hit the same problem. Secrets first, so a token cannot survive as a number. */
-export function normalise(text: string, job: Pick<Job, "repo" | "baseRepo"> = { repo: "" }): string {
-	let out = redact(text);
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+const field = (o: unknown, key: string): unknown => (o && typeof o === "object" ? (o as Record<string, unknown>)[key] : undefined);
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+const SECRET = "<secret>";
+/** A host name ends in one of these; `a.ts` and `retro.test.ts` are files. shortcut: a host under another ending (`.example`) stays, add it when seen. */
+const HOST_ENDING = "com|net|org|io|dev|co|ai|app|cloud|edu|gov|mil|int|local|internal|corp|lan|intranet|home|private";
+const HOST = new RegExp(`\\b(?:[a-z0-9-]+\\.)+(?:${HOST_ENDING})\\b`, "gi");
+
+/** Hides what differs between two jobs that hit the same problem. Secrets first, so a token cannot survive as a number. Not a string: absent. */
+export function normalise(input: unknown, job: Pick<Job, "repo" | "baseRepo"> = { repo: "" }): string {
+	let out = redact(text(input).slice(0, MAX_INPUT));
 	for (const root of [job.repo, job.baseRepo]) {
-		if (root && root.length > 1) out = out.split(`${root.replace(/[\\/]+$/, "")}/`).join("<repo>/");
+		if (typeof root === "string" && root.length > 1) out = out.split(`${root.replace(/[\\/]+$/, "")}/`).join("<repo>/");
 	}
 	return out
+		.replace(/\b([A-Za-z_]\w*)=\S+/g, `$1=${SECRET}`)
+		.replace(/(--?(?:password|passwd|pass|pwd|token|secret|api-?key|key)\s+)\S+/gi, `$1${SECRET}`)
+		.replace(/((?:^|\s)-u\s+|--user\s+)\S+/g, `$1${SECRET}`)
+		.replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]{6,}/gi, `$1 ${SECRET}`)
+		.replace(/\\\\[^\s\\]+(?:\\[^\s\\]+)*/g, "<path>")
+		.replace(/(?:\.\.[\\/])+[\w.@+\-/\\]*/g, "<path>")
+		.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>")
+		.replace(HOST, (host) => (host.toLowerCase() === "github.com" ? host : "<host>"))
 		.replace(/\bj\d{12}[a-z0-9]{4}\b/g, "<job>")
 		.replace(/(?<![\w.:/)>])(?:\/|~\/)(?:[\w.@+-]+\/)*[\w.@+-]+|\b[A-Za-z]:\\(?:[^\\\s]+\\)*[^\\\s]+/g, "<path>")
 		.replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, "<hash>")
+		.replace(/(?<![\w\-+/=.])(?=[\w\-+/=.]*\d)(?=[\w\-+/=.]*[A-Za-z])[\w\-+/=.]{20,}/g, SECRET)
 		.replace(/\b\d+(?:\.\d+)*\b/g, "<n>")
 		.replace(/\s+/g, " ")
 		.trim()
 		.slice(0, MAX_TEXT);
+}
+
+/** Wrappers that come before the real command; `sudo -u bob make` gives `bob` (shortcut: its flags are not parsed). */
+const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "command", "exec", "nice", "timeout"]);
+
+/** The command name only: arguments carry file content, hosts and secrets. */
+export function commandName(command: unknown): string {
+	let wrapped = false;
+	for (const word of text(command).trim().split(/\s+/).filter(Boolean)) {
+		if (/^[A-Za-z_]\w*=/.test(word)) continue;
+		if (WRAPPERS.has(word)) wrapped = true;
+		if (WRAPPERS.has(word) || (wrapped && word.startsWith("-"))) continue;
+		const name = word.replace(/^.*[\\/]/, "");
+		return /^\w[\w.+-]{0,39}$/.test(name) ? normalise(name) : "other";
+	}
+	return "";
 }
 
 interface Hit {
@@ -73,36 +109,30 @@ const hit = (signal: Signal, text: string, kind: Hit["kind"] = signal === "failu
 function refusals(job: Job): Hit[] {
 	const out: Hit[] = [];
 	for (const s of job.steps) {
-		for (const a of [...(s.asks ?? []), ...(s.ungrantable ?? [])]) out.push(hit("refusal", `gate asked about: ${normalise(a.command, job)}`));
-		for (const b of s.blocked ?? []) out.push(hit("refusal", `gate refused: ${normalise(b, job)}`));
-		for (const p of s.tier2Blocked ?? []) out.push(hit("refusal", `tier 2 path refused: ${normalise(p, job)}`));
-		for (const c of s.crewStateBlocked ?? []) out.push(hit("refusal", `crew state refused: ${normalise(c, job)}`));
+		for (const a of [...list(s.asks), ...list(s.ungrantable)]) out.push(hit("refusal", `gate asked about: ${commandName(field(a, "command"))}`));
+		for (const b of list(s.blocked)) out.push(hit("refusal", `gate refused: ${commandName(b)}`));
+		for (const p of list(s.tier2Blocked)) out.push(hit("refusal", `tier 2 path refused: ${normalise(p, job)}`));
+		for (const c of list(s.crewStateBlocked)) out.push(hit("refusal", `crew state refused: ${normalise(c, job)}`));
 	}
-	return out;
+	return out.filter((h) => !h.text.endsWith(": "));
 }
 
 function hitsOf(job: Job): Hit[] {
 	const out: Hit[] = [];
 	for (const s of job.steps) {
-		if (s.status === "failed" && s.error) out.push(hit("failure", normalise(s.error, job)));
-		if (s.fallbackFrom) out.push(hit("fallback", `fallback ${s.fallbackFrom.model} -> ${s.model}: ${normalise(s.fallbackFrom.reason, job)}`));
+		if (s.status === "failed") out.push(hit("failure", normalise(s.error, job)));
+		if (s.fallbackFrom) out.push(hit("fallback", `fallback ${normalise(field(s.fallbackFrom, "model"))} -> ${normalise(s.model)}: ${normalise(field(s.fallbackFrom, "reason"), job)}`));
 	}
-	if (job.note && (job.status === "failed" || job.status === "needs_human")) out.push(hit("failure", normalise(job.note.split(NOT_FILED)[0], job)));
-	for (const role of new Set(job.steps.map((s) => s.role))) {
-		if (job.steps.filter((s) => s.role === role).length >= MANY_ROUNDS) out.push(hit("rounds", `${role} needed ${MANY_ROUNDS} or more rounds`));
+	if (job.status === "failed" || job.status === "needs_human") out.push(hit("failure", normalise(text(job.note).split(NOT_FILED)[0], job)));
+	for (const role of new Set(job.steps.map((s) => normalise(s.role)))) {
+		if (role && job.steps.filter((s) => normalise(s.role) === role).length >= MANY_ROUNDS) out.push(hit("rounds", `${role} needed ${MANY_ROUNDS} or more rounds`));
 	}
-	if (job.status === "over_budget" || job.events?.some((e) => e.cause === "cap")) out.push(hit("cap", "job hit the cost cap"));
-	for (const f of job.findings ?? []) out.push(hit("finding", normalise(f.title, job).toLowerCase(), f.kind));
+	if (job.status === "over_budget" || list(job.events).some((e) => field(e, "cause") === "cap")) out.push(hit("cap", "job hit the cost cap"));
+	for (const f of list(job.findings)) out.push(hit("finding", normalise(field(f, "title"), job).toLowerCase(), field(f, "kind") === "bug" ? "bug" : "enhancement"));
 	return [...out, ...refusals(job)].filter((h) => h.text);
 }
 
 const day = (iso: string) => iso.slice(0, 10);
-
-/** The latest `jobs` jobs since `since` (and in `repo`), oldest first as the store lists them. */
-export function pickJobs(all: Job[], o: RetroOptions): Job[] {
-	const kept = all.filter((j) => (!o.repo || (j.baseRepo ?? j.repo) === o.repo) && (!o.since || new Date(j.createdAt) >= o.since));
-	return o.jobs === undefined ? kept : kept.slice(-o.jobs);
-}
 
 /** Repeating problems, worst first: count of jobs times severity, then count, then text. */
 export function retro(jobs: Job[]): RetroFinding[] {
@@ -137,12 +167,13 @@ export function retro(jobs: Job[]): RetroFinding[] {
 		.sort((a, b) => b.score - a.score || b.count - a.count || a.text.localeCompare(b.text));
 }
 
-export function formatRetro(found: RetroFinding[], jobsRead: number): string {
-	if (!found.length) return `crew retro: ${jobsRead} job(s) read, no repeating problem (a problem needs ${REPEAT} jobs).`;
+export function formatRetro(found: RetroFinding[], jobsRead: number, skipped = 0): string {
+	const unreadable = skipped ? ` (skipped ${skipped} unreadable job files)` : "";
+	if (!found.length) return `crew retro: ${jobsRead} job(s) read${unreadable}, no repeating problem (a problem needs ${REPEAT} jobs).`;
 	const rows = found.map((f, i) => [
 		`${i + 1}. [${f.kind}] ${f.signal}: ${f.text}`,
 		`   ${f.count} jobs x severity ${f.severity} = score ${f.score}; ${f.first} to ${f.last}; jobs: ${f.jobs.join(", ")}`,
 		`   next: ${f.next}`,
 	].join("\n"));
-	return [`crew retro: ${jobsRead} job(s) read, ${found.length} repeating problem(s), worst first.`, "", ...rows, "", "File some as GitHub issues: crew retro --file <n,m> (a dry run shows the text; --yes files)."].join("\n");
+	return [`crew retro: ${jobsRead} job(s) read${unreadable}, ${found.length} repeating problem(s), worst first.`, "", ...rows, "", "File some as GitHub issues: crew retro --file <n,m> (a dry run shows the text; --yes files)."].join("\n");
 }

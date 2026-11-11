@@ -75,7 +75,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
-  crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <n,m> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
+  crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <n,m> --repo <folder> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
                                       --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
@@ -340,7 +340,7 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "retro":
-			return void console.log(await retroMain(rest, store, new GitActions(), process.cwd()));
+			return void console.log(await retroMain(rest, store, new GitActions()));
 		case "improve":
 			return improveMain(rest, store, home);
 		case "board":

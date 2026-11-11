@@ -1,7 +1,9 @@
 import { resolve } from "node:path";
+import { originRepo } from "./actions.ts";
 import { optionValue } from "./ci.ts";
 import { cleanModelText } from "./issues.ts";
-import { formatRetro, pickJobs, retro, type RetroFinding, type RetroOptions } from "./retro.ts";
+import { formatRetro, retro, type RetroFinding, type RetroOptions } from "./retro.ts";
+import { readJobs } from "./retro-read.ts";
 import type { Store } from "./store.ts";
 import type { Actions } from "./types.ts";
 
@@ -76,20 +78,21 @@ async function existing(actions: FilingActions, repo: string, f: RetroFinding): 
 }
 
 /** `crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <n,m> [--yes]]`: the list, or the issues the person picked. */
-export async function retroMain(args: string[], store: Store, actions: FilingActions, cwd: string): Promise<string> {
+export async function retroMain(args: string[], store: Store, actions: FilingActions, resolveTarget: (folder: string) => Promise<string> = originRepo): Promise<string> {
 	const { opts, json, yes, file, repo } = parse(args);
 	if (json && file !== undefined) throw new Error("--json and --file do not go together");
-	const jobs = pickJobs(store.list(), opts);
+	const { jobs, skipped } = readJobs(store.dir, opts);
 	const found = retro(jobs);
-	if (file === undefined) return json ? JSON.stringify({ jobs: jobs.length, findings: found }, null, 2) : formatRetro(found, jobs.length);
+	if (file === undefined) return json ? JSON.stringify({ jobs: jobs.length, skipped, findings: found }, null, 2) : formatRetro(found, jobs.length, skipped);
+	// Jobs of every repo must not be filed into one repo's issues: the jobs counted are those of the target.
+	if (repo === undefined) throw new Error("crew retro --file needs --repo <folder>: only the jobs of that repo are counted, and its origin gets the issue");
 	const chosen = picks(file, found);
-	if (!yes) return [...chosen.map((f) => `Title: ${issueTitle(f)}\nLabel: ${f.kind}\n\n${issueText(f)}`), "Dry run: nothing filed. Add --yes to file these."].join("\n\n----\n\n");
-	const target = repo ?? cwd;
+	if (!yes) return [`Target: ${await resolveTarget(repo)}`, ...chosen.map((f) => `Title: ${issueTitle(f)}\nLabel: ${f.kind}\n\n${issueText(f)}`), "Dry run: nothing filed. Add --yes to file these."].join("\n\n----\n\n");
 	const lines: string[] = [];
 	for (const f of chosen) {
 		try {
-			const dup = await existing(actions, target, f);
-			lines.push(dup ? `already filed: ${dup}  ${issueTitle(f)}` : `filed: ${await actions.createIssue(target, issueTitle(f), issueText(f), f.kind)}  ${issueTitle(f)}`);
+			const dup = await existing(actions, repo, f);
+			lines.push(dup ? `already filed: ${dup}  ${issueTitle(f)}` : `filed: ${await actions.createIssue(repo, issueTitle(f), issueText(f), f.kind)}  ${issueTitle(f)}`);
 		} catch (e) {
 			lines.push(`not filed (${cleanModelText(e instanceof Error ? e.message : String(e), 300)}): ${issueTitle(f)}`);
 		}

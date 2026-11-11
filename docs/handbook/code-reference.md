@@ -38,6 +38,7 @@ src/
   stats.ts          crew stats: step time and cost per role
   stats-cli.ts      crew stats and crew bench: their arguments and output
   retro.ts          crew retro: repeating problems across past jobs, by plain rules (#298)
+  retro-read.ts     crew retro: reads job files one by one, skips what is not a job record
   retro-cli.ts      crew retro: its arguments, the issue text and the filing
   step-guard.ts     no person-only command inside a crew step
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
@@ -705,16 +706,22 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `Signal`, `RetroFinding`, `RetroOptions` | Types. A finding has an id (8 hex characters of its signal and text), the kind, the normalised text, the count, severity and score, the job ids, the first and last date, and a next step. |
 | `REPEAT`, `MANY_ROUNDS` | A problem needs `REPEAT` (2) jobs; a role with `MANY_ROUNDS` (3) steps in a job counts as many rounds. |
 | `normalise` | Removes secrets, job ids, paths, hashes and numbers from a text, so two jobs with the same problem give the same text. The only job text that can leave the machine. |
-| `pickJobs` | The jobs `--since`, `--jobs` and `--repo` select. |
+| `commandName` | The first word of a command (after env assignments and wrappers), so a gate signal never holds arguments. |
 | `retro` | The repeating problems of these jobs, ranked by jobs times severity. No model, no file or network access. |
 | `formatRetro` | The list `crew retro` prints. |
+
+## src/retro-read.ts
+
+| Name | Purpose |
+| --- | --- |
+| `readJobs` | The jobs `--since`, `--jobs` and `--repo` select, newest file first, one file at a time, and the count of skipped files (not JSON, empty, `null`, a folder, no `steps` or `createdAt`, over `MAX_JOB_FILE`). `Store.list` is not used. |
 
 ## src/retro-cli.ts
 
 | Name | Purpose |
 | --- | --- |
 | `issueTitle`, `issueText` | The title and body of the GitHub issue for a finding: the normalised text, counts, job ids and dates only, cleaned with `cleanModelText`. |
-| `retroMain` | `crew retro`: the list or `--json`; with `--file <n,m>` the dry run, or with `--yes` the duplicate search and the filing of the picked rows. |
+| `retroMain` | `crew retro`: the list or `--json`; with `--file <n,m> --repo <folder>` the dry run (target first), or with `--yes` the duplicate search and the filing of the picked rows. |
 
 ## src/stats.ts
 

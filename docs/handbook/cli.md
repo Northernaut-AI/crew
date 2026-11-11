@@ -176,23 +176,23 @@ A job saved before crew recorded its stops (`events`, ADR 0025) has unknown touc
 
 ```
 crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json]
-crew retro --file <n,m> [--yes] [--repo <folder>]
+crew retro --file <n,m> --repo <folder> [--yes]
 ```
 
-Reads the job records in `<CREW_HOME>` (never changes them) and lists the problems that repeat, worst first (#298). Plain rules, no model call, so no cost and no budget. A problem repeats when its normalised text is in at least 2 jobs. Normalised: secrets (`redact`), job ids, paths under the job's folder (kept as `<repo>/...`), other absolute paths, hashes and numbers are removed before jobs are grouped.
+Reads the job records in `<CREW_HOME>` (never changes them) and lists the problems that repeat, worst first (#298). Plain rules, no model call, so no cost and no budget. A problem repeats when its normalised text is in at least 2 jobs. Normalised: secrets (`redact`, then `KEY=value`, `--password x`, `-u user:pw`, Basic and Bearer values and token-like strings of 20 or more characters), job ids, paths under the job's folder (kept as `<repo>/...`), other absolute, `../` and UNC paths, emails, host names other than github.com, hashes and numbers are removed before jobs are grouped. A job file that is not a valid job record (not JSON, empty, `null`, a folder, no `steps` or `createdAt`, over 5 MB) is skipped; the output says "skipped N unreadable job files".
 
 | Signal | What counts | Kind |
 | --- | --- | --- |
 | `failure` | The same failed step error, or the same stop note of a failed or `needs_human` job. | `bug` |
 | `rounds` | A role with 3 or more steps in a job. Grouped by role. | `enhancement` |
-| `refusal` | The same command the gate asked about or refused, the same Tier 2 path or crew state it refused. | `enhancement` |
+| `refusal` | The same command name (only the first word, never the arguments) the gate asked about or refused, the same Tier 2 path or crew state it refused. | `enhancement` |
 | `cap` | A job that hit its cost cap (`over_budget`, or a stop for the cap). | `enhancement` |
 | `finding` | The same title of a bug or idea that steps reported (`crew issues`), in any case. | as reported |
 | `fallback` | A step that ran on a fallback model, for the same models and the same reason. | `enhancement` |
 
 Rank is the number of jobs times a severity (`failure` and `cap` 3, `rounds`, `refusal` and `finding` 2, `fallback` 1). Each row has the kind, the evidence (the count, the job ids, the first and last date) and a next step. `--since <date>` reads jobs created on or after it, `--jobs <n>` the latest `n` of those, `--repo <folder>` only the jobs of that folder (a worktree job counts in its main checkout). `--json` prints `{ jobs, findings }` for scripts. There is no panel tab yet.
 
-`--file <n,m>` files the rows you pick by their list number, never all of them, and refuses with no number. It needs the same `--since`, `--jobs` and `--repo` as the list, so the numbers match. Without `--yes` it is a dry run: it prints each issue's title, label and text and files nothing. With `--yes`, for each pick crew first searches for a duplicate, as `crew issues --file` does (an issue with the same title in any state, then one whose text holds the row's `retro-<id>`), and files only when it finds none. The issue goes to the origin of `--repo`, or of the current folder. The label is the row's kind. `--file` does not go with `--json`.
+`--file <n,m>` files the rows you pick by their list number, never all of them, and refuses with no number. It needs `--repo <folder>` (it refuses without it): only the jobs of that repo are counted, so a problem seen in another repo's jobs is never filed here. Give the same `--since` and `--jobs` as the list, so the numbers match. Without `--yes` it is a dry run: it prints the target `owner/repo`, then each issue's title, label and text and files nothing. With `--yes`, for each pick crew first searches for a duplicate, as `crew issues --file` does (an issue with the same title in any state, then one whose text holds the row's `retro-<id>`), and files only when it finds none. The issue goes to the origin of `--repo`. The label is the row's kind. `--file` does not go with `--json`.
 
 An issue holds only the normalised text, the counts, the job ids and the dates, with every text run through `redact` and the same cleaning as other model text that crew posts. It never holds file contents, diffs, prompts, step output or paths outside the repo. The terminal list shows the same texts. Patterns only: a secret in a shape `redact` does not know, or a name in a command, can still get through; read the dry run first.
 
