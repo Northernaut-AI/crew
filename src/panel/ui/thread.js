@@ -89,25 +89,40 @@ function nowCard(job) {
 }
 
 /**
- * The thread of `job`, oldest first. Types: task, step-done, step-running, answered (without you), person (your answer), decision
- * (kind plan, command, review or other), failed (failed or over budget) and result. Each has `from` (person or crew), `time` and a
- * one-line `text`, which the inbox shows as the row's preview (`threadMessages(job).at(-1)`).
+ * The messages of a chat (#265, ADR 0031) from `events` of kind `chat`, oldest first: `chat-person` and `chat-crew` (with the step's `cost`
+ * and `model`, and its `index` among the chat messages), then a `chat-pending` row while an answer is on its way (`answering`) and the last
+ * message is the person's. The text is the person's or the model's: the page escapes it.
  */
-export function threadMessages(job, now = Date.now()) {
+export function chatMessages(events, answering = false) {
+	const chats = (events ?? []).filter((e) => e.kind === "chat");
+	const msgs = chats.map((e, index) => ({ type: e.from === "person" ? "chat-person" : "chat-crew", from: e.from === "person" ? "person" : "crew", time: e.time, text: String(e.text ?? ""), cost: Number(e.cost) || 0, model: e.model, index }));
+	return answering && chats.at(-1)?.from === "person" ? [...msgs, { type: "chat-pending", from: "crew", time: chats.at(-1).time, text: "crew is answering" }] : msgs;
+}
+
+/**
+ * The thread of `job`, oldest first. Types: task, step-done, step-running, answered (without you), person (your answer), decision
+ * (kind plan, command, review or other), failed (failed or over budget), result, and the chat messages (`chatMessages`; `answering`: a chat
+ * run for this job is still going). Each has `from` (person or crew), `time` and a one-line `text`, which the inbox shows as the row's
+ * preview (`threadMessages(job).at(-1)`).
+ */
+export function threadMessages(job, now = Date.now(), answering = false) {
 	const { title, body } = taskParts(job.task);
 	const steps = job.steps ?? [];
 	const people = (job.events ?? []).filter((e) => e.kind === "person");
 	const stepMsgs = steps.map((s, i) => stepMessage(job, s, i, now));
+	const chat = chatMessages(job.events, answering);
+	const card = nowCard(job);
+	const chatAfterCard = card?.type === "result"; // a finished job: the result is the end of the work, and the chat goes under it
 	const timed = [
 		...stepMsgs.filter((m) => m.type !== "step-running"),
 		...(job.answers ?? []).map((a) => ({ type: "answered", from: "crew", time: a.time, text: `${ANSWERED[a.kind] ?? "crew answered"}: ${a.text}${a.result ? ` (${a.result})` : ""}` })),
 		...people.map((e, i) => ({ type: "person", from: "person", time: e.time, act: e.act, text: personText(e, i === people.length - 1, job) })),
+		...(chatAfterCard ? [] : chat),
 	].sort((a, b) => at(a.time) - at(b.time));
 	const idle = nextAction(job.status) === "watch" && !steps.some((s) => s.status === "running");
 	// The step that runs now stays last, after an answer crew gave during it.
 	const running = idle ? [{ type: "step-running", from: "crew", time: job.updatedAt, stalled: stalled(job), text: stalled(job) ? "No process runs this job" : (STATUS_LINE[job.status] ?? "crew is working") }] : [];
-	const card = nowCard(job);
-	return [{ type: "task", from: "person", time: job.createdAt, text: title, title, body }, ...timed, ...stepMsgs.filter((m) => m.type === "step-running"), ...running, ...(card ? [card] : [])];
+	return [{ type: "task", from: "person", time: job.createdAt, text: title, title, body }, ...timed, ...stepMsgs.filter((m) => m.type === "step-running"), ...running, ...(card ? [card] : []), ...(chatAfterCard ? chat : [])];
 }
 
 /**

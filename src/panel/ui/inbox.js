@@ -102,7 +102,7 @@ export const TOOLS = [
 ];
 
 /** The navigation item marked for a screen: a tool's is Tools on the rail, and Settings on a phone, where Tools opens from Settings. */
-export const navTab = (tab, rail = true) => (tab === "tools" || TOOLS.some((m) => m.tab === tab) ? (rail ? "tools" : "settings") : tab);
+export const navTab = (tab, rail = true) => (tab === "chat" ? "jobs" : tab === "tools" || TOOLS.some((m) => m.tab === tab) ? (rail ? "tools" : "settings") : tab);
 
 const toolRow = (m) => `<span class="grow"><b>${m.title}</b><span class="meta">${m.text}</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
 export const toolsScreen = () => `<div class="stack settings"><h2 class="group-title" id="tools-head" tabindex="-1">Tools</h2>

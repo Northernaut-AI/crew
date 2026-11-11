@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { reservedUsd, spendReport } from "../budget.ts";
+import { reservedUsd, spendReport, withChatSpend } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
 import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry } from "../settings.ts";
@@ -19,12 +19,12 @@ import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
 import { rulesView, saveChecked } from "./rules-save.ts";
+import { chatApi } from "./chat-api.ts";
 import { houseRulesApi, SETTINGS_BODY_MAX } from "./house-rules-api.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
 import { benchEstimate } from "./bench-command.ts";
 import { ARCHIVE_BODY_MAX, archiveChecks, markArchived, setArchived } from "./archive.ts";
-
 export { riskMap };
 export { loadToken } from "./token.ts";
 import { loadToken } from "./token.ts";
@@ -200,7 +200,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			const q = path === "/api/events" ? (url.searchParams.get("token") ?? undefined) : undefined;
 			if (!sameToken(given, token) && !sameToken(q, token)) return sendJson(res, 401, { error: "token required" });
 		} else return sendJson(res, 405, { error: "method not allowed" });
-		const rules = houseRulesApi(req.method, path, url.searchParams, home); // after the token: the rules view and the Import button (#272)
+		const rules = houseRulesApi(req.method, path, url.searchParams, home) ?? chatApi(req.method, path, url.searchParams, home); // after the token: the rules view and the Import button (#272), a folder's chat (#265)
 		if (rules) return sendJson(res, rules.status, rules.body);
 
 		if (req.method === "POST") {
@@ -262,7 +262,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
 				if ([repo, models].some((r) => r !== undefined && !isLocalPath(r))) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, listJobs(home), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), rules: rulesView(settings, models && resolve(models)), modelsEntry: (models && repoEntry(settings, models)) || {}, gateProven: defaultGateProven(home, repo && resolve(repo)), proofEngine: proofEngine(home), gateProofs: gateProofs(home, repo && resolve(repo)), ...(await listModels()) }); // the skips' default (#188)
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, withChatSpend(home, listJobs(home)), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), rules: rulesView(settings, models && resolve(models)), modelsEntry: (models && repoEntry(settings, models)) || {}, gateProven: defaultGateProven(home, repo && resolve(repo)), proofEngine: proofEngine(home), gateProofs: gateProofs(home, repo && resolve(repo)), ...(await listModels()) }); // the skips' default (#188)
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

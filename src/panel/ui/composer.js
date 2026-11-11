@@ -23,6 +23,7 @@ export function composerHtml() {
 		<div class="composer-chips">
 			<button type="button" class="chip-btn${repo ? "" : " bad"}" data-pick-folder="nj" aria-label="${repo ? `Folder: ${esc(folderName(repo))}. Change folder` : "Choose a folder"}" title="${esc(repo)}">${FOLDER}<span class="chip-text">${repo ? esc(folderName(repo)) : "Choose a folder"}</span>${CHEVRON}</button>
 			<button type="button" class="chip-btn" data-job-options aria-haspopup="dialog">${SLIDERS}<span class="chip-text">Options${cap ? ` · $${esc(cap)} cap` : ""}</span></button>
+			${repo ? `<a class="chip-btn" href="#chat"><span class="chip-text">Ask about this folder</span></a>` : ""}
 		</div>
 		<input type="hidden" id="nj-repo" value="${esc(repo)}">
 		<div class="composer-row"><label class="sr" for="nj-task">Task for crew</label><textarea id="nj-task" class="composer-field" rows="1" maxlength="4000" placeholder="Tell crew what to do…" aria-describedby="nj-error">${esc(state.draftTask ?? "")}</textarea>

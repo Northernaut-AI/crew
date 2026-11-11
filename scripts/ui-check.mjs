@@ -67,6 +67,8 @@ const JOBS = {
 	other: ["j202611091008bbbb", "Make the date parser strict", "needs_human", [step("planner", 80, { output: PLAN }), step("worker", 60), step("reviewer", 50, { output: "VERDICT: REQUEST CHANGES" })], { note: "The tests still fail after 3 fix rounds." }],
 	// Job and model text with markup in every field the thread shows: none of it may become an element.
 	xss: ["j202611091010dddd", `Fix <img src=x onerror="window.__xss=1"> in the header\n\n<img src=x onerror="window.__xss=2">`, "failed", [step("planner", 30, { output: `<img src=x onerror="window.__xss=3">`, model: "<b>m</b>" }), step("worker", 20, { status: "failed", error: `<img src=x onerror="window.__xss=4">` })], { branch: `<img src=x onerror="window.__xss=5">`, note: `<img src=x onerror="window.__xss=6">`, sandboxOff: `<img src=x onerror="window.__xss=8">`, answers: [{ kind: "auto", round: 1, time: ago(25), text: "`<img src=x onerror=\"window.__xss=7\">`" }], resumeFrom: "working" }],
+	// #265: a job with a saved chat, its texts with markup: a question and an answer are text, never elements. Its answer holds markdown and a cost.
+	chat: ["j202611091013cccc", "Explain the retry loop", "done", [step("planner", 330, { output: PLAN }), step("worker", 320), step("reviewer", 310, { output: REVIEW })], { verdict: "APPROVE", events: [{ time: ago(300), kind: "stop", cause: "verdict" }, { time: ago(5), kind: "chat", from: "person", text: `Where is <img src=x onerror="window.__xss=9"> set?` }, { time: ago(4), kind: "chat", from: "crew", text: `It is set in \`src/http.ts:40\`.\n\n- one\n- two\n\n<img src=x onerror="window.__xss=10">`, cost: 0.03, model: "<b>m</b>" }] }],
 	cancel: ["j202611091009cccc", "Try a second logger", "cancelled", [step("planner", 400, { output: PLAN })], { events: [{ time: ago(396), kind: "stop", cause: "plan" }, { time: ago(390), kind: "person", cause: "plan", act: "reject" }] }],
 };
 for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
@@ -76,6 +78,7 @@ for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
 
 const { startPanel } = await import("../src/panel/server.ts");
 const { realExec } = await import("../src/panel/health.ts");
+const { appendChat } = await import("../src/chat-store.ts");
 // GitHub for the folder repoGh: origin example/demo with two open PRs (12 green, 13 with a failing check; 14 is merged, so not listed). Nothing else is faked.
 const ghPr = (n, head, rollup, extra = {}) => ({ number: n, title: `PR ${n}`, author: { login: "me" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: `crew/pr-${n}`, headRefOid: head, baseRefName: "main", isCrossRepository: false, url: `https://github.com/example/demo/pull/${n}`, statusCheckRollup: rollup, latestReviews: [], labels: [], ...extra });
 const check = (conclusion) => [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion }];
@@ -102,6 +105,7 @@ let refusedSave = false; // the Rules visit saves a refused allowed command on p
 const expected = (url) => (refusedSave && /\/api\/settings$/.test(url ?? "")) || /\/api\/jobs\/j\d{12}[a-z0-9]{4}\/branches$/.test(url ?? "");
 
 const problems = [];
+let chatWritten = false;
 let checked = 0;
 const browser = await chromium.launch();
 try {
@@ -643,6 +647,36 @@ try {
 				await drawerSays("details drawer, sandbox off", 'Sandbox off: <img src=x onerror="window.__xss=8">');
 			});
 			await page.keyboard.press("Escape");
+			// #265: a job's saved chat, and a folder's chat with Do this. The texts hold markup (check() flags an element); Do this fills the New job box and starts nothing.
+			await visit("thread-chat-saved", async () => {
+				await go(`job/${JOBS.chat[0]}`);
+				await page.waitForSelector(".thread .chat-answer .doc", { timeout: 10_000 });
+				const said = await page.locator(".chat-text").first().innerText();
+				if (!said.includes('<img src=x onerror="window.__xss=9">')) throw new Error(`the question is not shown as text: ${said}`);
+				if (!(await page.locator("#chat-text").isEnabled()) || !(await page.locator("[data-chat-send]").isEnabled())) throw new Error("the question box is not usable on a finished job");
+				await targets("thread chat", ".thread");
+			});
+			await visit("chat-folder", async () => {
+				await page.evaluate((r) => localStorage.setItem("crew.lastRepo", r), repo);
+				if (!chatWritten) {
+					chatWritten = true;
+					appendChat(home, repo, { from: "person", text: `Which file has <img src=x onerror="window.__xss=11">?` });
+					appendChat(home, repo, { from: "crew", text: "crew-check-answer: see `src/a.ts`.\n\n<img src=x onerror=\"window.__xss=12\">", cost: 0.02, model: "m" });
+				}
+				await go("chat");
+				await page.waitForSelector(".chat-page .chat-answer", { timeout: 10_000 });
+				await targets("folder chat", ".chat-page");
+				const runs = () => (existsSync(join(home, "panel", "runs")) ? readdirSync(join(home, "panel", "runs")).length : 0);
+				const before = runs();
+				await page.locator(".chat-do").first().click();
+				await page.waitForSelector("#nj-task", { timeout: 10_000 });
+				const filled = await page.inputValue("#nj-task");
+				if (!filled.includes("crew-check-answer")) throw new Error(`Do this did not fill the New job box: ${filled}`);
+				await page.waitForTimeout(500);
+				if (runs() !== before) throw new Error("Do this started a run");
+				await page.fill("#nj-task", "");
+				await page.evaluate(() => localStorage.removeItem("crew.lastRepo"));
+			});
 			// #268: a job's open PR is merged from its thread, through the Board's merge sheet and the panel's `merge` action. The reasons it cannot are text.
 			const mergeBox = async (job) => {
 				await go(`job/${JOBS[job][0]}`);

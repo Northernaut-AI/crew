@@ -6,6 +6,7 @@ import { benchSection } from "/bench.js";
 import { capCopy } from "/budget.js";
 import { canRaiseCap, improvable, confirmCopy, esc, filterLog, formatElapsed, MAX_COST_CAP_USD, relTime, routeFor } from "/render.js";
 import { autoSelect, toolsScreen } from "/inbox.js";
+import { chatScreen } from "/chat.js";
 import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { api, chip, isSplit, sheet, short, state, time } from "/core.js";
@@ -121,6 +122,6 @@ async function systemScreen() {
 	</div>`;
 }
 
-const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen, tools: async () => toolsScreen() };
+const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen, tools: async () => toolsScreen(), chat: chatScreen };
 
 export { confirm, SCREENS };
