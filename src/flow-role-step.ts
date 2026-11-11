@@ -43,9 +43,10 @@ export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewC
 	}
 	if (!resume && (role === "worker" || role === "reviewer")) job.branchTips = await d.actions.branchTips?.(job.repo).catch(() => undefined);
 	step.status = "running";
-	usePrecedents(job, step, dirname(d.store.dir), await envReaderFor(job.repo)); // the gate's environment readers too (#217)
+	const reads = await envReaderFor(job.repo);
+	usePrecedents(job, step, dirname(d.store.dir), reads); // the gate's environment readers too (#217)
 	d.store.save(job);
-	await runWithFallback(d.engine, d.store, job, step, cfg, prompt, resume, followUp); // once more on the role's fallback when its model cannot serve (#117)
+	await runWithFallback(d.engine, d.store, job, step, cfg, prompt, resume, followUp, reads); // once more on the role's fallback when its model cannot serve (#117)
 	markEnvReaders(step, await beforeGrantsFor(job.repo), await secretReaderFor(job.repo)); // refused before any grant (59840fb): none to offer; other readers: a warning
 	await fileEnhancementsNow(d.actions, job, () => d.store.save(job), cancelRequested(d.store.dir, job.id)); // the step ended cleanly: its ideas go out now, with `fileEnhancements` (#118)
 	return step;
