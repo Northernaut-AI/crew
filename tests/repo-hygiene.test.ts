@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { riskMapGlobs } from "../src/ci-checks.ts";
 import { ciAllowedCommands, resolveTestCommand } from "../src/ci-pack.ts";
 import { DEFAULTS } from "../src/config.ts";
 
@@ -35,16 +34,9 @@ describe("repo hygiene", () => {
 		for (const rule of rules) assert.ok(rule.split(/\s+/).slice(1).includes("@furkanemirsefa"), `got: ${rule}`);
 	});
 
-	test("risk-map.yml's tier2 list is the Tier 2 list in CONTRIBUTING.md and AGENTS.md (#191, #175)", () => {
-		const map = riskMapGlobs(fileURLToPath(new URL("..", import.meta.url)));
-		assert.ok(map?.length, "risk-map.yml has tier2 entries");
-		for (const decides of ["src/gh-hosts.ts", "src/pr.ts"]) assert.ok(map.includes(decides), `${decides}: whether crew opens a PR (#223) is Tier 2`);
-		assert.ok(map.includes("src/flow-stops.ts"), "src/flow-stops.ts decides the plan and push stops: Tier 2 (#231 review)");
-		for (const doc of ["CONTRIBUTING.md", "AGENTS.md"]) {
-			const line = /^- Tier 2 \(([^)]*)\)/m.exec(read(doc))?.[1];
-			assert.ok(line, `${doc} has a \`- Tier 2 (...)\` line`);
-			assert.deepEqual([...map].sort(), [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort(), doc);
-		}
+	test("crew's own Tier 2 list lives in the settings, not in a risk-map.yml (ADR 0032)", () => {
+		assert.equal(existsSync(new URL("../risk-map.yml", import.meta.url)), false, "a risk-map.yml here would override the settings' Tier 2 paths for crew's own jobs");
+		for (const doc of ["CONTRIBUTING.md", "AGENTS.md"]) assert.match(read(doc), /^- Tier 2\b.*ADR 0032/m, `${doc} says Tier 2 is in the settings`);
 	});
 
 	test("crew's own product-pack.yml gives its jobs npm test and npm run typecheck (#175)", () => {

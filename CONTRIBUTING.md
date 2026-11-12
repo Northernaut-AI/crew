@@ -1,6 +1,6 @@
 # Contributing
 
-Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, review by a different model, squash-merge. Tier 2 files in `risk-map.yml` need a human approval.
+Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, review by a different model, squash-merge. Tier 2 files (see How we decide) need a human approval.
 
 ## Before a PR
 
@@ -29,10 +29,10 @@ The description names the counts (`Linux 2184/0 e2e, Windows 2106/0`). A failed 
 
 ## How we decide
 
-The tier of the paths a PR touches sets who must approve it. The tiers are in `risk-map.yml`.
+The tier of the paths a PR touches sets who must approve it. Tiers 0 and 1 are listed here; Tier 2 is in crew's settings, not in the repo.
 
 - Tier 0 (`**/*.md`): any reviewer model can approve.
 - Tier 1 (`tests/**`, `src/prompts.ts`, `src/cli.ts`, `src/cli-args.ts`, `src/precedents-cli.ts`, `src/improve-cli.ts`): one human approval.
-- Tier 2 (`src/flow.ts`, `src/flow-steps.ts`, `src/flow-asks.ts`, `src/flow-new-job.ts`, `src/flow-proposal.ts`, `src/flow-triage.ts`, `src/flow-repro.ts`, `src/budget.ts`, `src/lock-wait.ts`, `src/job-lock.ts`, `src/flow-fallback.ts`, `src/base-sync.ts`, `src/actions.ts`, `src/review-gh.ts`, `src/run.ts`, `src/git-base.ts`, `src/engine.ts`, `src/pi-json.ts`, `src/pi-markers.ts`, `src/config.ts`, `src/settings.ts`, `src/sandbox.ts`, `src/repo-scripts.ts`, `src/tier2-lists.ts`, `src/list-stops.ts`, `src/owner-rules.ts`, `src/owner-job.ts`, `src/owner-check.ts`, `src/owner-rows.ts`, `src/owner-row-keys.ts`, `src/gate-rows-api.ts`, `src/gate-view.ts`, `src/step-request.ts`, `src/list-mode.ts`, `src/plain-shape.ts`, `src/ci-checks.ts`, `src/run-options.ts`, `src/bench.ts`, `src/improve/trial.ts`, `src/improve/checks.ts`, `src/improve/test-check.ts`, `src/step-guard.ts`, `src/decisions.ts`, `src/flow-auto.ts`, `src/flow-judge.ts`, `src/review-model.ts`, `src/calls.ts`, `src/chat.ts`, `src/chat-store.ts`, `src/git-checkpoint.ts`, `src/flow-role-step.ts`, `src/flow-stops.ts`, `src/auto-merge.ts`, `src/merge-gh.ts`, `src/revert-net.ts`, `src/gate-proof.ts`, `src/gate-log.ts`, `src/ci-refs.ts`, `src/gh-hosts.ts`, `src/git-push.ts`, `src/pr.ts`, `src/engines/**`, `package.json`, `tsconfig.json`, `.github/**`, `risk-map.yml`, `product-pack.yml`): the code owner, Furkan (@furkanemirsefa), approves. Say `Tier 2: <files>` in the commit body.
+- Tier 2: crew's built-in list (`package.json`, `.github/**`, `.env*`, `.npmrc`, `migrations/**` and the like) and what the code owner adds as `tier2Paths` in crew's settings (ADR 0032): the code owner approves. This repo has no `risk-map.yml`.
 
 Write an ADR first when a change adds a dependency, or changes the gate, the engine, the sandbox or the approval rules. Copy `docs/adr/template.md` to `docs/adr/NNNN-short-title.md` and fill in Context, Decision, Options considered, Consequences, Deciders, Date and Status. The PR that makes the change links the ADR.
