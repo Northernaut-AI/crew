@@ -349,7 +349,7 @@ describe("auto merge (#116)", () => {
 		["a fix job", { pushTo: "their-branch" }, /a fix job: it pushes to someone else's branch/],
 		["a list run's job (it merges its own)", { listRun: "l202611080000abcd" }, /a list run's job: the list run merges its own PRs/],
 		["a board job (a stranger's issue)", { issue: 12 }, /an issue job: other people write issues/],
-		["an issue job, even one crew opened for your task", { issue: 12, issueOpened: true }, /an issue job: other people write issues/],
+		["an issue job", { issue: 12 }, /an issue job: other people write issues/],
 	];
 	for (const [what, j, why] of notOwn) {
 		test(`records why it does not merge: ${what} (#262)`, async () => {
@@ -511,8 +511,15 @@ describe("skip merge approval (#267)", () => {
 		});
 	}
 
-	test("never an issue job, whoever wrote the issue; never a fix, list or CI job: the #262 reason, no gh call", async () => {
-		for (const [what, j, why] of [["an issue job", { issue: 12 }, /an issue job/], ["an issue crew opened for the person", { issue: 12, issueOpened: true }, /an issue job/], ["a fix job", { pushTo: "their-branch" }, /a fix job/], ["a list run's job", { listRun: "l202611080000abcd" }, /a list run's job/]] as [string, Partial<Job>, RegExp][]) {
+	test("an issue crew opened for the person's own task is no issue job: the flag goes on to the checks (#317, ADR 0033)", async () => {
+		const s = setup({ job: flagged({ issue: 12, issueOpened: true }) });
+		const job = await driveAutoMerge(s.d, s.job.id);
+		assert.doesNotMatch(job.autoMerge?.result ?? "", /an issue job/);
+		assert.ok(s.gh.calls.length > 0, "crew reads the PR: the job is the person's own");
+	});
+
+	test("never an issue job someone else wrote; never a fix, list or CI job: the #262 reason, no gh call", async () => {
+		for (const [what, j, why] of [["an issue job", { issue: 12 }, /an issue job/], ["a fix job", { pushTo: "their-branch" }, /a fix job/], ["a list run's job", { listRun: "l202611080000abcd" }, /a list run's job/]] as [string, Partial<Job>, RegExp][]) {
 			const s = setup({ job: flagged(j) });
 			const job = await driveAutoMerge(s.d, s.job.id);
 			assert.match(job.autoMerge?.result ?? "", why, what);

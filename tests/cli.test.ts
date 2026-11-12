@@ -50,17 +50,8 @@ test("runArgs: each skip has its own choice, and a conflict is an error (#77)", 
 	for (const name of ["skip-plan-approval", "skip-push-approval", "skip-merge-approval"]) assert.throws(() => runArgs(["x", `--${name}`, `--no-${name}`], "/cwd"), new RegExp(`choose one of --${name} and --no-${name}`));
 });
 
-test("--skip-merge-approval with the duplicate check is refused, by the flag and by Settings (#279)", () => {
-	assert.throws(() => runArgs(["x", "--skip-merge-approval", "--triage"], "/cwd"), /cannot go with the duplicate check/);
-	assert.deepEqual(runArgs(["x", "--skip-merge-approval", "--no-triage"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: true, triage: false });
-	const home = tempDir("crew-skip-triage-");
-	const repo = join(home, "repo");
-	mkdirSync(repo);
-	writeFileSync(join(home, "settings.json"), JSON.stringify({ sandbox: "off", triageNewJobs: true }));
-	const run = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "run", "x", "--repo", repo, "--skip-merge-approval"], { cwd: home, env: { ...personEnv(), CREW_HOME: home, CREW_ENGINE: "" }, encoding: "utf8" });
-	assert.equal(run.status, 1, run.stdout + run.stderr);
-	assert.match(run.stderr, /--skip-merge-approval cannot go with the duplicate check/);
-	assert.doesNotMatch(run.stdout, /Checking|Planning/, "nothing started");
+test("--skip-merge-approval goes with the duplicate check: the issue crew opens for your task keeps the job yours (#317)", () => {
+	assert.deepEqual(runArgs(["x", "--skip-merge-approval", "--triage"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipMergeApproval: true, triage: true });
 });
 
 test("printable: GitHub text loses escape sequences and control characters, keeps tab, newline and ordinary text (#279)", () => {

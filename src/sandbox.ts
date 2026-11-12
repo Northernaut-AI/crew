@@ -5,6 +5,7 @@ import { run } from "./actions.ts";
 import { DEFAULT_SANDBOX, SAFE_ARG, SAFE_PATH, type CrewConfig, type SandboxConfig, sandboxSetBy, TEST_TIMEOUT_MS } from "./config.ts";
 import { extensionArgs, SANDBOX_UNPROVEN } from "./engine.ts";
 import { sandboxBashProven } from "./gate-proof.ts";
+import { fromOthersIssue } from "./store.ts";
 import type { Engine, Job, TestRunner } from "./types.ts";
 
 /**
@@ -323,7 +324,7 @@ export const inSandboxNoNetwork = (job: Job): boolean => inSandbox(job) && job.s
  * chose the sandbox in `.crew.json`, as before #186 (review I1). A fix job reads `.crew.json` from the PR's head, which the PR's author
  * wrote, so only your settings `on` widens it (fix round 2 O1). Either still runs in the container.
  */
-export const sandboxWidens = (job: Job): boolean => inSandboxNoNetwork(job) && (job.pushTo ? job.sandboxFrom === "settings" : !job.sandboxFrom || job.issue === undefined);
+export const sandboxWidens = (job: Job): boolean => inSandboxNoNetwork(job) && (job.pushTo ? job.sandboxFrom === "settings" : !job.sandboxFrom || !fromOthersIssue(job));
 
 /** An improve trial's container: one per trial worktree, named after its folder. */
 export async function trialSandbox(cwd: string, cfg: SandboxConfig, docker: DockerCli = dockerCli): Promise<{ name: string; root: string }> {

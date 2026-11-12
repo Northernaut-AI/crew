@@ -24,7 +24,7 @@ import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, pare
 import { FULL_SHA, type GhExec, type GitHubRepo, HOLD_LABEL, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
 import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
-import type { Store } from "./store.ts";
+import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, AutoMergeState, Job } from "./types.ts";
 
 /** How long each phase waits: for the PR's checks, then for the base's checks on the merge commit. */
@@ -78,7 +78,7 @@ const notOwn = (job: Job): string | undefined =>
 	job.ci ? "a CI job: a person merges its draft PR"
 	: job.pushTo ? "a fix job: it pushes to someone else's branch"
 	: job.listRun ? "a list run's job: the list run merges its own PRs"
-	: job.issue !== undefined ? "an issue job: other people write issues" : undefined;
+	: fromOthersIssue(job) ? "an issue job: other people write issues" : undefined;
 
 /** Crew will merge this job's PR itself, so it opens the PR ready for review, not as a draft (owner's ruling, fix round 1). */
 export const mergesItself = (home: string, job: Job): boolean => !notOwn(job) && !personNeeded(job) && autoMergeFor(readSettings(home), jobRepo(job));

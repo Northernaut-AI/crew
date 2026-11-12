@@ -15,7 +15,7 @@ import { stepRequest } from "../src/step-request.ts";
 import { runArgs } from "../src/cli.ts";
 import { approvalsArgs } from "../src/panel/run-args.ts";
 import { rulesView, saveChecked } from "../src/panel/rules-save.ts";
-import { approvalsWarning, ALLOWED_RISK, ruleRow, rulesSection, rulesUpdate } from "../src/panel/ui/rules.js";
+import { approvalsWarning, ALLOWED_RISK, askSection, ruleRow, rulesSection, rulesUpdate } from "../src/panel/ui/rules.js";
 import { checkSettings, folderKey, ownerRulesOf, readSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step } from "../src/types.ts";
 import { withSandboxPi } from "./fake-docker.ts";
@@ -59,7 +59,7 @@ describe("owner rules: the pure parts", () => {
 		assert.throws(() => checkOwnerRules({ allowedCommands: Array(41).fill("ls") }, ""), /at most 40 entries/);
 		assert.throws(() => checkOwnerRules({ allowedCommands: ["ls ", "ls"] }, ""), /trimmed and listed once/);
 		assert.throws(() => checkOwnerRules({ allowedCommands: ["ls | x"] }, "repos.a."), /repos\.a\.allowedCommands: .*pipe/);
-		assert.doesNotThrow(() => checkOwnerRules({ askOnly: ["tier2", "push", "git status *"], approvals: "list" }, ""));
+		assert.doesNotThrow(() => checkOwnerRules({ askOnly: ["tier2", "deleted", "git status *"], approvals: "list" }, ""));
 	});
 
 	test("a panel save replaces what it sends and clears what is empty; a folder keeps ask to override a global list", () => {
@@ -72,8 +72,8 @@ describe("owner rules: the pure parts", () => {
 	});
 
 	test("scopes: approvals is the folder's, askOnly the folder's list, allowedCommands both", () => {
-		const r = ownerRulesFor({ approvals: "list", askOnly: ["tier2"], allowedCommands: ["a", "b"] }, { askOnly: ["push"], allowedCommands: ["b", "c"] });
-		assert.deepEqual(r, { approvals: "list", askOnly: ["push"], allowedCommands: ["a", "b", "c"], commandRows: [], outsideRows: [], turnedOff: [], gateList: false });
+		const r = ownerRulesFor({ approvals: "list", askOnly: ["tier2"], allowedCommands: ["a", "b"] }, { askOnly: ["secrets"], allowedCommands: ["b", "c"] });
+		assert.deepEqual(r, { approvals: "list", askOnly: ["secrets"], allowedCommands: ["a", "b", "c"], commandRows: [], outsideRows: [], turnedOff: [], gateList: false });
 		assert.equal(ownerRulesFor({}, undefined).approvals, "ask");
 		assert.equal(ownerRulesFor({ approvals: "list" }, { approvals: "ask" }).approvals, "ask");
 	});
@@ -81,7 +81,8 @@ describe("owner rules: the pure parts", () => {
 	test("askOnly names are rows, anything else is a command pattern; no askOnly is not the list mode", () => {
 		assert.deepEqual(askPatterns(["tier2", "docker *", "plan"]), ["docker *"]);
 		assert.ok(asked({}, "tier2"), "no list mode: everything is asked");
-		assert.ok(!asked({ askOnly: ["push"] }, "tier2"));
+		assert.ok(!asked({ askOnly: ["secrets"] }, "tier2"));
+		assert.deepEqual(askPatterns(["merge", "push"]), [], "an old job file's retired names (ADR 0033) are never command patterns");
 		assert.equal(listedBy({ askOnly: ["docker *"] }, "docker ps"), "docker *");
 		assert.equal(listedBy({ askOnly: ["tier2"] }, "docker ps"), undefined);
 	});
@@ -105,8 +106,8 @@ describe("owner rules: settings", () => {
 	});
 
 	test("updateSettings takes the keys for the global scope and a folder", () => {
-		const a = updateSettings({}, { allowedCommands: ["ls"], approvals: "list", askOnly: ["plan"] });
-		assert.deepEqual([a.allowedCommands, a.approvals, a.askOnly], [["ls"], "list", ["plan"]]);
+		const a = updateSettings({}, { allowedCommands: ["ls"], approvals: "list", askOnly: ["tier2"] });
+		assert.deepEqual([a.allowedCommands, a.approvals, a.askOnly], [["ls"], "list", ["tier2"]]);
 		const b = updateSettings(a, { repo: "/r", allowedCommands: ["pwd"] });
 		assert.deepEqual(b.repos?.[resolve("/r")]?.allowedCommands, ["pwd"]); // updateSettings keys the entry by the resolved folder (C:\\r on Windows)
 	});
@@ -162,7 +163,7 @@ describe("owner rules: the list mode never loosens a board, issue or fix job (#1
 	});
 
 	test("the person's own local job still takes the list mode", () => {
-		const { job: j, home } = start({});
+		const { job: j, home } = start({ skipPlanApproval: true, skipPushApproval: true });
 		assert.deepEqual(j.askOnly, []);
 		assert.deepEqual([skipsPlan(j), skipsPush(j)], [true, true]);
 		assert.equal(stops(j, home), undefined);
@@ -251,11 +252,22 @@ describe("list mode at job start", () => {
 		assert.equal(j.skipPlanApproval, undefined);
 	});
 
-	test("plan, push and merge not in askOnly are skipped; named ones are asked", () => {
+	test("the skips are the switches' in both modes, and the list mode never skips the merge approval (ADR 0033)", () => {
 		const j = start({ approvals: "list", askOnly: ["tier2"] }, {});
-		assert.deepEqual([j.askOnly, j.skipPlanApproval, j.skipPushApproval, j.skipMergeApproval], [["tier2"], true, true, true]);
-		const k = start({ approvals: "list", askOnly: ["plan", "push", "merge"] }, { autoApprove: true });
-		assert.deepEqual([k.skipPlanApproval, k.skipPushApproval, k.skipMergeApproval], [undefined, undefined, undefined], "askOnly wins over autoApprove: the plan is asked even when the settings skip it");
+		assert.deepEqual([j.askOnly, j.skipPlanApproval, j.skipPushApproval, j.skipMergeApproval], [["tier2"], undefined, undefined, undefined], "no switch on: nothing skipped, also with an empty list");
+		const k = start({ approvals: "list", askOnly: [] }, { skipPlanApproval: true, skipPushApproval: true });
+		assert.deepEqual([k.skipPlanApproval, k.skipPushApproval, k.skipMergeApproval], [true, true, undefined]);
+		assert.equal(start({ approvals: "list", askOnly: [] }, { skipMergeApproval: true }).skipMergeApproval, true, "Merge it for me on the job itself");
+	});
+
+	test("an old file's plan, push and merge names never ask less (ADR 0033)", () => {
+		const r = resolve("/r");
+		const s = checkSettings({ skipPlanApproval: true, autoApprove: true, approvals: "list", askOnly: ["plan", "tier2"], repos: { [r]: { askOnly: ["push", "merge"] } } });
+		assert.deepEqual([s.skipPlanApproval, s.skipPushApproval, s.autoApprove, s.autoMerge, s.askOnly], [false, false, true, undefined, ["tier2"]]);
+		assert.deepEqual(s.repos?.[r], { askOnly: [], autoMerge: false }, "a folder's merge turns off its own Merge my PRs; its list stays its own, now empty");
+		assert.equal(checkSettings({ askOnly: ["merge"] }).autoMerge, false);
+		assert.deepEqual(checkSettings({ skipPlanApproval: true, askOnly: ["tier2"] }), { skipPlanApproval: true, askOnly: ["tier2"] }, "no retired name: nothing changes");
+		assert.equal(start({ skipPlanApproval: true, approvals: "list", askOnly: ["plan"] }, {}).skipPlanApproval, undefined, "crew run reads the migrated file");
 	});
 
 	test("the merge skip keeps its own-local-job conditions; a CI job never gets the mode", () => {
@@ -284,7 +296,7 @@ describe("list mode at job start", () => {
 });
 
 describe("list mode in a running job", () => {
-	const mode = (askOnly: string[], extra: object = {}) => ({ settings: { approvals: "list", askOnly, ...extra }, start: { approvals: "list" as const } });
+	const mode = (askOnly: string[], extra: object = {}) => ({ settings: { approvals: "list", askOnly, ...extra }, start: { approvals: "list" as const, skipPlanApproval: true, skipPushApproval: true } });
 
 	test("an unlisted middle-band command is refused with a note, and no person is asked", async () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [JEV("git status")] }], ...mode([]) });
@@ -354,21 +366,16 @@ describe("list mode in a running job", () => {
 			const files = ["README.md", file];
 			const named = await makeJob({ rounds: [{ edit: true }], files, ...mode([row]) }).run();
 			assert.equal(named.status, "awaiting_push_approval", `${row}: ${named.note}`);
-			const absent = await makeJob({ rounds: [{ edit: true }], files, ...mode(["merge"]) }).run();
+			const absent = await makeJob({ rounds: [{ edit: true }], files, ...mode(["deleted"]) }).run();
 			assert.equal(absent.status, "done", `${row} absent: ${absent.note}`);
 		}
 	});
 
-	test("push in askOnly: the push waits for a person; absent it does not", async () => {
-		const asks = await makeJob({ rounds: [{ edit: true }], ...mode(["push"]) }).run();
-		assert.equal(asks.status, "awaiting_push_approval", asks.note ?? "(none)");
-		const skips = await makeJob({ rounds: [{ edit: true }], ...mode([]) }).run();
-		assert.equal(skips.status, "done", skips.note ?? "(none)");
-	});
-
-	test("plan in askOnly: the plan waits for a person even when the settings skip it", async () => {
-		const m = makeJob({ rounds: [{ edit: true }], ...mode(["plan"]), start: { approvals: "list", autoApprove: true } });
-		assert.equal((await m.run()).status, "awaiting_plan_approval");
+	test("in the list mode the skip switches decide the plan and the push, as in the default mode (ADR 0033)", async () => {
+		const plan = await makeJob({ rounds: [{ edit: true }], ...mode([]), start: { approvals: "list" } }).run();
+		assert.equal(plan.status, "awaiting_plan_approval", plan.note ?? "(none)");
+		const push = await makeJob({ rounds: [{ edit: true }], ...mode([]), start: { approvals: "list", skipPlanApproval: true } }).run();
+		assert.equal(push.status, "awaiting_push_approval", push.note ?? "(none)");
 	});
 
 	test("an owner allowed command does not run when askOnly names it, and one that is not named reaches the gate", async () => {
@@ -409,15 +416,19 @@ describe("the Rules view and its save", () => {
 	});
 
 	test("the page renders the locked gate rows, the risk line and the controls", () => {
-		const html = rulesSection(rulesView({ approvals: "list", askOnly: ["tier2", "git push --force*"], allowedCommands: ["ls"] }), "");
+		const v = rulesView({ approvals: "list", askOnly: ["tier2", "git push --force*"], allowedCommands: ["ls"] });
+		const html = rulesSection(v, "");
 		assert.match(html, /Gate, locked \(\d+\)/);
 		assert.match(html, /data-rule="dangerous:0"[\s\S]*?Locked/);
 		assert.ok(html.includes(ALLOWED_RISK));
-		assert.match(html, /id="s-ask-tier2"[^>]*checked/);
-		assert.match(html, /id="s-ask-push"(?![^>]*checked)/);
-		assert.match(html, /<textarea id="s-ask-patterns"[^>]*>git push --force\*<\/textarea>/);
 		assert.match(html, /<textarea id="s-allowed"[^>]*>ls<\/textarea>/);
-		assert.match(html, /id="s-approvals-warn"[^>]*role="status" >/, "the warning shows with list on");
+		assert.doesNotMatch(html, /id="s-approvals"/, "Who is asked is on the Approvals and merge page (#322)");
+		const ask = askSection(v, "");
+		assert.match(ask, /id="s-ask-tier2"[^>]*checked/);
+		assert.match(ask, /id="s-ask-secrets"(?![^>]*checked)/);
+		assert.doesNotMatch(ask, /id="s-ask-(plan|push|merge)"/, "the skip switches and Merge my PRs decide those (ADR 0033)");
+		assert.match(ask, /<textarea id="s-ask-patterns"[^>]*>git push --force\*<\/textarea>/);
+		assert.match(ask, /id="s-approvals-warn"[^>]*role="status" >/, "the warning shows with list on");
 		assert.deepEqual([approvalsWarning("list"), approvalsWarning("ask")], [{ hidden: false }, { hidden: true }]);
 	});
 
@@ -429,7 +440,7 @@ describe("the Rules view and its save", () => {
 	test("Save sends only what changed", () => {
 		const same = { approvals: "ask", approvalsInitial: "ask", ticked: ["tier2"], patterns: "", initialAsk: ["tier2"], allowed: "ls\n\nls", initialAllowed: ["ls"] };
 		assert.deepEqual(rulesUpdate(same), {});
-		assert.deepEqual(rulesUpdate({ ...same, approvals: "list", ticked: ["tier2", "plan"], patterns: " a *\n", allowed: "" }), { approvals: "list", askOnly: ["tier2", "plan", "a *"], allowedCommands: [] });
+		assert.deepEqual(rulesUpdate({ ...same, approvals: "list", ticked: ["tier2", "deleted"], patterns: " a *\n", allowed: "" }), { approvals: "list", askOnly: ["tier2", "deleted", "a *"], allowedCommands: [] });
 	});
 
 	test("the panel save refuses a bad allowed command and writes nothing; a good one is saved", async () => {

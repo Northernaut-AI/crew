@@ -453,6 +453,7 @@ Moved from `src/engines/durable-gate.ts`, which re-exports every name here. Impo
 | --- | --- |
 | `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job and its gate log folder (`jobs/<id>/`). |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
+| `fromOthersIssue` | Other people wrote the job's issue: a board or issue job, not an issue crew opened for your own New job task (`issueOpened`, #317). Every trust check reads it: the skips, auto merge, the judge, `runTests`, the sandbox list, filing and the coach. |
 | `holdsIssue` | A job that still holds a board or CI issue (it did not give it back): never deleted, so the issue is not started twice. |
 | `givesBack` | A job gives its issue back when it is `cancelled`, or when a person accepted its proposal (`proposalUrl`, #137). `src/panel/ui/render.js` has the same rule. |
 | `newJobId` | Makes a job id. |
@@ -1032,7 +1033,8 @@ The owner's rules (#273, #278, `docs/adr/0029-owner-rules.md`): `allowedCommands
 | Name | Purpose |
 | --- | --- |
 | `APPROVALS`, `Approvals` | `ask` (the default) and `list`. |
-| `ASK_ONLY_NAMES` | The names an `askOnly` list may hold besides command patterns: `tier2`, `crew-always`, `deleted`, `secrets`, `plan`, `push`, `merge`. |
+| `ASK_ONLY_NAMES` | The names an `askOnly` list may hold besides command patterns: the stop-list rows `tier2`, `crew-always`, `deleted`, `secrets`. |
+| `RETIRED_ASK_NAMES`, `retireAskNames` | `plan`, `push` and `merge`, which `askOnly` named before ADR 0033, and the read of an old settings file that never asks less: `plan` or `push` turns that skip off, `merge` turns Merge my PRs off in its scope. |
 | `MAX_OWNER_ENTRIES`, `MAX_OWNER_ENTRY_CHARS` | 40 entries of at most 160 characters per list. |
 | `OwnerRules`, `OWNER_KEYS` | The keys in the file and in a folder's entry: `allowedCommands`, `approvals`, `askOnly`, and the rows `commandRows`, `outsideRows`, `turnedOff` (`src/owner-row-keys.ts`). And `gateList` (true or false; a folder's own value wins; ADR 0008 phase 3). |
 | `matchesEntry` | An entry is an exact command, or a prefix with one trailing `*`, matched against the whole trimmed command. |
@@ -1863,6 +1865,7 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | Name | Purpose |
 | --- | --- |
 | `layersSection` | Settings, **Answers before asking**: the **Answer before asking me** switch (`autoAnswer`), its two lines and **Learn more**, and **Summary every (minutes)**. |
+| `FOR_ALL_FOLDERS` | The line under a control that is for all folders, disabled while Applies to names one folder (#322). |
 | `summaryUpdate`, `DEFAULT_SUMMARY_MINUTES`, `MAX_SUMMARY_MINUTES` | What **Save changes** sends for the interval, or the error. The same limits as `src/settings.ts` and `src/calls.ts`; a test keeps them equal. |
 | `precedentsSection` | Settings, **Your earlier answers**: the precedents per folder, each with **Remove** (`removePrecedent` in `settings.js` posts it). A reverted job's answer says crew does not use it. |
 | `answersHtml` | The thread's details drawer: **Answered without you**, the answers and the judge's checkpoints. |
@@ -2007,7 +2010,8 @@ The Rules page of Settings (#278): every rule with its source, the commands you 
 | `ASK_NAMES` | The label and one line for each `askOnly` name. |
 | `ALLOWED_RISK`, `LIST_RISK` | The warnings beside the allowed commands and the approvals choice. `GATE_LIST_RISK`: the line at the compound-commands switch. `OFF_RISK`: the line shown where a built-in gate row can be turned off (#278). |
 | `GATE_LIST_RISK`, `GATE_LIST_ALSO`, `GATE_LIST_OLD` | The lines at the compound-commands switch: the risk, what a part may also be (an exact allowed command, also after a `cd`), and the warning shown when the installed gate does not read crew's command rules. |
-| `ruleRow`, `rulesSection` | One row, and the page: locked gate rows, your rows, the allowed commands, the approvals choice and the `askOnly` list. |
+| `ruleRow`, `rulesSection` | One row, and the Rules page: locked gate rows, your rows, the allowed commands and the command rows. |
+| `askSection` | Who is asked, on the Approvals and merge page (ADR 0033): the list mode, its stop-row boxes and the commands it asks for. |
 | `askParts`, `linesOf` | The ticked names and the typed patterns of an `askOnly` list; a textarea's lines, once each. |
 | `approvalsWarning` | Whether the list-mode warning shows. |
 | `OFF_KEPT`, `BLOCK_NOTE`, `rowLines`, `rowsOfLines` | The words under every block row (it does not stop code the worker writes and then runs); command rows or outside rows as the form's `id \| do \| command-or-path \| note` lines, and the lines back as rows (a short line keeps what it has and the server names the problem).  `OFF_KEPT` is the note shown when saved turned-off rows have no switch. |

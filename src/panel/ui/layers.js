@@ -11,23 +11,26 @@ import { learnMore } from "./settings-sections.js";
 /** settings.json `summaryMinutes`: absent is 60, 0 turns the summary off. Same values as src/settings.ts and src/calls.ts. */
 export const DEFAULT_SUMMARY_MINUTES = 60;
 export const MAX_SUMMARY_MINUTES = 1440;
+/** Under a control that is for all folders, while Applies to names one folder: the control is disabled (#322). */
+export const FOR_ALL_FOLDERS = "For all folders: choose All folders under Applies to to change it.";
 
 /**
  * Settings, Answers before asking: the `autoAnswer` switch of the scope on screen (all folders, or `scope` with its entry: its own value,
  * else the global one) and the summary interval. `data-initial`: Save sends the switch only when it changed. What crew may answer is in
  * the handbook (how-it-works.md#before-crew-asks-you).
  */
-export function layersSection(settings, scope = "", entry = {}) {
+export function layersSection(settings, scope = "", entry = {}, listMode = false) {
 	const on = (scope ? (entry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	return `<div class="group">
 			<div class="setting"><div class="grow"><label for="s-auto">Answer before asking me${scope ? ` in ${esc(folderName(scope))}` : ""}</label>
 				<p class="when-off" id="s-auto-off">Crew stops for you at every refused command and every stop.</p>
 				<p class="when-on" id="s-auto-on">Crew first tries your earlier answers, a judge model and one fixed answer.</p>
+				${listMode ? `<p class="note" id="s-auto-list">Who is asked is set to your list (Approvals and merge): the judge does not answer, so what your list names comes to you.</p>` : ""}
 				<p class="learn-row">${learnMore("how-it-works/before-crew-asks-you", "what crew may answer")}</p></div>
 				<input type="checkbox" role="switch" id="s-auto" class="switch" aria-describedby="s-auto-off s-auto-on" data-initial="${on ? "1" : "0"}" ${on ? "checked" : ""}></div>
 			<div class="setting col"><label for="s-summary">Summary every (minutes)</label>
-				<input id="s-summary" class="field" type="number" inputmode="numeric" min="0" max="${MAX_SUMMARY_MINUTES}" step="1" value="${esc(settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES)}" aria-describedby="s-summary-help">
-				<p id="s-summary-help">Push approvals and finished jobs wait for one summary. 0: each shows at once.</p></div>
+				<input id="s-summary" class="field" type="number" inputmode="numeric" min="0" max="${MAX_SUMMARY_MINUTES}" step="1" value="${esc(settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES)}" aria-describedby="s-summary-help"${scope ? " disabled" : ""}>
+				<p id="s-summary-help">Push approvals and finished jobs wait for one summary. 0: each shows at once.${scope ? ` ${FOR_ALL_FOLDERS}` : ""}</p></div>
 		</div>`;
 }
 

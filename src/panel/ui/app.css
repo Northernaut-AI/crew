@@ -232,6 +232,7 @@ p.warn { color: var(--attn); }
 /* The whole 44 px is the target; the switch only looks smaller. */
 .switch::after { content: ""; position: absolute; inset: -0.5rem; }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
+.switch:disabled { opacity: 0.5; cursor: not-allowed; } /* for all folders in a folder scope, or a parent switch off (#322) */
 .switch:checked::before { left: auto; right: 3px; background: var(--bg); }
 .indent { margin-left: 1.85rem; padding-left: 0.75rem; border-left: 2px solid var(--line); }
 

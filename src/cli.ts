@@ -133,8 +133,6 @@ function summary(job: Job): string {
 const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine", "--approvals"];
 const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--skip-merge-approval", "--no-skip-merge-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements"];
 
-/** A triaged job is an issue job to auto merge, which refuses an issue job (other people write issues): the two options cannot be asked together (#279). */
-const SKIP_MERGE_TRIAGE = "--skip-merge-approval cannot go with the duplicate check (--triage, or Check for duplicates in Settings): the check makes this an issue job, and auto merge never merges one by itself. Use --no-triage, or merge the PR yourself";
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
 export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; engine?: SettingsEngine; approvals?: Approvals; models?: RoleModels; costCap?: number } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
@@ -161,7 +159,6 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 	const models = parseModelArgs(args);
 	const base = optionValue(args, "--base");
 	if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error("--base must be a branch name");
-	if (skipMergeApproval && triage) throw new Error(SKIP_MERGE_TRIAGE);
 	const engine = optionValue(args, "--engine");
 	if (engine !== undefined && !SETTINGS_ENGINES.includes(engine as SettingsEngine)) throw new Error(`--engine must be one of ${SETTINGS_ENGINES.join(", ")}`);
 	const approvals = optionValue(args, "--approvals");
@@ -261,7 +258,6 @@ async function main(argv: string[]) {
 			const kind = engine ?? engineKind(process.env, readSettings(home).engine); // as newJob picks it (#195)
 			const models = configModels(withJobModels(settingsConfigFor(home)(repo, repo), opts.models));
 			const chosen = resolveRunOptions(readSettings(home), flags, plain, jobGateProven({ engine: kind }, models, process.env, repo)); // on the job's engine (ADR 0024)
-			if (skipMergeApproval && chosen.triage) throw new Error(SKIP_MERGE_TRIAGE); // from Settings' Check for duplicates too
 			const skipsByProof = proofOnlySkips(readSettings(home), flags, plain, chosen); // proven again in the job's own tree (`afterBranch`)
 			console.log(chosen.triage ? `Checking ${repo}'s issues and PRs for the same work first ...` : `Planning in ${repo} ...`);
 			if (chosen.skipPlanApproval) console.log("Plan approval is skipped: no person approves the plan.");

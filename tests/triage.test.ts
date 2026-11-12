@@ -5,14 +5,14 @@ import { describe, test } from "node:test";
 import { ALLOWED_TOOLS, DEFAULTS, loadConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
 import { parseTriage, taskIssue, triageCandidates } from "../src/flow-triage.ts";
-import { prBody } from "../src/flow-steps.ts";
+import { prBody, skipsPlan, skipsPush } from "../src/flow-steps.ts";
 import { GitActions } from "../src/actions.ts";
 import { parseModelArgs } from "../src/config.ts";
 import { buildCommand } from "../src/panel/runner.ts";
 import { chmodSync, readFileSync } from "node:fs";
 import { delimiter } from "node:path";
 import { checkSettings, resolveRunOptions, updateSettings } from "../src/settings.ts";
-import { Store } from "../src/store.ts";
+import { fromOthersIssue, Store } from "../src/store.ts";
 import type { IssueRef, Job, StepRequest } from "../src/types.ts";
 import { type Reply, ScriptEngine, TinyActions, PLAN6 } from "./fake-crew.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -160,6 +160,24 @@ describe("New job with the duplicate check (#114)", () => {
 		assert.equal(job.triage, undefined);
 		assert.equal(c.actions.branch, job.branch, "the branch exists only after the check");
 		assert.deepEqual(c.engine.calls.map((r) => r.role), ["triager", "planner"]);
+	});
+
+	test("#317: a triaged job keeps both skips: crew opened its issue for your own task, so it reaches the PR with no stop", async () => {
+		const c = crewWith({ triager: [verdict({ duplicateOf: null, reason: "new work" })], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		Object.assign(c.actions, { diffChanges: async () => [{ path: "src/theme.ts", status: "modified", removed: 0 }] }); // the stop list reads the diff before an unattended push
+		const job = await c.crew.start("Add a dark mode toggle", "/repo", { triage: true, skipPlanApproval: true, skipPushApproval: true });
+		assert.equal(job.issue, 41);
+		assert.equal(job.status, "done", job.note ?? "(none)");
+		assert.ok(!(job.events ?? []).some((e) => e.kind === "stop"), "no plan or push stop");
+		assert.match(prBody(job), /Plan and push approved automatically/, "the PR says what was skipped");
+		assert.match(prBody(job), /Closes \S*#41/);
+	});
+
+	test("#317: only crew's own issue for your task counts as yours; a board job's issue never does", () => {
+		const base = { skipPlanApproval: true, skipPushApproval: true, issue: 7 } as Job;
+		assert.deepEqual([skipsPlan(base), skipsPush(base), fromOthersIssue(base)], [false, false, true]);
+		const own = { ...base, issueOpened: true } as Job;
+		assert.deepEqual([skipsPlan(own), skipsPush(own), fromOthersIssue(own)], [true, true, false]);
 	});
 
 	test("cancel before the work starts: the assignment goes back", async () => {

@@ -52,7 +52,7 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `repos.<folder>.autoAnswer` | the global value | `autoAnswer` for one folder. It beats the global value. The panel sets it when **Applies to** names the folder. |
 | `allowedCommands` | none | Commands that run with no ask (#278): an exact command, or a prefix with one `*` at the end. Both the global list and a folder's own list apply. See [Owner rules](#owner-rules). |
 | `approvals` | `ask` | `ask`, or `list` (#273): a person is asked only for `askOnly`. The folder's own value beats the global one. Never from `.crew.json`. See [Owner rules](#owner-rules). |
-| `askOnly` | none | In `list` mode: the names `tier2`, `crew-always`, `deleted`, `secrets`, `plan`, `push`, `merge`, and command patterns. A folder's own list replaces the global one. |
+| `askOnly` | none | In `list` mode: the names `tier2`, `crew-always`, `deleted`, `secrets`, and command patterns. A folder's own list replaces the global one. An old file's `plan` or `push` reads as that skip off, and `merge` as `autoMerge` off in its scope (ADR 0033). |
 | `repos.<folder>.allowedCommands`, `repos.<folder>.approvals`, `repos.<folder>.askOnly` | the global value | The three keys for one folder, as above. |
 | `gateList`, `repos.<folder>.gateList` | `false` | The permission gate judges a compound command (`a && b; c`, `a \| b`) part by part (#299, #278; northernaut-pi ADR 0008 phase 3). A folder's own value beats the global one. Pi steps only. Never from `.crew.json`. See [Compound commands](#compound-commands). |
 | `summaryMinutes` | `60` | Calls that can wait (a push approval of an approving review with no Tier 2 or protected-file note, a finished job, filed issues, a judge's grant, an automatic answer that worked) go into one summary every this many minutes, a whole number from 1 to 1440 (#182). Crew has no channel beyond the panel and `crew status`: the summary is an entry on the panel's Jobs page and a section of `crew status`, and the panel's waiting count leaves out a push approval until its summary is due. Every other stop shows at once. `0`: no summary, each call at once, as before. The panel can change it. |
@@ -254,8 +254,9 @@ Your exact `allowedCommands` reach the gate as `allow` rows (ids `crew.allow.0`,
 | Entry in `askOnly` | A person is asked |
 | --- | --- |
 | `tier2`, `crew-always`, `deleted`, `secrets` | Before a push or a plan that matches that row of [the stop list](#the-stop-list). A row not named does not stop the job. |
-| `plan`, `push`, `merge` | For that approval. One not named is skipped as its switch skips it, with the same checks (a board, issue or fix job never skips the plan; auto merge keeps all its conditions). |
 | A command pattern | When the gate cannot check a command and the pattern matches it. The park names the pattern. |
+
+The plan, the push and the merge are not list entries (ADR 0033): `skipPlanApproval`, `skipPushApproval` and `autoMerge` decide them in both modes, and the list mode never sets `skipMergeApproval` (only **Merge it for me** or `--skip-merge-approval` on one job does).
 
 A command the gate cannot check and that matches no pattern is refused and not asked: crew denies it for the rest of the job and tells the worker, in words, to say so in its report so that you add it under Allowed commands. Nothing runs that did not run before. These never move, whatever the list says: outbound and dangerous commands, Tier 2 paths, paths outside the project, crew's state, environment and credential readers, and crew commands for a person. The judge never answers in list mode. An allowed command or a precedent that overlaps an `askOnly` pattern is left out.
 
