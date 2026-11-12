@@ -96,7 +96,7 @@ const redact = (s) => String(s).split(panel.token).join("<token>");
 
 const SIZES = { phone: [390, 844], pc: [1440, 900] };
 const { SECTIONS } = await import("../src/panel/ui/settings-sections.js");
-// Settings is a list of sections, each its own page (S6); Tools holds Logs, Improve, System, Board auto-pick and Docs. #more is Tools' old address.
+// Settings is a list of sections, each its own page (S6), with the tools under them: Logs, Improve, System and Docs (#318). #tools and #more, old addresses, open Settings.
 const SCREENS = ["jobs", ...Object.keys(JOBS).map((k) => `job/${JOBS[k][0]}`), "board", "settings", ...SECTIONS.map((s) => `settings/${s.id}`), "tools", "more", "logs", "improve", "system"];
 /** Words that only an error shows: the error view (Try again), a spawn failure, a server error, no token. */
 const ERROR_WORDS = /\bTry again\b|spawn E[A-Z]+|\bE(INVAL|NOENT|ACCES)\b|Cannot reach the panel|HTTP 5\d\d|Token missing or wrong|token required|is not defined|Cannot read propert/;
@@ -206,6 +206,64 @@ try {
 					if (shown.join() !== `s-head-${id}`) throw new Error(`titles on screen: ${shown.join(", ") || "none"}`);
 				});
 			}
+			// #318: a setting's help waits behind its info button (a hover on a PC, a tap on a phone) and Escape closes it; a risk line stays on the page.
+			await visit("settings-info-button", async () => {
+				await go("settings/approvals");
+				const help = page.locator("#s-skip-plan-off");
+				if (await help.isVisible()) throw new Error("the help shows before you ask");
+				const btn = page.locator(".setting", { has: page.locator("#s-skip-plan") }).locator(".info-btn");
+				await (size === "pc" ? btn.hover() : btn.click());
+				await help.waitFor({ timeout: 5000 });
+				if ((await btn.getAttribute("aria-expanded")) !== "true") throw new Error("the open button does not say aria-expanded=true");
+				await page.keyboard.press("Escape");
+				await help.waitFor({ state: "hidden", timeout: 5000 });
+				if (!(await page.locator("#s-merge-on").isVisible()) || (await page.locator(".info-pop #s-merge-on").count())) throw new Error("the Merge my PRs risk line is not on the page");
+				// The side list marks the open section on a wide screen, and Save changes is on screen without a scroll.
+				if (size === "pc" && (await page.locator('.set-nav a[aria-current="page"]').getAttribute("data-sec")) !== "approvals") throw new Error("the side list does not mark Approvals and merge");
+				const save = await page.locator("[data-save-settings]").boundingBox();
+				if (!save || save.y < 0 || save.y + save.height > height) throw new Error("Save changes is not on screen");
+			});
+			// #319: the keyboard opens a tip with Enter and with Space, Escape closes it, and the focus stays on the button. An on switch's knob
+			// is not white in dark, where white on the light blue is 2:1.
+			await visit("info-button-keyboard", async () => {
+				await go("settings/approvals");
+				const btn = page.locator(".setting", { has: page.locator("#s-skip-plan") }).locator(".info-btn");
+				const help = page.locator("#s-skip-plan-off");
+				for (const key of ["Enter", "Space"]) {
+					await btn.focus();
+					await page.keyboard.press(key);
+					await help.waitFor({ timeout: 5000 });
+					await page.keyboard.press("Escape");
+					await help.waitFor({ state: "hidden", timeout: 5000 });
+					if (!(await btn.evaluate((b) => b === document.activeElement))) throw new Error(`after ${key} and Escape the focus is not on the info button`);
+				}
+				const knob = await page.evaluate(() => {
+					const on = document.querySelector(".switch:checked");
+					return on && getComputedStyle(on, "::before").backgroundColor;
+				});
+				if (!knob) throw new Error("no switch is on to check its knob");
+				if (scheme === "dark" && knob === "rgb(255, 255, 255)") throw new Error("an on switch's knob is white in dark");
+			});
+			// #319: on a wide screen Settings never shows its list page beside the side list: not for a section it does not know, and not
+			// after the window is made wide on the list.
+			if (size === "pc") {
+				await visit("settings-wide-no-list-page", async () => {
+					const onFirst = async (how) => {
+						await page.waitForFunction(() => document.querySelector("#view")?.dataset.sec === "approvals", null, { timeout: 10_000 }).catch(() => {
+							throw new Error(`${how}: the first section did not open`);
+						});
+						if (await page.locator('[data-part="home"]').isVisible()) throw new Error(`${how}: the list page shows beside the side list`);
+					};
+					await go("settings/nope");
+					await onFirst("an unknown section");
+					await page.setViewportSize({ width: 390, height: 844 });
+					await go("jobs");
+					await go("settings");
+					await page.locator('[data-part="home"]').waitFor({ timeout: 10_000 }); // a phone shows the list
+					await page.setViewportSize({ width, height });
+					await onFirst("a window made wide");
+				});
+			}
 			await visit("settings-models-soft-fail", async () => {
 				await go("settings/models");
 				await page.getByText("Could not read models. Type a model name.").waitFor({ timeout: 5000 });
@@ -241,12 +299,15 @@ try {
 					if ((await page.locator("#s-gate-list").isChecked()) !== on) throw new Error(`after the save the gateList switch is ${on ? "off" : "on"}`);
 				}
 			});
-			await visit("tools-nav", async () => {
+			// #318: a tool opens inside Settings: the nav marks Settings, and on a wide screen the side list stays and marks the tool.
+			await visit("tools-in-settings", async () => {
 				await go("logs");
-				const tools = await page.locator('[data-tab="tools"]').isVisible();
-				if (tools !== (size === "pc")) throw new Error(`Tools in the nav: ${tools}, on a ${size}`);
+				const tabs = await page.locator(".tabs button:visible").evaluateAll((b) => b.map((e) => e.dataset.tab).join());
+				if (tabs !== "jobs,board,settings") throw new Error(`the nav: ${tabs}`);
 				const current = await page.locator('.tabs [aria-current="page"]').getAttribute("data-tab");
-				if (current !== (size === "pc" ? "tools" : "settings")) throw new Error(`marked: ${current}`);
+				if (current !== "settings") throw new Error(`marked: ${current}`);
+				if (size === "pc" && (await page.locator('.set-nav a[aria-current="page"]').getAttribute("data-sec")) !== "logs") throw new Error("the side list does not mark Logs");
+				if (size === "phone" && !(await page.locator(".tool-page .back-link").isVisible())) throw new Error("no way back to Settings on a phone");
 			});
 			// A phone thread hides the header and the tab bar: its back arrow must bring back the list with Threads, Board and Settings.
 			if (size === "phone") {
@@ -259,12 +320,19 @@ try {
 					if (tabs !== "jobs,board,settings") throw new Error(`tab bar after Back: ${tabs}`);
 				});
 			}
-			await visit("tools-autopick-sheet", async () => {
-				await go("tools");
+			// Auto-pick opens from the Board's folder (#318: no second way in from Settings). The page reads the Board's folder when it loads.
+			await visit("board-autopick-sheet", async () => {
+				await page.evaluate((r) => localStorage.setItem("crew.boardRepo", r), repoGh);
+				await page.reload();
+				await settle();
+				await go("board");
 				await page.locator("[data-board-auto]").click();
 				await page.waitForSelector("dialog[open] [data-board]", { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
+			await page.evaluate(() => localStorage.removeItem("crew.boardRepo"));
+			await page.reload();
+			await settle();
 			// C1: Agent engine sits over the skips it changes. Here every role runs on anthropic/*, so Claude Code has its gate proof, and Pi
 			// (the saved engine) has none: picking Claude Code turns both skips on, a line under the menu says so, and Save writes no skip.
 			const settingsFile = join(home, "settings.json");
@@ -342,7 +410,7 @@ try {
 				await also.waitFor({ state: "visible", timeout: 5000 });
 				if (!/Also saves: Spending cap/.test(await also.textContent())) throw new Error(`next to Save changes: ${await also.textContent()}`);
 				await go("settings");
-				await page.locator('[data-unsaved="spend"]').waitFor({ state: "visible", timeout: 5000 });
+				await page.locator('[data-unsaved="spend"]:visible').waitFor({ state: "visible", timeout: 5000 });
 				await go("settings/spend");
 				const cap = await page.inputValue("#s-spend-cap");
 				if (cap !== "7") throw new Error(`the cap you typed is gone: "${cap}"`);
@@ -388,8 +456,9 @@ try {
 					if (value !== "60") throw new Error(`Discard kept the value: "${value}"`);
 				});
 			await leaveStep("settings-leave-tab-bar", "settings/answers", () => page.locator('.tabs [data-tab="jobs"]').click(), "jobs");
-			await leaveStep("settings-leave-health-row", "settings", () => page.locator('a.set-row[href="#system"]').click(), "system");
-			await leaveStep("settings-leave-tools-row", "settings", () => page.locator('a.set-row[href="#tools"]').click(), "tools");
+			// A tool row on a phone's list, its link in the side list on a wide screen (#318).
+			await leaveStep("settings-leave-system-row", "settings", () => page.locator('a[href="#system"]:visible').click(), "system");
+			await leaveStep("settings-leave-logs-row", "settings", () => page.locator('a[href="#logs"]:visible').click(), "logs");
 			await leaveStep("settings-leave-hash-change", "settings/answers", () => page.evaluate(() => (location.hash = "#logs")), "logs");
 			// #264: the Tier 2 path rows count too, an added row among them; Discard drops the row.
 			await visit("settings-leave-tier2-paths", async () => {
@@ -489,7 +558,7 @@ try {
 					await page.evaluate(() => (window.__old = document.querySelector("#s-summary")));
 					await act();
 					await settle();
-					const kept = await page.evaluate(() => ({ same: window.__old === document.querySelector("#s-summary"), value: document.querySelector("#s-summary").value, marked: !document.querySelector('[data-unsaved="answers"]').hidden }));
+					const kept = await page.evaluate(() => ({ same: window.__old === document.querySelector("#s-summary"), value: document.querySelector("#s-summary").value, marked: !document.querySelector('.set-list [data-unsaved="answers"]').hidden }));
 					if (kept.same) throw new Error("the page was not drawn again, so this step proves nothing");
 					if (kept.value !== "30" || !kept.marked) throw new Error(`the unsaved summary after the redraw: "${kept.value}", marked ${kept.marked}`);
 				});
@@ -533,7 +602,7 @@ try {
 					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
 					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after the redraw: ${rows.join()}`);
 					await go("settings");
-					await page.locator('[data-unsaved="tier2"]').waitFor({ state: "visible", timeout: 5000 });
+					await page.locator('[data-unsaved="tier2"]:visible').waitFor({ state: "visible", timeout: 5000 });
 				});
 				// #264: Save changes draws the page from what it saved, and does not save the Tier 2 paths: they stay as a change not saved.
 				await visit("settings-save-changes-keeps-paths", async () => {
@@ -602,6 +671,7 @@ try {
 			// The sheets: the composer's Options and the plan's Approve, the ones a person opens most; Run benchmark with its estimate; Clear finished.
 			await visit("composer", async () => {
 				await go("jobs");
+				if (size === "pc") await page.locator("[data-new-job]").click(); // side by side, New job opens the composer in the right pane (#318)
 				await page.locator("#nj-task").fill("Add a health check endpoint");
 				await targets("composer", ".composer");
 			});
@@ -619,7 +689,8 @@ try {
 				await page.locator("#opt-sheet [data-options-done]").last().click();
 				await page.waitForSelector(".composer p.bad-text:not(#nj-error)", { timeout: 10_000 });
 			});
-			// #242: on a wide screen the thread pane comes and goes beside the list. The composer is the same element after it: no lost cursor or IME composition.
+			// #242, #318: on a wide screen a thread that comes to need you, or goes, while you type a new job does not take the right pane: the
+			// composer is the same element after it, with no lost cursor or IME composition, and the list shows the thread.
 			if (size === "pc") {
 				await visit("composer-survives-thread-pane", async () => {
 					const jobs = join(home, "jobs");
@@ -636,7 +707,7 @@ try {
 						away(); // nothing needs you: the pane says so
 						await go("settings");
 						await go("jobs");
-						await page.locator(".split-detail .empty").waitFor({ timeout: 10_000 });
+						await page.locator(".split-detail .new-job #nj-task").waitFor({ timeout: 10_000 }); // nothing needs you: the pane is New job
 						await page.fill("#nj-task", "Add a health check endpoint");
 						await page.evaluate(() => {
 							const t = document.querySelector("#nj-task");
@@ -646,12 +717,13 @@ try {
 						const same = () => page.evaluate(() => ({ same: window.__composer === document.querySelector("#nj-task"), focus: document.activeElement === window.__composer, from: window.__composer.selectionStart, to: window.__composer.selectionEnd }));
 						back(); // a thread appears
 						await redraw();
-						await page.locator(".split-detail .thread").waitFor({ timeout: 10_000 });
+						await page.locator(".split-list .trow").first().waitFor({ timeout: 10_000 });
+						if (await page.locator(".split-detail .thread").count()) throw new Error("a thread took the pane you type in");
 						let now = await same();
 						if (!now.same || !now.focus || now.from !== 4 || now.to !== 9) throw new Error(`when the thread pane appeared: ${JSON.stringify(now)}`);
 						away(); // and goes
 						await redraw();
-						await page.locator(".split-detail .empty").waitFor({ timeout: 10_000 });
+						await page.locator(".split-detail .new-job").waitFor({ timeout: 10_000 });
 						now = await same();
 						if (!now.same || !now.focus || now.from !== 4 || now.to !== 9) throw new Error(`when the thread pane went: ${JSON.stringify(now)}`);
 					} finally {
@@ -659,6 +731,51 @@ try {
 					}
 				});
 			}
+			// #319: New job gives the right pane back when you leave Threads: a thread that needs you opens there again.
+			if (size === "pc") {
+				await visit("new-job-gives-pane-back", async () => {
+					await go("jobs");
+					await page.locator("[data-new-job]").click();
+					await page.locator(".split-detail .new-job").waitFor({ timeout: 10_000 });
+					await go("board");
+					await go("jobs");
+					await page.locator(".split-detail .thread").waitFor({ timeout: 10_000 }).catch(() => {
+						throw new Error("after Board and back, the right pane is still New job");
+					});
+				});
+			}
+			// #319: a refresh (the job changed) keeps the focus on the info button you opened, and its text open.
+			await visit("info-button-survives-refresh", async () => {
+				await go(`job/${JOBS.plan[0]}`);
+				await page.locator(".note-bar .info-btn").click(); // a tap pins the text open, and the button has the focus
+				await page.locator("#note-help").waitFor({ timeout: 5000 });
+				const file = join(home, "jobs", `${JOBS.plan[0]}.json`);
+				const saved = readFileSync(file, "utf8");
+				try {
+					writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), costTotal: 1.23 }));
+					await page.evaluate(() => window.dispatchEvent(new Event("crew:render")));
+					await page.locator(".th-meta", { hasText: "$1.23" }).waitFor({ timeout: 10_000 });
+					if (!(await page.evaluate(() => document.activeElement?.matches(".note-bar .info-btn") ?? false))) throw new Error("the refresh took the focus from the info button");
+					if (!(await page.locator("#note-help").isVisible())) throw new Error("the refresh closed the info text");
+					// A tip open by hover is not opened again by a refresh after the pointer left it.
+					if (size === "pc") {
+						await page.keyboard.press("Escape");
+						await page.evaluate(() => document.activeElement?.blur()); // a hover tip only: a tip the keyboard focus is in opens again, by design
+						await page.mouse.move(5, 5); // off the button first: a hover from where the click left the pointer fires nothing
+						await page.locator(".note-bar .info-btn").hover();
+						await page.locator("#note-help").waitFor({ timeout: 5000 });
+						await page.mouse.move(5, 5);
+						writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), costTotal: 2.34 }));
+						await page.evaluate(() => window.dispatchEvent(new Event("crew:render")));
+						await page.locator(".th-meta", { hasText: "$2.34" }).waitFor({ timeout: 10_000 });
+						await page.waitForTimeout(400); // past the 250 ms close timer
+						if (await page.locator("#note-help").isVisible()) throw new Error("a refresh opened a hover tip again after the pointer left");
+					}
+				} finally {
+					writeFileSync(file, saved);
+				}
+			});
+			await page.keyboard.press("Escape");
 			/** The open drawer's facts must say `want`: whether the job ran in the sandbox (#186), as plain text. */
 			const drawerSays = async (label, want) => {
 				const facts = await page.locator(".drawer:not([hidden]) dl.facts").innerText();

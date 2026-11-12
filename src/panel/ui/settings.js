@@ -8,7 +8,7 @@ import { approvalsWarning, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
 import "/house-rules-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
-import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
+import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
 import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet, state, view } from "/core.js";
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
@@ -66,7 +66,7 @@ export async function settingsScreen() {
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
 	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), rulesLine: `${rules.approvals === "list" ? "Asks only for your list" : "Asks as usual"} · ${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"}` }), scope && folderName(scope));
-	const html = `<div class="settings">${home}${sectionHeads()}
+	const html = `<div class="settings-page">${sectionNav(sectionOf(state.section))}<div class="settings">${home}${sectionHeads()}
 		${part("approvals", `<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
 				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-skips" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
@@ -114,7 +114,7 @@ export async function settingsScreen() {
 		${part("earlier", precedentsSection(precedents))}
 		${part("tier2", riskMapSection(settings, riskMap, riskScope, riskFolders))}
 		${part("rules", rulesSection(rules, scope))}
-	</div>`;
+	</div></div>`;
 	state.settingsShown = { key: `${scope}\n${riskScope}`, html };
 	return html;
 }
@@ -194,6 +194,7 @@ export function restoreUnsaved() {
 function showUnsaved() {
 	const found = unsavedSections();
 	for (const m of view.querySelectorAll("[data-unsaved]")) m.hidden = !found.has(m.dataset.unsaved);
+	for (const a of state.tab === "settings" ? view.querySelectorAll(".set-nav a") : []) a.dataset.sec === view.dataset.sec ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); // a section change that redraws nothing
 	const also = $("#s-also");
 	if (!also) return;
 	const others = SECTIONS.filter((x) => found.has(x.id) && x.id !== view.dataset.sec && x.id !== "tier2"); // Save changes does not save the paths: Save paths does
@@ -209,13 +210,14 @@ export function routeFocus(tab, section) {
 	const pending = state.pendingFocus && $(state.pendingFocus);
 	state.pendingFocus = null;
 	if (tab === "settings") return pending ?? $(`#s-head-${sectionOf(section)}`);
-	return tab === "tools" ? $("#tools-head") : null;
+	if (tab === "jobs" && state.composing) return $("#nj-task"); // New job: the cursor goes to the task
+	return ["logs", "improve", "system"].includes(tab) ? $("#tool-head") : null;
 }
 
 let leaveTo = null;
 let leaving = false;
 /**
- * Leaving Settings (tab bar, rail, the Health and Tools rows, the back button, a typed address) with a change not saved asks first (#238).
+ * Leaving Settings (the nav bar, a tool row, the back button, a typed address) with a change not saved asks first (#238).
  * Every way out is a hash change, so app.js asks here before it shows the new route: the address goes back and a sheet asks.
  * @returns {boolean} true when it asked: the route stays where it was.
  */

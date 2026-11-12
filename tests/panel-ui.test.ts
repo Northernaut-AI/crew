@@ -9,16 +9,16 @@ import { addProblem, BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effecti
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
-import { autoSelect, cardStale, inboxGroups, NAV, navTab, RAIL, STAGES, stageBar, stageOf, TOOLS, toolsScreen, waitReason } from "../src/panel/ui/inbox.js";
+import { autoSelect, cardStale, inboxGroups, NAV, navTab, RAIL, STAGES, stageBar, stageOf, waitReason } from "../src/panel/ui/inbox.js";
 import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
 import { layersSection } from "../src/panel/ui/layers.js";
-import { learnMore, SECTIONS, sectionHeads, sectionOf, sectionValues, settingsHome } from "../src/panel/ui/settings-sections.js";
+import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome, TOOLS } from "../src/panel/ui/settings-sections.js";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
-const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "threads.css", "docs.css"].map(ui).join("\n");
+const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "threads.css", "design.css", "docs.css"].map(ui).join("\n");
 const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
@@ -233,7 +233,8 @@ describe("panel UI helpers", () => {
 		assert.equal(autoSelect(jobs, ["held"], "gone"), "a", "a deleted job is replaced");
 		assert.equal(autoSelect([{ id: "run", next: "watch" }]), null, "nothing needs you: nothing opens");
 		const screens = ui("screens.js");
-		assert.match(screens, /const shown = state\.jobId \?\? \(await autoJob\(\)\);/, "a job in the address always wins");
+		assert.match(screens, /const shown = state\.jobId \?\? \(state\.composing \? \(state\.autoJobId = null\) : await autoJob\(\)\);/, "a job in the address always wins; while you write a new job, none opens (#318)");
+		assert.match(screens, /shown \? threadScreen\(shown\) : newJobPane\(\)/, "#318: with no thread to show, the right pane is New job");
 		assert.doesNotMatch(screens, /replaceState/, "the address is left alone");
 	});
 
@@ -327,8 +328,8 @@ describe("panel UI helpers", () => {
 	});
 
 	test("the address is the screen: tabs and jobs round-trip, and anything else is the job list", () => {
-		for (const tab of ["jobs", "board", "logs", "improve", "system", "tools"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
-		assert.deepEqual(parseRoute("#more"), { tab: "tools", jobId: null }, "an old More link opens Tools");
+		for (const tab of ["jobs", "board", "logs", "improve", "system"]) assert.deepEqual(parseRoute(`#${tab}`), { tab, jobId: null });
+		for (const old of ["#more", "#tools"]) assert.deepEqual(parseRoute(old), { tab: "settings", jobId: null, section: "" }, "#318: an old More or Tools link opens Settings, which holds the tools");
 		assert.deepEqual(parseRoute("#settings"), { tab: "settings", jobId: null, section: "" }, "the list of sections");
 		assert.deepEqual(parseRoute("#settings/models"), { tab: "settings", jobId: null, section: "models" });
 		for (const odd of ["#settings/", "#settings/A", "#settings/../system", "#settings/a/b", "#settings/<img>"]) assert.deepEqual(parseRoute(odd), { tab: "jobs", jobId: null }, odd);
@@ -354,22 +355,27 @@ describe("panel UI files", () => {
 		assert.deepEqual([...html.matchAll(/data-tab="(\w+)"/g)].map((m) => m[1]), NAV, "the navigation is NAV, in order");
 	});
 
-	test("the navigation: Threads, Board, Settings on a phone, the rail adds Tools; Tools holds Logs, Improve, System, Board auto-pick and Docs (S6, P12)", () => {
-		assert.deepEqual(NAV, ["jobs", "board", "settings", "tools"]);
+	test("the navigation (#318): Threads, Board and Settings on every screen; Settings holds the tools (Logs, Improve, System, Docs) and opens them inside it", () => {
+		assert.deepEqual(NAV, ["jobs", "board", "settings"]);
 		assert.match(ui("index.html"), /data-tab="jobs"[^>]*>.*Threads<span id="waiting"/, "the job list is called Threads");
-		assert.deepEqual(TOOLS.map((m: { title: string }) => m.title), ["Logs", "Improve", "System", "Board auto-pick", "Docs"]);
-		for (const m of TOOLS) assert.match(toolsScreen(), m.href ? new RegExp(`href="${m.href}"`) : /<button type="button" class="set-row" data-board-auto>/);
-		const tabs = ["jobs", "board", "settings", "tools", "logs", "improve", "system"];
-		assert.deepEqual(tabs.map((t) => navTab(t, true)), ["jobs", "board", "settings", "tools", "tools", "tools", "tools"], "the rail marks Tools on a tool's screen");
-		assert.deepEqual(tabs.map((t) => navTab(t, false)), ["jobs", "board", "settings", "settings", "settings", "settings", "settings"], "a phone marks Settings, where Tools opens");
+		assert.deepEqual(TOOLS.map((t: { title: string }) => t.title), ["Logs", "Improve", "System", "Docs"]);
+		const tabs = ["jobs", "board", "settings", "chat", "logs", "improve", "system"];
+		assert.deepEqual(tabs.map((t) => navTab(t)), ["jobs", "board", "settings", "jobs", "settings", "settings", "settings"], "a tool's screen marks Settings");
 		for (const tab of NAV) assert.equal(parseRoute(`#${tab}`).tab, tab, "every item is a screen");
-		assert.match(ui("core.js"), /b\.dataset\.tab === navTab\(tab, matchMedia\(RAIL\)\.matches\)/);
-		assert.match(ui("core.js"), /matchMedia\(RAIL\)\.addEventListener\("change", \(\) => markTab\(state\.tab\)\);/, "M1: marked again when the window crosses RAIL");
+		assert.match(ui("core.js"), /b\.dataset\.tab === navTab\(tab\)/);
 		assert.equal(RAIL, "(min-width: 960px)");
-		assert.match(allCss(), /@media \(max-width: 959px\) \{ \.tabs \[data-tab="tools"\] \{ display: none; \} \}/, "Tools is on the rail only");
-		assert.match(allCss(), /@media \(min-width: 960px\) \{\n\t:root \{ --bar: 0px; --rail: 12\.5rem; \}/, "the rail starts at RAIL");
-		assert.match(ui("index.html"), /<a class="top-link top-docs" href="\/docs">Docs<\/a>/);
-		assert.match(allCss(), /\.top-docs \{ display: none; \}\n@media \(min-width: 768px\) \{ \.top-docs \{ display: inline-flex; \} \}/, "the header's Docs link only from 768 px; on a phone it is under Settings > Tools");
+		assert.match(allCss(), /@media \(min-width: 960px\) \{\n\t:root \{ --bar: 0px; --rail: 12\.5rem; \}/, "the wide layout starts at RAIL");
+		assert.doesNotMatch(ui("index.html"), /top-docs|data-tab="tools"/, "no Tools tab and no second Docs link: both are in Settings");
+		const nav = sectionNav("logs");
+		for (const x of SECTIONS) assert.match(nav, new RegExp(`href="#settings/${x.id}" data-sec="${x.id}">`), x.id);
+		for (const t of TOOLS) assert.match(nav, new RegExp(`href="${t.href}" data-sec="${t.id}"`), t.id);
+		assert.match(nav, /href="#logs" data-sec="logs" aria-current="page">/, "the tool on screen is marked");
+		assert.doesNotMatch(nav, /Overview|href="#settings"[ >]/, "no list page in the side list: it is the list");
+		const screens = ui("screens.js");
+		for (const id of ["logs", "improve", "system"]) assert.match(screens, new RegExp(`${id}: inSettings\\("${id}", ${id}Screen\\)`), id);
+		const app = ui("app.js");
+		assert.match(app, /const wideSection = \(r\) => \(r\.tab === "settings" && sectionOf\(r\.section\) === "home" && matchMedia\(RAIL\)\.matches \? SECTIONS\[0\]\.id : r\.section\);/, "a wide screen opens the first section, also for a section it does not know (#319)");
+		assert.match(app, /matchMedia\(RAIL\)\.addEventListener\("change"/, "and again when the window is made wide (#319)");
 	});
 
 	test("#228: a failed System check shows a line above the Jobs list, read from /api/health at most every five minutes and never waited for", () => {
@@ -440,16 +446,16 @@ describe("panel UI files", () => {
 		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b> <span class="chip attention" data-unsaved="${x.id}" hidden>Not saved</span>`), "each section row has its Not saved mark (I1)");
 		assert.doesNotMatch(home, /Applies to/, "all folders: no folder note");
 		assert.match(settingsHome(values, "<b>app"), /<p class="muted">Merge my PRs, Answers and Models show the values for &lt;b&gt;app \(Applies to\)\.<\/p>/, "M5: a folder scope says so");
-		assert.match(home, /href="#system">[^]*Health/);
-		assert.match(home, /href="#tools">[^]*Tools/);
+		for (const t of TOOLS) assert.match(home, new RegExp(`href="${t.href}"><span class="grow"><b>${t.title}</b>`), `#318: the ${t.title} row`);
+		assert.doesNotMatch(home, /href="#tools"|<b>Health<\/b>/, "#318: no Tools page and no Health row beside System");
 		assert.ok(!home.includes("<img"), "values are escaped");
 		const heads = sectionHeads();
 		for (const x of SECTIONS) assert.match(heads, new RegExp(`<div data-part="${x.id}"><a class="back-link" href="#settings">← Settings</a><h2 id="s-head-${x.id}" tabindex="-1">`));
 		assert.match(ui("app.js"), /\(r\.jobId \? \$\("#job-title"\) : routeFocus\(r\.tab, r\.section\)\)\?\.focus/, "a section's title gets the focus: the row you tapped is hidden");
 		const js = ui("settings.js");
 		assert.match(js, /if \(tab === "settings"\) return pending \?\? \$\(`#s-head-\$\{sectionOf\(section\)\}`\);/, "M2: an unknown section focuses the list's title");
-		assert.match(js, /return tab === "tools" \? \$\("#tools-head"\) : null;/);
-		assert.match(toolsScreen(), /<h2 class="group-title" id="tools-head" tabindex="-1">Tools<\/h2>/);
+		assert.match(js, /return \["logs", "improve", "system"\]\.includes\(tab\) \? \$\("#tool-head"\) : null;/, "a tool's title gets the focus");
+		assert.match(ui("screens.js"), /<h2 id="tool-head" tabindex="-1">/);
 	});
 
 	test("Settings keeps one form: every section's controls are on the page, and the CSS shows only the parts of the section in the address", () => {
@@ -614,7 +620,7 @@ describe("panel UI files", () => {
 	test("a refresh keeps what you are doing: filters keep focus, and an unchanged page is not rebuilt", () => {
 		const js = uiCode();
 		assert.match(js, /html === painted/);
-		assert.match(ui("app.js"), /if \(key\) \(view\.querySelector\(key\) \?\? viewHeading\(\)\)\?\.focus\(\{ preventScroll: true \}\);/, "a control that is gone after the refresh (a card that left Needs you) hands the focus to the heading, not to the body");
+		assert.match(ui("app.js"), /if \(key && !view\.contains\(document\.activeElement\)\) \(view\.querySelector\(key\) \?\? viewHeading\(\)\)\?\.focus\(\{ preventScroll: true \}\);/, "a control that is gone after the refresh (a card that left Needs you) hands the focus to the heading, not to the body");
 		assert.match(ui("core.js"), /const h = view\.querySelector\("h2, h1"\);\n\th\?\.setAttribute\("tabindex", "-1"\);/);
 		assert.match(ui("core.js"), /\?\.close\(\);\n[^\n]*\n\tif \(document\.activeElement === document\.body\) viewHeading\(\)\?\.focus\(\{ preventScroll: true \}\);/, "also when a sheet closes after its card is gone");
 		assert.match(ui("jobs.js"), /<h2 class="group-title" id="g-\$\{g\.key\}" tabindex="-1">/, "a heading the refresh draws again can take the focus back");
@@ -644,7 +650,7 @@ describe("panel UI files", () => {
 		assert.match(uiCode(), /<a class="card-link" href="\$\{href\}"/);
 		assert.match(ui("jobs.js"), /const href = esc\(routeFor\(/);
 		const html = ui("index.html");
-		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, 4);
+		assert.equal((html.slice(html.indexOf('<nav class="tabs"')).match(/<svg/g) ?? []).length, NAV.length);
 		assert.doesNotMatch(html, /[▤◫≡⚙]/);
 		const css = allCss();
 		assert.match(css, /@media \(min-width: 960px\)[^]*--rail/);
@@ -847,10 +853,10 @@ describe("panel theme", () => {
 
 	test("a saved theme applies at once; nothing saved, or anything unknown, leaves it to the system", () => {
 		assert.equal(boot("dark").documentElement.dataset.theme, "dark");
-		assert.equal(boot("dark").meta.content, "#14161a");
+		assert.equal(boot("dark").meta.content, "#0e1013");
 		assert.equal(boot(null).documentElement.dataset.theme, undefined);
 		assert.equal(boot("x\" onload=").documentElement.dataset.theme, undefined);
-		assert.equal(boot(null).meta.content, "#14161a", "system: this meta keeps its own colour for its media query");
+		assert.equal(boot(null).meta.content, "#0e1013", "system: this meta keeps its own colour for its media query");
 	});
 
 	test("a choice is saved, and System goes back to following the device", () => {
@@ -1346,6 +1352,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v44/);
+		assert.match(sw, /crew-panel-v45/);
 	});
 });

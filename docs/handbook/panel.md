@@ -67,39 +67,39 @@ The three buttons at the right of the header set the theme: light, dark, or the 
   +--------------------------------+
 ```
 
-On a phone the tab bar has three items: **Threads** (the job list, `#jobs`), **Board** and **Settings**. The rail of a wide screen adds **Tools**, which holds **Logs**, **Improve**, **System**, **Board auto-pick** and **Docs**. On a phone, Tools opens from the last row of Settings. On a tool's screen the rail marks **Tools**, and a phone marks **Settings** (ui-review S6, P12).
+The navigation has three items on every screen: **Threads** (the job list, `#jobs`), **Board** and **Settings**. On a phone it is a tab bar at the bottom; from 960 px it is a bar in the header. **Settings** also holds the tools: **Logs**, **Improve**, **System** and **Docs** (#318). A tool opens inside Settings, so its screen marks **Settings**.
 
 The layout changes with the width of the window:
 
 | Width | Sections | Jobs tab |
 | --- | --- | --- |
 | Less than 768 px | Tab bar at the bottom | The thread list, with the composer at the bottom. A thread takes the whole screen (no header and no tab bar); its back arrow returns to the list. |
-| 768 px to 959 px | Tab bar at the bottom | The thread list (at most 360 px) and the thread, side by side. The list scrolls by itself, with the composer at its bottom. |
-| 960 px or more | Rail at the left | The same, beside the rail. A thread's text is at most 760 px wide. |
+| 768 px to 959 px | Tab bar at the bottom | The thread list (26 rem, at most 46%) and the thread, side by side. The list scrolls by itself. **New job** at the top of the list opens the composer in the right pane. |
+| 960 px or more | A bar in the header | The same; the list is 30 rem from 1280 px. A thread's text is at most 760 px wide. |
 
-On a wide screen with no job chosen, the right pane opens the first job in **Needs you**. It stays there while that job exists, also when it no longer needs you, and the address does not change, so a phone turned back upright shows the list. A job you choose, or a link to one, always wins.
+On a wide screen with no job chosen, the right pane opens the first job in **Needs you**. It stays there while that job exists, also when it no longer needs you, and the address does not change, so a phone turned back upright shows the list. A job you choose, or a link to one, always wins. With nothing that needs you, after **New job**, or while you type a new job, the right pane is **New job** ("What should crew do?"): a thread that comes to need you then shows in the list, but does not take the pane (#318). **Start**, or a move to another screen, gives the pane back to what needs you (#319).
 
 ```
   +------------------------------------------------------------+
-  | crew  Docs                                                 |
-  +--------+------------------+--------------------------------+
-  |Threads3| filters          | title, folder, branch, cost (i)|
-  | Board  | Needs you        | stage bar                      |
-  |Settings|   thread rows    | Waits for you: ...       Open  |
-  | Tools  | Running          |--------------------------------|
-  |        | Done today       |   your task           (bubble) |
-  |        | Earlier (folded) | crew's steps, answers, yours   |
-  |        |------------------|   decision card + buttons      |
-  |        | [folder][Options]|--------------------------------|
-  |        | Tell crew ...  ^ | note with your answer          |
-  +--------+------------------+--------------------------------+
+  | crew       Threads 3   Board   Settings          [theme]   |
+  +---------------------------+--------------------------------+
+  | [+ New job]               | title, folder, branch, cost (i)|
+  | search, status, folder    | stage bar                      |
+  | Needs you                 | Waits for you: ...       Open  |
+  |   thread rows             |--------------------------------|
+  | Running                   |   your task           (bubble) |
+  | Done today                | crew's steps, answers, yours   |
+  | Earlier (folded)          |   decision card + buttons      |
+  |                           |--------------------------------|
+  |                           | note with your answer      (i) |
+  +---------------------------+--------------------------------+
 ```
 
 (i) opens the details drawer at the right.
 
 The **Threads** tab and the page title show how many jobs wait for you. When that number changes, a screen reader says it once ("2 jobs need you."). **crew** in the header goes to the job list. On a phone on its side, the tab bar is lower, to leave room for the page.
 
-The address names the screen: `#jobs`, `#board`, `#settings`, `#settings/<section>`, `#tools`, `#logs`, `#improve`, `#system` or `#job/<id>`. An old `#more` link opens Tools. The back button, a reload and a saved link all work.
+The address names the screen: `#jobs`, `#board`, `#settings`, `#settings/<section>`, `#logs`, `#improve`, `#system` or `#job/<id>`. An old `#tools` or `#more` link opens Settings. The back button, a reload and a saved link all work.
 
 Results and errors show in a message at the bottom. A result goes away after 6 seconds. An error stays until you tap **Dismiss**. The red `--allow-plain` banner stays on screen while you scroll.
 
@@ -181,7 +181,7 @@ Finished jobs (done, cancelled, proposal, hand-off ready: nothing left for a per
 
 The button opens a confirm sheet. Nothing is deleted: the panel keeps a list of the hidden job ids in `<CREW_HOME>/panel/archived.json`, and never moves or changes a job file. `crew status`, Logs, `crew stats` and `crew bench` still see every job. **Show archived (N)** under the list shows them again, with an **Archived** chip; **Put all back** ends the archive. The sheet names the failed and over-budget jobs apart: they are hidden, not resumed or rejected, and they leave **Needs you** and the waiting count; **Show archived** lists them with the finished jobs. Ids of jobs deleted since leave the list at its next change. If `archived.json` is not a list of job ids, no job is hidden, every page still loads, and System and the Jobs line show the failed check **Cleared jobs list**: remove the file, or tap **Put all back**.
 
-The search box, the status filter, **By status** or **By folder**, and the folder pills sit above the thread list from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so only the setup-check line (when a check fails) comes above **Needs you**; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its row shows the checkout it came from, and the thread's details show both.
+The search box, the status filter, **By status** or **By folder**, and the folder menu sit above the thread list from 768 px. On a phone they wait behind the **Filter** button at the right of the first heading, so only the setup-check line (when a check fails) comes above **Needs you**; the button shows how many filters are on. **By folder** gives each folder a section, with jobs that wait for you first. This device remembers your choice. A Board job runs in a worktree, but its row shows the checkout it came from, and the thread's details show both.
 
 With `summaryMinutes` above 0 (default 60), the row after **Needs you** says how many things crew answered for you in the newest summary that is due. **Show** folds it out: the push approvals, finished jobs, filed issues, judge's grants and automatic answers of that window, each linked to its job, and when the next summary is due (#182). With no summary due yet, the row says when the next one is. The waiting count on the tab and in the page title leaves out a push approval until its summary is due. Every other stop counts at once. Crew has no other channel to tell you: no mail or chat.
 
@@ -411,19 +411,20 @@ A folder with no GitHub origin shows a message. So does `gh` when it is not logg
 
 ## Tools
 
-**Tools** (`#tools`) is on the rail of a wide screen, and on a phone it is the last row of **Settings**. It lists the screens a person opens less often, each with one line:
+The tools are in **Settings**, under its sections (#318): on a phone, the rows under **Tools** on the Settings list; on a wide screen, the links under **Tools** in the side list. A tool opens inside Settings: on a wide screen the side list stays beside it and marks it, and on a phone **← Settings** goes back to the list.
 
 | Row | Opens |
 | --- | --- |
 | **Logs** | The [Logs](#logs-tab) screen (`#logs`) |
 | **Improve** | The [Improve](#improve-tab) screen (`#improve`) |
 | **System** | The [System](#system-tab) screen (`#system`): the health checks |
-| **Board auto-pick** | The Auto-pick sheet of the [Board](#board-tab), for the Board's last folder. With no folder yet, it says to choose one first. |
 | **Docs** | This handbook (`/docs`) |
+
+**Auto-pick** opens from the [Board](#board-tab), for the folder on screen.
 
 ## Logs tab
 
-Open it from **Tools**.
+Open it from **Logs** in Settings.
 
 | Section | Content |
 | --- | --- |
@@ -434,13 +435,13 @@ Open it from **Tools**.
 
 ## Improve tab
 
-Open it from **Tools**. Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
+Open it from **Improve** in Settings. Choose a job that improve can learn from (done or waiting for push approval, with an approving review) and tap **Start improve**. The tab lists each run with its status, cost, arms, winners and branch. See [crew improve](improve.md).
 
 ## Settings tab
 
 The tab changes `<CREW_HOME>/settings.json`. See [settings.json](configuration.md#settingsjson).
 
-**Settings** (`#settings`) is a list of rows. Each row has a title and the current value, and opens a short page (`#settings/<section>`). Each control there has at most two lines of help; **Learn more** opens the part of this handbook with the rest.
+On a phone, **Settings** (`#settings`) is a list of rows. Each row has a title and the current value, and opens a short page (`#settings/<section>`). On a wide screen (960 px or more) the sections and the tools are a list down the left, with a dot on a section not saved, and the open one is beside it; `#settings` opens the first section (#318). Each control there has at most two lines of help; **Learn more** opens the part of this handbook with the rest.
 
 | Row | Page | Value on the row |
 | --- | --- | --- |
@@ -453,10 +454,9 @@ The tab changes `<CREW_HOME>/settings.json`. See [settings.json](configuration.m
 | **Rules** | `#settings/rules` | Whether crew asks for everything or only for your list, and how many commands you allow |
 | **House rules** | `#settings/house-rules` | Whether you set rules, and for which scope |
 | **Your earlier answers** | `#settings/earlier` | How many answers crew keeps |
-| **Health** | `#system` | Opens [System](#system-tab) |
-| **Tools** | `#tools` | Opens [Tools](#tools) |
+| **Logs**, **Improve**, **System**, **Docs** | `#logs`, `#improve`, `#system`, `/docs` | Under **Tools**: see [Tools](#tools) |
 
-**Save changes** is on each page that has a field it saves. It sends every switch, menu and model of all the pages as one change, as the single page did before: a page shows only its own controls, but all of them stay on the page. A switch that you did not change is not sent. Nothing is saved without a cue (fix round 1):
+**Save changes** is on each page that has a field it saves, in a bar at the bottom of the screen (#318). It sends every switch, menu and model of all the pages as one change, as the single page did before: a page shows only its own controls, but all of them stay on the page. A switch that you did not change is not sent. Nothing is saved without a cue (fix round 1):
 
 | While a change is not saved | The panel |
 | --- | --- |
@@ -567,7 +567,7 @@ Per folder, each command you allowed or refused for that folder from now on, whe
 
 ## System tab
 
-Open it from **Tools**, or from **Health** in Settings. It shows names and yes or no, never a secret value. Results are cached for 30 seconds. Failed checks come first, then warnings, then the rest (#228). The only button is **Run benchmark** (below).
+Open it from **System** in Settings. It shows names and yes or no, never a secret value. Results are cached for 30 seconds. Failed checks come first, then warnings, then the rest (#228). The only button is **Run benchmark** (below).
 
 | Check | Good when | Otherwise |
 | --- | --- | --- |
@@ -609,7 +609,7 @@ Nothing is spent until you tap **Run benchmark** in the sheet. Then the panel ru
 
 ## Docs
 
-**Docs** under **Tools**, and from 768 px the **Docs** link in the header, open this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
+**Docs** in Settings, under **Tools**, opens this handbook at `/docs`. The page needs no token, and it reads only the files in `docs/handbook/`. It has no job data.
 
 | Width | Chapters | On this page |
 | --- | --- | --- |

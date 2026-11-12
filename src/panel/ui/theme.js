@@ -1,6 +1,6 @@
 // Runs before the page is drawn, or a saved theme would flash the other one first. A plain script in a file of its own: the CSP allows no inline script, and a module runs too late.
 (() => {
-	const COLORS = { dark: "#14161a", light: "#f6f5f1" };
+	const COLORS = { dark: "#0e1013", light: "#f5f6f8" };
 	const root = document.documentElement;
 	const saved = () => {
 		try {

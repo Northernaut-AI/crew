@@ -351,16 +351,16 @@ export function relTime(t, now = Date.now()) {
 	return at.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-const TABS = ["jobs", "board", "logs", "improve", "system", "settings", "tools", "chat"];
+const TABS = ["jobs", "board", "logs", "improve", "system", "settings", "chat"];
 
-/** The screen an address names: untrusted, and a job id goes into an API path. A Settings section is checked by settings.js. #more: old Tools. */
+/** The screen an address names: untrusted, and a job id goes into an API path. A Settings section is checked by settings.js. #tools and #more (old Tools) open Settings, which holds the tools (#318). */
 export function parseRoute(hash) {
 	const h = String(hash ?? "").replace(/^#/, "");
 	const job = /^job\/([\w-]+)$/.exec(h);
 	if (job) return { tab: "jobs", jobId: job[1] };
 	const settings = /^settings(?:\/([a-z0-9-]+))?$/.exec(h);
 	if (settings) return { tab: "settings", jobId: null, section: settings[1] ?? "" };
-	return { tab: h === "more" ? "tools" : TABS.includes(h) ? h : "jobs", jobId: null };
+	return h === "more" || h === "tools" ? { tab: "settings", jobId: null, section: "" } : { tab: TABS.includes(h) ? h : "jobs", jobId: null };
 }
 
 export const routeFor = ({ tab, jobId }) => (jobId ? `#job/${jobId}` : `#${tab}`);
