@@ -9,8 +9,11 @@ import { applyRowKeys, checkRowKeys, mergeRows, type CommandRow, type OutsideRow
 
 export const APPROVALS = ["ask", "list"] as const;
 export type Approvals = (typeof APPROVALS)[number];
-/** The stop-list rows (src/list-stops.ts `localStops`) and the three approvals that `askOnly` names; any other entry is a command pattern. */
-export const ASK_ONLY_NAMES = ["tier2", "crew-always", "deleted", "secrets", "plan", "push", "merge"] as const;
+/** The stop-list rows (src/list-stops.ts `localStops`) that `askOnly` names; any other entry is a command pattern. */
+export const ASK_ONLY_NAMES = ["tier2", "crew-always", "deleted", "secrets"] as const;
+/** The approvals `askOnly` named before ADR 0033: the skip switches and Merge my PRs decide them now. An old job file's are no command patterns. */
+export const RETIRED_ASK_NAMES = ["plan", "push", "merge"] as const;
+const retired = (e: unknown): boolean => (RETIRED_ASK_NAMES as readonly unknown[]).includes(e);
 export const MAX_OWNER_ENTRIES = 40;
 export const MAX_OWNER_ENTRY_CHARS = 160;
 
@@ -53,7 +56,25 @@ const overlaps = (a: string, b: string): boolean => {
 /** Whether a command-list entry is one the `askOnly` patterns of a list job name, so the list must not take it (`prefix`: the gate's allowed list reads the entry as a start). */
 export const askedFor = (askOnly: readonly string[] | undefined, entry: string, prefix: boolean): boolean => askPatterns(askOnly).some((p) => overlaps(prefix ? `${entry}*` : entry, p));
 
-export const isAskName = (entry: string): boolean => (ASK_ONLY_NAMES as readonly string[]).includes(entry);
+export const isAskName = (entry: string): boolean => (ASK_ONLY_NAMES as readonly string[]).includes(entry) || retired(entry);
+
+/**
+ * A settings file from before ADR 0033, read so that crew never asks less: `plan` or `push` in any `askOnly` turns that skip off (the skips
+ * are for all folders), `merge` turns Merge my PRs off in its scope. The names are dropped; the next save writes the file without them.
+ */
+export function retireAskNames(v: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = { ...v };
+	const take = (scope: Record<string, unknown>): Record<string, unknown> => {
+		const list = scope.askOnly;
+		if (!Array.isArray(list) || !list.some(retired)) return scope;
+		if (list.includes("plan")) out.skipPlanApproval = false;
+		if (list.includes("push")) out.skipPushApproval = false;
+		return { ...scope, askOnly: list.filter((e) => !retired(e)), ...(list.includes("merge") ? { autoMerge: false } : {}) };
+	};
+	const repos = out.repos && typeof out.repos === "object" && !Array.isArray(out.repos) ? Object.fromEntries(Object.entries(out.repos).map(([k, e]) => [k, e && typeof e === "object" && !Array.isArray(e) ? take(e as Record<string, unknown>) : e])) : out.repos;
+	const global = take(out);
+	return repos === undefined ? { ...out, ...global } : { ...out, ...global, repos };
+}
 
 /** The command patterns of an `askOnly` list: the entries that are no name. */
 export const askPatterns = (askOnly: readonly string[] | undefined): string[] => (askOnly ?? []).filter((e) => !isAskName(e));

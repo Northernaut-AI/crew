@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { join, posix, resolve, win32 } from "node:path";
 import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
-import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor } from "./owner-rules.ts";
+import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor, retireAskNames } from "./owner-rules.ts";
 import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
 import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
@@ -186,8 +186,9 @@ function checkSpend(v: Record<string, unknown>): void {
  * The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. The `repos` keys come back
  * resolved, with no trailing separator (#82); two keys for one folder (`folderKey`) are refused, since only one could apply.
  */
-export function checkSettings(v: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
-	if (!isPlainObject(v)) throw new Error("settings must be an object");
+export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
+	if (!isPlainObject(raw)) throw new Error("settings must be an object");
+	const v = retireAskNames(raw); // a file from before ADR 0033: never asks less
 	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);

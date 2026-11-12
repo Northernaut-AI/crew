@@ -9,9 +9,6 @@ export const ASK_NAMES = {
 	"crew-always": "a file that changes how crew or your tools run",
 	deleted: "a tracked file deleted, outside the plan",
 	secrets: "a file that looks like a secret",
-	plan: "the plan, before any work",
-	push: "the review, before the push",
-	merge: "the PR, before crew merges it",
 };
 
 /** The risk the owner reads next to the allowed commands: the same words in the confirm and the page, and a test keeps them. */
@@ -22,7 +19,7 @@ export const GATE_LIST_RISK = "Compound commands whose every part is read-only r
 export const GATE_LIST_ALSO = "A part may also be one of your exact allowed commands, which then runs in each project folder a cd leads to (cd ./sub && make test).";
 /** Shown at the switch when the installed gate does not read crew's command rules: with allowed commands a step would stop. */
 export const GATE_LIST_OLD = "The installed gate does not read crew's command rules (they need northernaut-pi c189c06 or later, and part-by-part judgement 8db78da): with gateList on, a step that has allowed commands stops, and any other step runs as with it off.";
-export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change. With merge not listed, crew merges your own local jobs when its checks pass.";
+export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change. The plan, the push and the merge still follow the switches above.";
 
 const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
 const ACTION = { ask: "Asks you", refuse: "Refused", allow: "Allowed" };
@@ -71,27 +68,34 @@ export const askParts = (askOnly, names) => ({ ticked: askOnly.filter((e) => nam
 export const linesOf = (text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
 
 /**
- * The Rules section for the scope on screen. `rules`: what GET /api/settings answers (`rulesView`); `scope`: "" or the folder. The rows
- * of the built-in and gate lists sit in closed groups, the owner's own rows first.
+ * Who is asked (ADR 0029, ADR 0033): the list mode, the stop rows it keeps and the commands it asks for, on the Approvals and merge page
+ * under the skip switches, which decide the plan, the push and the merge in both modes. `rules` and `scope` as `rulesSection`.
  */
-export function rulesSection(rules, scope) {
+export function askSection(rules, scope) {
 	const { ticked, patterns } = askParts(rules.askOnly, rules.names);
-	const by = (source) => rules.rows.filter((r) => r.source === source);
-	const group = (title, rows, open = false) => `<details class="more"${open ? " open" : ""}><summary>${esc(title)} (${rows.length})</summary><ul class="risk-list" aria-label="${esc(title)}">${rows.map(ruleRow).join("")}</ul></details>`;
-	return `<h3 id="s-rules-title">Approvals mode</h3>
+	return `<h3 id="s-rules-title">Who is asked</h3>
 		<div class="setting col"><label for="s-approvals">Who is asked</label>
 			<select id="s-approvals" class="field" aria-describedby="s-approvals-help s-approvals-warn" data-initial="${esc(rules.approvals)}"><option value="ask" ${rules.approvals === "ask" ? "selected" : ""}>Ask me as usual (default)</option><option value="list" ${rules.approvals === "list" ? "selected" : ""}>Ask me only for the entries below</option></select>
 			<p id="s-approvals-help" class="muted">${scope ? "This folder's own value." : "For all folders."} A job started from New job can choose its own.</p>
 			<p class="note warn" id="s-approvals-warn" role="status" ${rules.approvals === "list" ? "" : "hidden"}>${esc(LIST_RISK)}</p></div>
-		<fieldset class="choice"><legend>Ask me for</legend>${rules.names.map((n) => `<label class="check"><input type="checkbox" id="s-ask-${esc(n)}" data-ask-name="${esc(n)}" ${ticked.includes(n) ? "checked" : ""}> <code>${esc(n)}</code> <span class="muted">${esc(ASK_NAMES[n] ?? "")}</span></label>`).join("")}</fieldset>
+		<fieldset class="choice"><legend>In list mode, stop for</legend>${rules.names.map((n) => `<label class="check"><input type="checkbox" id="s-ask-${esc(n)}" data-ask-name="${esc(n)}" ${ticked.includes(n) ? "checked" : ""}> <code>${esc(n)}</code> <span class="muted">${esc(ASK_NAMES[n] ?? "")}</span></label>`).join("")}</fieldset>
 		<label for="s-ask-patterns">Commands you want to be asked for</label>
 		<textarea id="s-ask-patterns" class="field mono" rows="3" data-initial="${esc(JSON.stringify(rules.askOnly))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-ask-help">${esc(patterns.join("\n"))}</textarea>
-		<p id="s-ask-help" class="muted">One per line: a whole command, or a start with <code>*</code> at the end, for example <code>git push --force*</code> or <code>terraform apply*</code>. Used only in list mode, and only for commands the gate would otherwise refuse.</p>
-		<h3>Allowed commands</h3>
+		<p id="s-ask-help" class="muted">One per line: a whole command, or a start with <code>*</code> at the end, for example <code>git push --force*</code> or <code>terraform apply*</code>. Used only in list mode, and only for commands the gate would otherwise refuse.</p>`;
+}
+
+/**
+ * The Rules section for the scope on screen. `rules`: what GET /api/settings answers (`rulesView`); `scope`: "" or the folder. The rows
+ * of the built-in and gate lists sit in closed groups, the owner's own rows first.
+ */
+export function rulesSection(rules, scope) {
+	const by = (source) => rules.rows.filter((r) => r.source === source);
+	const group = (title, rows, open = false) => `<details class="more"${open ? " open" : ""}><summary>${esc(title)} (${rows.length})</summary><ul class="risk-list" aria-label="${esc(title)}">${rows.map(ruleRow).join("")}</ul></details>`;
+	return `<h3>Allowed commands</h3>
 		<p class="note warn" id="s-allowed-risk">${esc(ALLOWED_RISK)}</p>
 		<label for="s-allowed">${scope ? "For this folder (the entries for all folders apply here too)" : "For all folders"}</label>
 		<textarea id="s-allowed" class="field mono" rows="4" data-initial="${esc(JSON.stringify(rules.allowedCommands))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-allowed-help">${esc(rules.allowedCommands.join("\n"))}</textarea>
-		<p id="s-allowed-help" class="muted">One per line: an exact command (<code>docker context ls</code>), which runs as a grant does, or a start with <code>*</code> at the end (<code>flutter test *</code>), which also takes plain words after it, in a sandbox with no network only. A start on a program that runs repo code or other programs is refused: a package manager or runner (<code>npm</code>, <code>npx</code>, <code>yarn</code>, <code>uv</code>, <code>go</code>, <code>cargo</code>, <code>make</code>, <code>gradle</code>), an interpreter or a shell (<code>node</code>, <code>python</code>, <code>java</code>, <code>bash</code>, <code>pwsh</code>), <code>env</code>, <code>xargs</code>, <code>docker</code>, <code>git</code> before its subcommand, or a path; write such a command out in full. Crew refuses, when you save, a variable, <code>$(</code> or a backtick, <code>-c</code> or <code>eval</code>, <code>sudo</code>, a pipe, <code>;</code> or <code>&amp;&amp;</code>, a command that sends work outside, reads a secret or acts for a person. A command in the list of "ask me" above is never allowed here.</p>
+		<p id="s-allowed-help" class="muted">One per line: an exact command (<code>docker context ls</code>), which runs as a grant does, or a start with <code>*</code> at the end (<code>flutter test *</code>), which also takes plain words after it, in a sandbox with no network only. A start on a program that runs repo code or other programs is refused: a package manager or runner (<code>npm</code>, <code>npx</code>, <code>yarn</code>, <code>uv</code>, <code>go</code>, <code>cargo</code>, <code>make</code>, <code>gradle</code>), an interpreter or a shell (<code>node</code>, <code>python</code>, <code>java</code>, <code>bash</code>, <code>pwsh</code>), <code>env</code>, <code>xargs</code>, <code>docker</code>, <code>git</code> before its subcommand, or a path; write such a command out in full. Crew refuses, when you save, a variable, <code>$(</code> or a backtick, <code>-c</code> or <code>eval</code>, <code>sudo</code>, a pipe, <code>;</code> or <code>&amp;&amp;</code>, a command that sends work outside, reads a secret or acts for a person. A command you want to be asked for (Approvals and merge, Who is asked) is never allowed here.</p>
 		<h3>Compound commands</h3>
 		<p class="note warn" id="s-gate-list-risk">${esc(GATE_LIST_RISK)} ${esc(GATE_LIST_ALSO)}</p>
 		<p class="note warn" id="s-gate-list-old" role="status" ${rules.gate?.reads === false ? "" : "hidden"}>${esc(GATE_LIST_OLD)}</p>

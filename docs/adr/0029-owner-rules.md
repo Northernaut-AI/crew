@@ -1,7 +1,7 @@
 # 0029. Owner rules: one Rules section for ask, allow and block
 
 Date: 2026-11-10
-Status: Proposed
+Status: Proposed. Section 3, the approvals plan, push and merge in `askOnly`: superseded by 0033
 Deciders: Furkan, oecer
 
 ## Context

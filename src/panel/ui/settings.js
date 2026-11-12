@@ -4,10 +4,10 @@ import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { ownGlobs, pathRow, riskMapSection } from "/riskmap.js";
 import { riskPathsToSave } from "/riskmap-edit.js";
-import { approvalsWarning, rulesSection, rulesUpdate } from "/rules.js";
+import { approvalsWarning, askSection, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
 import "/house-rules-edit.js";
-import { DEFAULT_SUMMARY_MINUTES, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
+import { DEFAULT_SUMMARY_MINUTES, FOR_ALL_FOLDERS, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
 import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet, state, view } from "/core.js";
 
@@ -34,11 +34,11 @@ export function readModelRows(prefix, roles) {
 /** A part of the Settings page: shown only on the sections it names (settings.css). */
 const part = (sections, html) => `<div data-part="${sections}">${html}</div>`;
 
-/** A switch row with its off and on lines (each at most 2 lines on a phone). `warn`: the on line is a risk. */
-const switchRow = (id, label, off, onText, checked, { warn = false, initial = false, also = "" } = {}) => `<div class="setting"><div class="grow"><label for="${id}">${label}</label>
+/** A switch row with its off and on lines (each at most 2 lines on a phone). `warn`: the on line is a risk. `disabled`: for all folders, in a folder scope (#322). */
+const switchRow = (id, label, off, onText, checked, { warn = false, initial = false, also = "", disabled = false } = {}) => `<div class="setting"><div class="grow"><label for="${id}">${label}</label>
 				<p class="when-off" id="${id}-off">${off}</p>
 				<p class="when-on${warn ? " warn" : ""}" id="${id}-on">${onText}</p></div>
-				<input type="checkbox" role="switch" id="${id}" class="switch" aria-describedby="${id}-off ${id}-on${also}"${initial ? ` data-initial="${checked ? "1" : "0"}"` : ""} ${checked ? "checked" : ""}></div>`;
+				<input type="checkbox" role="switch" id="${id}" class="switch" aria-describedby="${id}-off ${id}-on${also}"${initial ? ` data-initial="${checked ? "1" : "0"}"` : ""}${disabled ? " disabled" : ""} ${checked ? "checked" : ""}></div>`;
 
 /**
  * Settings: a list of sections (`#settings`), each a short page (`#settings/<section>`). The whole form is on every one of them, and a
@@ -65,34 +65,30 @@ export async function settingsScreen() {
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
-	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), rulesLine: `${rules.approvals === "list" ? "Asks only for your list" : "Asks as usual"} · ${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"}` }), scope && folderName(scope));
+	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), listMode: rules.approvals === "list", rulesLine: `${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"} · repo scripts ${settings.repoScriptCommands !== false ? "on" : "off"}` }), scope && folderName(scope));
 	const html = `<div class="settings-page">${sectionNav(sectionOf(state.section))}<div class="settings">${home}${sectionHeads()}
 		${part("approvals", `<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
 				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-skips" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
-				<p id="s-engine-help">${scope ? "For all folders: choose All folders below to change it." : "Where new jobs run. Its proof of the gate sets the skips below."}</p>
+				<p id="s-engine-help">${scope ? FOR_ALL_FOLDERS : "Where new jobs run. Its proof of the gate sets the skips below."}</p>
 				<p class="note warn" id="s-engine-skips" role="status" hidden></p></div>
 		</div>
 		<h3 id="s-skip-title">Run without approval</h3>
 		<p class="muted"><span id="s-skips-note">${esc(skipsNote(gateProven))}</span></p>
 		<details class="more"><summary>What proof crew needs</summary><p id="s-gate-proof">${esc(gateProofText(proofEngine))}</p></details>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
-			${switchRow("s-skip-plan", "Skip plan approval", "Crew stops for you after the plan, before any work.", "Work starts once the plan is written. No person reads it first.", skips.plan, { warn: true, initial: true, also: " s-skip-board" })}
-			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR on APPROVE. It merges only with Merge my PRs.", skips.push, { warn: true, initial: true, also: " s-skip-board" })}
+			${switchRow("s-skip-plan", "Skip plan approval", "Crew stops for you after the plan, before any work.", "Work starts once the plan is written. No person reads it first.", skips.plan, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope })}
+			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR on APPROVE. It merges only with Merge my PRs.", skips.push, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope })}
 		</div>
-		<p class="note" id="s-skip-board">For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both.</p>
-		${stopListNote()}
-		<h3>Commands</h3>
-		<div class="group">
-			${switchRow("s-scripts", "Allow the repo's own scripts", "Only product-pack.yml commands and the test command skip the check.", "Some build, lint and test scripts of package.json skip the check too.", settings.repoScriptCommands !== false)}
-		</div>`)}
+		<p class="note" id="s-skip-board">${scope ? `${FOR_ALL_FOLDERS} ` : ""}For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both. In list mode too, these two decide the plan and the push.</p>
+		${stopListNote()}`)}
 		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
-		${part("approvals", autoMergeSection(settings, scope, modelsEntry))}
-		${part("answers", layersSection(settings, scope, modelsEntry))}
+		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}`)}
+		${part("answers", layersSection(settings, scope, modelsEntry, rules.approvals === "list"))}
 		${part("issues", `<div class="group">
 			${switchRow("s-issues", "File issues automatically", "Crew lists what its steps found. You file them.", "When a job stops, crew files what its steps found, with your login.", settings.fileIssues !== false)}
-			${switchRow("s-ideas", "File ideas right away", "Ideas wait with the bugs until the job stops.", "After each step, crew files new ideas at once, at most 20 a job.", !!settings.fileEnhancements)}
+			${switchRow("s-ideas", "File ideas right away", "Ideas wait until the job stops. Needs File issues on.", "After each step, crew files new ideas at once, at most 20 a job.", !!settings.fileEnhancements, { disabled: settings.fileIssues === false })}
 			${switchRow("s-triage", "Check for duplicates first", "New job starts planning at once, with no issue.", "A triager looks for a matching issue or PR, else opens a public one.", !!settings.triageNewJobs)}
 		</div>`)}
 		${part("models", `<p class="muted">${scope ? "This folder only. " : ""}A blank row uses the model shown.</p>
@@ -113,7 +109,10 @@ export async function settingsScreen() {
 		${part("house-rules", houseRulesSection(houseRules, scope))}
 		${part("earlier", precedentsSection(precedents))}
 		${part("tier2", riskMapSection(settings, riskMap, riskScope, riskFolders))}
-		${part("rules", rulesSection(rules, scope))}
+		${part("rules", `<h3>Commands</h3>
+		<div class="group">
+			${switchRow("s-scripts", "Allow the repo's own scripts", `Only product-pack.yml commands and the test command skip the check.${scope ? ` ${FOR_ALL_FOLDERS}` : ""}`, `Some build, lint and test scripts of package.json skip the check too.${scope ? ` ${FOR_ALL_FOLDERS}` : ""}`, settings.repoScriptCommands !== false, { disabled: !!scope })}
+		</div>${rulesSection(rules, scope)}`)}
 	</div></div>`;
 	state.settingsShown = { key: `${scope}\n${riskScope}`, html };
 	return html;
@@ -136,7 +135,7 @@ export const unsavedSections = () => new Set([...changedFields().map(sectionIdOf
 let carried = null;
 let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
-const perFolder = (el) => ["models", "rules", "house-rules"].includes(sectionIdOf(el)) || ["s-merge", "s-auto", "s-engine"].includes(el.id);
+const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && el.id !== "s-scripts") || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns"].includes(el.id) || !!el.dataset.askName;
 
 const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands", "s-command-rows": "Block or ask for a command", "s-outside-rows": "Places outside the project", "s-gate-list": "Judge a compound command part by part" };
 /** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
@@ -380,6 +379,7 @@ const rulesChange = () => rulesUpdate({
 	offBoxes: [...view.querySelectorAll("[data-off-id]")].map((c) => c.dataset.offId), gateList: $("#s-gate-list").checked, initialGateList: $("#s-gate-list").dataset.initial === "1",
 });
 document.addEventListener("change", (ev) => ev.target.id === "s-approvals" && ($("#s-approvals-warn").hidden = approvalsWarning(ev.target.value).hidden));
+document.addEventListener("change", (ev) => ev.target.id === "s-issues" && ($("#s-ideas").disabled = !ev.target.checked)); // ideas are filed only with issues on (`resolveRunOptions`, #322)
 
 /** The Merge my PRs switch, only when it changed (#116): as autoAnswerChange. */
 /** The engine only when the person changed it, as the skips and Merge my PRs: a save of other settings never writes it (ADR 0024). */

@@ -442,10 +442,13 @@ describe("panel UI files", () => {
 		for (const odd of ["", undefined, "home", "constructor", "nope"]) assert.equal(sectionOf(odd), "home", String(odd));
 		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", tier2Label: "Ask me", ownPaths: 2, answers: 0, rulesLine: "Asks for everything · no allowed commands", houseRulesLine: "No rules" });
 		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", tier2: "Ask me · 2 paths of your own", rules: "Asks for everything · no allowed commands", "house-rules": "No rules", earlier: "None yet" });
+		const both = { skips: { plan: true, push: true }, merge: true, auto: true, summaryMinutes: 60, engineLabel: "Pi", ownModels: 0, spendLine: "", tier2Label: "", ownPaths: 0, answers: 0, rulesLine: "", houseRulesLine: "" };
+		assert.equal(sectionValues({ ...both, settings: { fileIssues: false, fileEnhancements: true } }).issues, "File issues off · ideas at once off · duplicates check off", "#322: no ideas are filed with File issues off");
+		assert.equal(sectionValues({ ...both, settings: {}, listMode: true }).approvals, "Pi · No approvals · Merge my PRs on · asks only for your list", "#322: Who is asked is on this page");
 		const home = settingsHome({ ...values, approvals: `<img src=x>` });
 		for (const x of SECTIONS) assert.match(home, new RegExp(`href="#settings/${x.id}"><span class="grow"><b>${x.title}</b> <span class="chip attention" data-unsaved="${x.id}" hidden>Not saved</span>`), "each section row has its Not saved mark (I1)");
 		assert.doesNotMatch(home, /Applies to/, "all folders: no folder note");
-		assert.match(settingsHome(values, "<b>app"), /<p class="muted">Merge my PRs, Answers and Models show the values for &lt;b&gt;app \(Applies to\)\.<\/p>/, "M5: a folder scope says so");
+		assert.match(settingsHome(values, "<b>app"), /<p class="muted">Merge my PRs, Who is asked, Answers, Models and Rules show the values for &lt;b&gt;app \(Applies to\)\.<\/p>/, "M5: a folder scope says so");
 		for (const t of TOOLS) assert.match(home, new RegExp(`href="${t.href}"><span class="grow"><b>${t.title}</b>`), `#318: the ${t.title} row`);
 		assert.doesNotMatch(home, /href="#tools"|<b>Health<\/b>/, "#318: no Tools page and no Health row beside System");
 		assert.ok(!home.includes("<img"), "values are escaped");
@@ -924,9 +927,9 @@ describe("panel board cards", () => {
 
 	test("Settings says next to its skip switches that Board jobs still ask; the handbook says where the one-job switch is (#123)", () => {
 		const settings = ui("settings.js");
-		assert.match(settings, /<p class="note" id="s-skip-board">For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both\.<\/p>/);
-		assert.match(settings, /switchRow\("s-skip-plan", [^\n]*also: " s-skip-board" \}\)/);
-		assert.match(settings, /switchRow\("s-skip-push", [^\n]*also: " s-skip-board" \}\)/);
+		assert.match(settings, /<p class="note" id="s-skip-board">\$\{scope \? `\$\{FOR_ALL_FOLDERS\} ` : ""\}For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both\. In list mode too, these two decide the plan and the push\.<\/p>/);
+		assert.match(settings, /switchRow\("s-skip-plan", [^\n]*also: " s-skip-board", disabled: !!scope \}\)/);
+		assert.match(settings, /switchRow\("s-skip-push", [^\n]*also: " s-skip-board", disabled: !!scope \}\)/);
 		assert.match(settings, /aria-describedby="\$\{id\}-off \$\{id\}-on\$\{also\}"/);
 		const panel = readFileSync(new URL("../docs/handbook/panel.md", import.meta.url), "utf8");
 		assert.match(panel, /Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask[^\n]*Check for duplicates first[^\n]*asks as well[^\n]*Start job[^\n]*sheet/);
@@ -1302,7 +1305,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the stop list in one line: one phrase for each row crew checks; the handbook has every file", () => {
 		assert.equal(STOP_LIST.length, localStops([]).length, "one phrase per row");
 		const note = stopListNote();
-		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets\. Nothing else stops it\. <a href="\/docs#configuration\/the-stop-list"/);
+		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets; in list mode \(Who is asked, below\) only for the ones you tick\. Nothing else stops it\. <a href="\/docs#configuration\/the-stop-list"/);
 		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
 		const config = readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8");
 		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks", "AGENTS.md", "hook managers", ".vscode/tasks.json", ".devcontainer", ".envrc", ".agents"]) assert.ok(config.includes(words), words);

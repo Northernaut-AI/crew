@@ -624,6 +624,10 @@ describe("the panel's layers (#208, #180, #182)", () => {
 		assert.match(layersSection({}), /<a href="\/docs#how-it-works\/before-crew-asks-you"/, "#221: Learn more opens Before crew asks you, with deny and continue");
 		assert.match(layersSection({ autoAnswer: false }, "/r", { autoAnswer: true }), /in r<\/label>[\s\S]*data-initial="1" checked/, "a folder scope shows its own value");
 		assert.match(layersSection({}, "/r", {}), /data-initial="1" checked/, "a folder with none shows the global one");
+		assert.match(layersSection({}, "", {}, true), /id="s-auto-list">Who is asked is set to your list \(Approvals and merge\): the judge does not answer/, "#322: the list mode turns the judge off, and the page says so");
+		assert.doesNotMatch(layersSection({}), /s-auto-list/);
+		assert.match(layersSection({}, "/r", {}), /id="s-summary"[^>]* disabled>[\s\S]*For all folders: choose All folders under Applies to to change it\./, "#322: the summary is for all folders");
+		assert.doesNotMatch(layersSection({}), /id="s-summary"[^>]* disabled/);
 		assert.equal(UI_MAX_SUMMARY, MAX_SUMMARY_MINUTES);
 		assert.equal(UI_DEFAULT_SUMMARY, DEFAULT_SUMMARY_MINUTES);
 	});
