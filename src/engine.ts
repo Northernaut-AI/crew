@@ -209,7 +209,8 @@ export class PiEngine implements Engine {
 					if (note) warnOnce(note);
 					if (advice) warnOnce(advice);
 					else if (!collector.gateMarked) warnNoGateMarker(req.sessionId.split("-")[0]); // a step's session is `<job>-<role>-r<round>`
-					resolve(logs() || !result.gateLog ? result : { ...result, gateLog: undefined });
+					const done = logs() || !result.gateLog ? result : { ...result, gateLog: undefined };
+					resolve(note ? { ...done, gateNote: note } : done);
 				} catch (e) {
 					fail(e);
 				}
@@ -294,7 +295,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
 		...(req.gateLog ? { CREW_GATE_LOG: req.gateLog } : {}),
-		...(req.commandRules ? { CREW_COMMAND_RULES: req.commandRules } : {}),
+		...(req.listRules ?? req.commandRules ? { CREW_COMMAND_RULES: req.listRules ?? req.commandRules } : {}), // `listRules`: the same rows with `list: 1` (the `gateList` setting)
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 		...(req.scriptShell ? { npm_config_script_shell: npmScriptShell(platform, comSpec) } : {}),
 	};

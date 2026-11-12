@@ -51,8 +51,8 @@ const GATE_LOCK = "the permission gate enforces this whatever crew sends (northe
 const CREW_LOCK = "crew keeps this for every job and engine, whatever the settings say";
 const APPROVAL_NAMES: Record<string, string> = { plan: "the plan, before any work", push: "the review, before the push", merge: "the PR, before crew merges it" };
 
-/** The rows for one scope: `folder` undefined is All folders. `allowedCommands` is the scope's own list (the form edits it); `approvals` and `askOnly` are what applies there. */
-export function rulesView(settings: CrewSettings, folder?: string, gate?: GateView, cwd = process.cwd()): { rows: RuleRow[]; approvals: "ask" | "list"; askOnly: string[]; allowedCommands: string[]; commandRows: unknown[]; outsideRows: unknown[]; turnedOff: string[]; gate: { schema: number; problem?: string; reads: boolean }; names: readonly string[] } {
+/** The rows for one scope: `folder` undefined is All folders. `allowedCommands` is the scope's own list (the form edits it); `approvals`, `askOnly` and `gateList` are what applies there. */
+export function rulesView(settings: CrewSettings, folder?: string, gate?: GateView, cwd = process.cwd()): { rows: RuleRow[]; approvals: "ask" | "list"; askOnly: string[]; allowedCommands: string[]; commandRows: unknown[]; outsideRows: unknown[]; turnedOff: string[]; gateList: boolean; gate: { schema: number; problem?: string; reads: boolean }; names: readonly string[] } {
 	const own = folder ? repoEntry(settings, folder) : undefined;
 	const scoped = ownerRulesFor(settings, own);
 	const stops = localStops([]).map((r): RuleRow => ({ id: r.id, source: "built-in", action: "ask", pattern: r.id, reason: r.rule }));
@@ -90,5 +90,5 @@ export function rulesView(settings: CrewSettings, folder?: string, gate?: GateVi
 		...outsideRows(settings.outsideRows, "all folders", own?.outsideRows), ...outsideRows(own?.outsideRows, "this folder"),
 	];
 	const scope = own ?? settings;
-	return { rows: [...stops, ...tier2, ...crew, ...gateRows, ...yours], approvals: scoped.approvals, askOnly: scoped.askOnly, allowedCommands: (own ? own.allowedCommands : settings.allowedCommands) ?? [], commandRows: scope.commandRows ?? [], outsideRows: scope.outsideRows ?? [], turnedOff: scope.turnedOff ?? [], gate: { schema: gate?.schema ?? 0, ...(gate?.problem ? { problem: gate.problem } : {}), reads }, names: ASK_ONLY_NAMES };
+	return { rows: [...stops, ...tier2, ...crew, ...gateRows, ...yours], approvals: scoped.approvals, askOnly: scoped.askOnly, allowedCommands: (own ? own.allowedCommands : settings.allowedCommands) ?? [], commandRows: scope.commandRows ?? [], outsideRows: scope.outsideRows ?? [], turnedOff: scope.turnedOff ?? [], gateList: scoped.gateList, gate: { schema: gate?.schema ?? 0, ...(gate?.problem ? { problem: gate.problem } : {}), reads }, names: ASK_ONLY_NAMES };
 }

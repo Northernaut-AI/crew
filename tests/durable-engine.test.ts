@@ -141,6 +141,13 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		assert.doesNotMatch(await seen({}), /House rules/);
 	});
 
+	test("gateList: a durable step is not refused for listRules and says that the setting applies to Pi steps (ADR 0008 phase 3)", async () => {
+		const run = (over: Partial<StepRequest>) => new DurableEngine({ jev: NO_JEV, home: fresh("home"), models: faux({ fauxa: [text("ok")] }), piRepo }).runStep(step(fresh("repo"), over));
+		assert.equal((await run({ listRules: '{"v":1,"list":1,"run":0}' })).gateNote, "gateList applies to Pi steps: this step ran on another engine, whose gate judges a compound command as a whole");
+		assert.ok(!("gateNote" in (await run({}))));
+		await assert.rejects(run({ commandRules: "{}", listRules: "{}" }), /command rows need the Pi engine/);
+	});
+
 	test("gate blocks inside Durable", async () => {
 		const cwd = fresh("repo");
 		mkdirSync(join(cwd, "src"));

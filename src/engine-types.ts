@@ -45,7 +45,12 @@ export interface StepRequest {
 	gateLog?: string;
 	/** The owner's command rows as CREW_COMMAND_RULES v1 (northernaut-pi c189c06, src/owner-rows.ts), validated by the gate's own parser before they get here. Only the Pi engine sends them: another engine's gate cannot read them, so it refuses a step that has them. */
 	commandRules?: string;
+	/** With the `gateList` setting on (ADR 0008 phase 3): the value a Pi step sends in place of `commandRules`, with `list: 1` and the owner's exact allowed commands as allow rows. Another engine does not read it and says so (`LIST_PI_ONLY`). */
+	listRules?: string;
 }
+
+/** The job-page line of a step that had `listRules` on an engine other than Pi: crew's own decision there judges a compound command as a whole. */
+export const LIST_PI_ONLY = "gateList applies to Pi steps: this step ran on another engine, whose gate judges a compound command as a whole";
 
 export interface StepResult {
 	text: string;
@@ -63,6 +68,8 @@ export interface StepResult {
 	refusalRules?: Record<string, string>;
 	/** The step's gate marker said schema 3 or later (`Step.gateLog`). */
 	gateLog?: true;
+	/** A warning about the step's gate setup that changes no decision (`gateList` not in force, and why): shown on the job page (`Step.gateNote`). */
+	gateNote?: string;
 }
 
 /** The only thing the flow needs from an engine. Pi today; Pi Durable later. */

@@ -1,7 +1,7 @@
 /**
  * The owner's rules (#273, #278, ADR 0029): the three settings that say what runs without a person and what a person is asked for.
  * `allowedCommands` (commands that run with no ask), `approvals` (`ask`, the default, or `list`) and `askOnly` (what a person is asked
- * for in `list` mode). Global, with a folder's own value under `repos.<folder>`; only in `<CREW_HOME>/settings.json`, never from
+ * for in `list` mode); with them the command rows (src/owner-row-keys.ts) and `gateList` (src/owner-rows.ts). Global, with a folder's own value under `repos.<folder>`; only in `<CREW_HOME>/settings.json`, never from
  * `.crew.json` or any job or worker output. Pure: the checks that need the permission gate's rules are in src/owner-check.ts.
  */
 
@@ -28,9 +28,11 @@ export interface OwnerRules {
 	outsideRows?: OutsideRow[];
 	/** Ids of the gate's built-in rows the owner turned off (only rows the installed gate marks `locked: false`). */
 	turnedOff?: string[];
+	/** ADR 0008 phase 3: the gate judges a compound command part by part (`list: 1` in CREW_COMMAND_RULES, Pi steps). Absent: off. A folder's own value wins. */
+	gateList?: boolean;
 }
 
-export const OWNER_KEYS = ["allowedCommands", "approvals", "askOnly", "commandRows", "outsideRows", "turnedOff"] as const;
+export const OWNER_KEYS = ["allowedCommands", "approvals", "askOnly", "commandRows", "outsideRows", "turnedOff", "gateList"] as const;
 
 /** An entry's text without its trailing `*`, and whether it had one. */
 const split = (entry: string): { base: string; prefix: boolean } => (entry.endsWith("*") ? { base: entry.slice(0, -1), prefix: true } : { base: entry, prefix: false });
@@ -107,6 +109,7 @@ const list = (v: unknown, where: string): string[] => {
 /** The file's own values, as they stand: a bad shape is an error (a hand-edited entry is never fixed in silence). Entries must be trimmed and listed once. */
 export function checkOwnerRules(v: Record<string, unknown>, where: string): void {
 	if (v.approvals !== undefined && !APPROVALS.includes(v.approvals as Approvals)) throw new Error(`${where}approvals must be one of ${APPROVALS.join(", ")}`);
+	if (v.gateList !== undefined && typeof v.gateList !== "boolean") throw new Error(`${where}gateList must be true or false`);
 	checkRowKeys(v, where);
 	for (const key of ["allowedCommands", "askOnly"] as const) {
 		if (v[key] === undefined) continue;
@@ -121,7 +124,7 @@ export function checkOwnerRules(v: Record<string, unknown>, where: string): void
 
 /**
  * A panel save onto `target` (the global settings, or a folder's entry): each key sent replaces the old value, empty clears it. `ask`
- * for all folders is the default, so it clears; a folder keeps `ask` when it must override a global `list`.
+ * for all folders is the default, so it clears; a folder keeps `ask` when it must override a global `list`. `gateList` the same: off for all folders clears it.
  */
 export function applyOwnerRules(target: OwnerRules, update: OwnerRules, folder: boolean): void {
 	const next = target as Record<string, unknown>;
@@ -129,6 +132,11 @@ export function applyOwnerRules(target: OwnerRules, update: OwnerRules, folder: 
 		if (!APPROVALS.includes(update.approvals)) throw new Error(`approvals must be one of ${APPROVALS.join(", ")}`);
 		if (update.approvals === "ask" && !folder) delete next.approvals;
 		else next.approvals = update.approvals;
+	}
+	if (update.gateList !== undefined) {
+		if (typeof update.gateList !== "boolean") throw new Error("gateList must be true or false");
+		if (!update.gateList && !folder) delete next.gateList;
+		else next.gateList = update.gateList;
 	}
 	applyRowKeys(next, { ...update });
 	for (const key of ["allowedCommands", "askOnly"] as const) {
@@ -139,9 +147,10 @@ export function applyOwnerRules(target: OwnerRules, update: OwnerRules, folder: 
 	}
 }
 
-/** What applies to one folder: its own `approvals`, else the global one, else `ask`; its own `askOnly` replaces the global; `allowedCommands` of both scopes. */
-export function ownerRulesFor(global: OwnerRules, folder: OwnerRules | undefined): { approvals: Approvals; askOnly: string[]; allowedCommands: string[]; commandRows: CommandRow[]; outsideRows: OutsideRow[]; turnedOff: string[] } {
+/** What applies to one folder: its own `approvals`, else the global one, else `ask` (`gateList` the same, else off); its own `askOnly` replaces the global; `allowedCommands` of both scopes. */
+export function ownerRulesFor(global: OwnerRules, folder: OwnerRules | undefined): { approvals: Approvals; askOnly: string[]; allowedCommands: string[]; commandRows: CommandRow[]; outsideRows: OutsideRow[]; turnedOff: string[]; gateList: boolean } {
 	return {
+		gateList: folder?.gateList ?? global.gateList ?? false,
 		commandRows: mergeRows(global.commandRows, folder?.commandRows),
 		outsideRows: mergeRows(global.outsideRows, folder?.outsideRows),
 		turnedOff: [...new Set([...(global.turnedOff ?? []), ...(folder?.turnedOff ?? [])])],

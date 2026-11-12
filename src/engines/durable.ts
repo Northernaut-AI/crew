@@ -14,6 +14,7 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { LIST_PI_ONLY } from "../engine-types.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { gateVerdict, jevDecision, loadGateRules, loggedDecision, needsJev, Refusals } from "./durable-gate.ts";
 import { appendGateLine, prepareGateLog } from "../gate-log.ts";
@@ -95,7 +96,7 @@ export class DurableEngine implements Engine {
 		const refusals = new Refusals();
 		// The job's gate log (#311): crew's own gate writes a line for each shell command. One line that could not be written, and the step's counts are unknown.
 		let logged = req.gateLog !== undefined && prepareGateLog(req.gateLog);
-		const counted = <T extends object>(v: T): T => (logged ? Object.assign(v, { gateLog: true as const }) : v);
+		const counted = <T extends object>(v: T): T => Object.assign(v, logged ? { gateLog: true as const } : {}, req.listRules ? { gateNote: LIST_PI_ONLY } : {});
 		const Crew = defineExtension({
 			name: "crew",
 			sections: [
