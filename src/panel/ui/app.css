@@ -172,8 +172,6 @@ details.entry > summary { display: list-item; min-height: var(--tap); padding: 0
 	display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 0.75rem;
 }
 .tabs button:focus-visible { outline-offset: -3px; }
-/* Tools is on the rail only: on a phone it opens from Settings (ui-review S6). */
-@media (max-width: 959px) { .tabs [data-tab="tools"] { display: none; } }
 .tabs button:active { background: var(--surface-2); }
 .tabs svg { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .tabs button[aria-current="page"] { color: var(--accent); font-weight: 700; }
@@ -257,9 +255,6 @@ p.warn { color: var(--attn); }
 .theme-seg svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .top-link { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 0.6rem; border-radius: 10px; color: var(--muted); font-size: 0.9rem; text-decoration: none; }
 .top-link:active { background: var(--surface-2); }
-/* On a phone Docs is under Settings > Tools: the header keeps room for the theme buttons. */
-.top-docs { display: none; }
-@media (min-width: 768px) { .top-docs { display: inline-flex; } }
 .top-title { display: none; font-weight: 600; }
 .top select { width: auto; flex: 0 1 60%; min-width: 0; }
 
@@ -369,9 +364,6 @@ p.warn { color: var(--attn); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
 .seg-btn { min-height: var(--tap); padding: 0 0.9rem; background: transparent; border: 0; cursor: pointer; }
 .seg-btn[aria-pressed="true"] { background: var(--active-bg); color: var(--active); font-weight: 600; }
-.pills { display: flex; gap: 0.35rem; overflow-x: auto; flex: 1 1 12rem; min-width: 0; }
-.pill { min-height: var(--tap); padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; cursor: pointer; white-space: nowrap; }
-.pill[aria-pressed="true"] { background: var(--active-bg); color: var(--active); border-color: var(--active); font-weight: 600; }
 .pick-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; flex-wrap: wrap; }
 .pick-row .grow { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 button.link { min-height: var(--tap); background: transparent; border: 0; padding: 0.25rem 0; text-align: left; color: var(--active); cursor: pointer; }

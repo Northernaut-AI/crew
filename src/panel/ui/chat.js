@@ -84,12 +84,12 @@ document.addEventListener("click", async (ev) => {
 	if (t.dataset.chatDo !== undefined) {
 		// The New job box only: nothing starts. A task is at most 4000 characters.
 		const text = (state.chatTexts?.[t.dataset.chatDo] ?? "").slice(0, 4000);
-		state.draftTask = text;
+		Object.assign(state, { draftTask: text, composing: true }); // on a wide screen the box is New job in the right pane (#318)
 		const box = $("#nj-task");
 		if (box) {
 			box.value = text;
 			box.focus();
-		} else location.hash = "#jobs"; // a phone's thread has no box: the list does, and shows the text
+		} else location.hash = "#jobs"; // a thread has no box: the list (phone) or New job (wide screen) does, and shows the text
 		return notify("Copied into the New job box. Check it, choose the options, then tap Start.");
 	}
 	if (t.dataset.chatSend === undefined) return;

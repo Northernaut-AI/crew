@@ -1,5 +1,5 @@
 import { esc, isWaiting, parseRoute, skipsOf, stalled, statusChip } from "/render.js";
-import { navTab, RAIL } from "/inbox.js";
+import { navTab } from "/inbox.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#view");
@@ -143,13 +143,12 @@ function showWaiting(jobs, held = []) {
 	live.dataset.n = String(n);
 }
 
-/** The nav item of a screen, marked as current; again when the window crosses RAIL, where Tools shows or hides. Moved from app.js for its file limit. */
+/** The nav item of a screen, marked as current. Moved from app.js for its file limit. */
 function markTab(tab) {
 	for (const b of document.querySelectorAll("[data-tab]")) {
-		if (b.dataset.tab === navTab(tab, matchMedia(RAIL).matches)) b.setAttribute("aria-current", "page");
+		if (b.dataset.tab === navTab(tab)) b.setAttribute("aria-current", "page");
 		else b.removeAttribute("aria-current");
 	}
 }
-matchMedia(RAIL).addEventListener("change", () => markTab(state.tab));
 
 export { $, api, banner, chip, closeSheet, markTab, isSplit, SPLIT, notify, perform, pref, redrawKeepingChanges, setPref, sheet, short, showBanner, showWaiting, skipChip, state, stuckChip, time, token, view, viewHeading };

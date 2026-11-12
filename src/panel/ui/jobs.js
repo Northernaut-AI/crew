@@ -1,5 +1,5 @@
 // The thread list (Job threads, ui-review S1): Needs you first, then Running, Done today and Earlier (folded); each row is one job's thread with
-// its last message; the composer under it starts a job. Moved out of screens.js for its file limit.
+// its last message; the composer under it starts a job (on a wide screen, the New job button opens it in the right pane). Moved out of screens.js for its file limit.
 import { inboxGroups } from "/inbox.js";
 import { summaryHtml } from "/layers.js";
 import { esc, folderName, groupByFolder, isWaiting, jobFolder, relTime, routeFor, STATUSES, statusChip } from "/render.js";
@@ -94,22 +94,24 @@ export async function jobList() {
 	const digest = summaryHtml(report, !!state.openSteps.digest);
 	const groups = byFolder ? groupByFolder(shown) : inboxGroups(shown, report?.held ?? []);
 	const viewBtn = (id, label) => `<button class="seg-btn" data-jobs-view="${id}" aria-pressed="${state.jobsView === id}">${label}</button>`;
-	const pill = (path, label) => `<button class="pill" data-folder="${esc(path)}" aria-pressed="${folder === path}" ${path ? `title="${esc(path)}"` : ""}>${esc(label)}</button>`;
 	const none = status || q || (folder && !byFolder) ? `<div class="empty"><p>No jobs match these filters.</p><button class="btn" data-clear-filters>Clear filters</button></div>` : archived.length ? `<p class="empty">Every job is archived. Show archived brings them back.</p>` : `<p class="empty">No jobs yet. Tell crew what to do in the box below.</p>`;
 	const active = [status, q, folder && !byFolder].filter(Boolean).length;
 	// A phone shows the filters only after a tap on this button (the CSS hides it from 768 px, where the filters always show).
 	const toggle = `<button type="button" class="btn small filter-toggle" id="filter-toggle" aria-expanded="${!!state.filtersOpen}" aria-controls="filter-body">Filter${active ? ` <span class="count">${active}<span class="sr"> active</span></span>` : ""}</button>`;
 	// The summary row comes right after what needs you: it is what crew did without you.
 	const body = byFolder ? groups.map((g, i) => `${headRow(g, `${clearButton(g.jobs, g.path)}${i ? "" : toggle}`)}${g.jobs.map(jobCard).join("")}`).join("") : groups.map((g, i) => `${groupHtml(g, i ? "" : toggle)}${g.key === "needs" ? digest : ""}`).join("");
+	// Side by side, a new job is written in the right pane (#318): the list has the button that opens it.
+	const split = isSplit();
 	return `<div class="stack">
 		${healthLine()}
+		${split ? `<button type="button" class="btn primary new-job-btn" data-new-job ${state.composing && !state.jobId ? `aria-current="true"` : ""}>New job</button>` : ""}
 		<div id="filter-body" class="filter-body${state.filtersOpen ? " open" : ""}">
-			<div class="row toolbar"><input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select></div>
-			<div class="row"><div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
-			${!byFolder && folders.length > 1 ? `<div class="pills" role="group" aria-label="Folder">${pill("", "All folders")}${folders.map((p) => pill(p, folderName(p))).join("")}</div>` : ""}</div>
+			<div class="row toolbar"><input class="field grow" id="f-q" type="search" placeholder="Search" value="${esc(q)}" aria-label="Search jobs"><select class="field grow" id="f-status" aria-label="Status"><option value="">All statuses</option>${STATUSES.map((s) => `<option value="${s}" ${status === s ? "selected" : ""}>${esc(statusChip(s).text)}</option>`).join("")}</select>
+			${!byFolder && folders.length > 1 ? `<select class="field grow" id="f-folder" aria-label="Folder"><option value="">All folders</option>${folders.map((p) => `<option value="${esc(p)}" ${folder === p ? "selected" : ""}>${esc(folderName(p))}</option>`).join("")}</select>` : ""}</div>
+			<div class="seg" role="group" aria-label="Group jobs">${viewBtn("status", "By status")}${viewBtn("folder", "By folder")}</div>
 		</div>
 		<div class="stack jobs-list" data-results>${shown.length ? body : `<div class="group-head">${toggle}</div>${none}`}${archiveRow(byFolder ? [] : shown, folder && !byFolder ? folder : "", archived)}</div>
-		${composerHtml()}
+		${split ? "" : composerHtml()}
 	</div>`;
 }
 

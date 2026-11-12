@@ -1,11 +1,13 @@
 import { splitModel } from "/models.js";
 import { esc, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, markTab, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
-import { cardStale } from "/inbox.js";
+import { cardStale, RAIL } from "/inbox.js";
+import { SECTIONS } from "/settings-sections.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
+import "/info.js";
 import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
@@ -15,7 +17,7 @@ function focusKey(el) {
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
 	// Buttons of one action: the job id, the scope (Allow once, Allow for this repo) and the drawer tell them apart.
 	if (el.dataset.confirm) return `${el.closest(".drawer") ? ".drawer " : ""}[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]${el.dataset.scope ? `[data-scope="${CSS.escape(el.dataset.scope)}"]` : ""}`;
-	for (const attr of ["data-run", "data-jobs-view", "data-folder", "data-pick-folder", "data-job-options", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	for (const attr of ["data-run", "data-jobs-view", "data-new-job", "data-pick-folder", "data-job-options", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -104,6 +106,8 @@ function showRoute() {
 	const r = parseRoute(location.hash);
 	if (askBeforeLeaving(r)) return;
 	if (r.jobId !== state.jobId) Object.assign(state, { bases: null, detailsOpen: false }); // another thread opens with its drawer closed
+	if (r.jobId) state.composing = false; // a thread you open takes the right pane back from New job
+	if (r.tab === "settings" && !r.section && matchMedia(RAIL).matches) r.section = SECTIONS[0].id; // a wide screen's side list is the list (#318)
 	if (!state.jobId && r.jobId) state.listY = scrollY;
 	const backToList = state.jobId && !r.jobId && r.tab === "jobs";
 	Object.assign(state, r);
@@ -220,9 +224,11 @@ document.addEventListener("click", async (ev) => {
 		setPref("jobsView", d.jobsView);
 		return render();
 	}
-	if ("folder" in d) {
-		state.filters.folder = d.folder;
-		return render();
+	// New job (#318): the right pane shows the composer until you open a thread. The address stays #jobs.
+	if ("newJob" in d) {
+		Object.assign(state, { composing: true, autoJobId: null });
+		if ((location.hash || "#jobs") !== "#jobs") return void (location.hash = "#jobs"); // routeFocus puts the cursor in the task
+		return render().then(() => $("#nj-task")?.focus());
 	}
 	// Live updates skip the page under a sheet, so it may be out of date now.
 	if ("close" in d) {
@@ -294,6 +300,7 @@ document.addEventListener("click", async (ev) => {
 document.addEventListener("change", (ev) => {
 	const id = ev.target.id;
 	if (id === "f-status") state.filters.status = ev.target.value;
+	else if (id === "f-folder") state.filters.folder = ev.target.value;
 	else if (id === "l-role") state.logFilters.role = ev.target.value;
 	else if (id === "pr-base") state.prBase = ev.target.value;
 	else if (id === "s-scope") state.settingsScope = ev.target.value;
@@ -310,7 +317,7 @@ document.addEventListener("change", (ev) => {
 });
 let typing;
 document.addEventListener("input", (ev) => {
-	if (ev.target.id === "nj-task") state.draftTask = ev.target.value;
+	if (ev.target.id === "nj-task") Object.assign(state, { draftTask: ev.target.value, composing: true }); // a thread that comes to need you does not take the pane you type in
 	if (ev.target.id === "picker-q") return paintPicker();
 	const m = { "f-q": ["filters", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
 	if (!m) return;
