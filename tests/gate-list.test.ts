@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { spawn } from "node:child_process";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { LIST_PI_ONLY } from "../src/engine-types.ts";
-import { stepEnv } from "../src/engine.ts";
-import { ClaudeEngine, RouterEngine } from "../src/engines/claude.ts";
+import { PiEngine, stepEnv } from "../src/engine.ts";
+import { ClaudeEngine, claudeEnv, RouterEngine } from "../src/engines/claude.ts";
+import { Crew } from "../src/flow.ts";
 import { newJob } from "../src/flow-new-job.ts";
 import { recordStep } from "../src/flow-steps.ts";
 import type { RowsApi } from "../src/gate-rows-api.ts";
@@ -19,6 +21,10 @@ import { checkSettings, readSettings, updateSettings } from "../src/settings.ts"
 import { stepRequest } from "../src/step-request.ts";
 import type { Engine, Job, Step, StepRequest, StepResult } from "../src/types.ts";
 import * as gate from "./fixtures/gate-rules.ts";
+import { PLAN6, TinyActions } from "./fake-crew.ts";
+import { FakeDocker } from "./fake-docker.ts";
+import { fakePiRepo } from "./fake-job.ts";
+import { Store } from "../src/store.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** The `gateList` setting (northernaut-pi ADR 0008 phase 3, crew #299 item 3): `list: 1` for Pi steps, judged by the pinned gate's own rules (tests/fixtures/gate-rules.ts). */
@@ -70,7 +76,13 @@ describe("the gateList setting", () => {
 	test("the Rules section has the switch with its risk line, and Save sends the value only when it changed", () => {
 		assert.equal(GATE_LIST_RISK, "Compound commands whose every part is read-only run without asking.");
 		const off = rulesSection(rulesView({}), "");
-		assert.match(off, /<p class="note warn" id="s-gate-list-risk">Compound commands whose every part is read-only run without asking\.<\/p>/);
+		assert.ok(off.includes(`<p class="note warn" id="s-gate-list-risk">${GATE_LIST_RISK} A part may also be one of your exact allowed commands, which then runs in each project folder a cd leads to (cd ./sub &amp;&amp; make test).</p>`));
+		assert.match(off, /<label for="s-gate-list">Judge a compound command part by part \(<code>gateList<\/code>\)<\/label>/);
+		assert.match(off, /id="s-gate-list-on">On for all folders: /);
+		assert.match(rulesSection(rulesView({}), "/r"), /id="s-gate-list-on">On in this folder \(its own value, or the one for all folders\): /);
+		assert.match(rulesSection(rulesView({}, undefined, { schema: gate.GATE_RULES_SCHEMA, rows: gate.GATE_ROWS, readOnly: () => false }), ""), /id="s-gate-list-old" role="status" hidden>/, "a gate that reads the rules: no warning");
+		assert.match(rulesSection(rulesView({}, undefined, { schema: 2, rows: [], readOnly: () => false }), ""), /id="s-gate-list-old" role="status" >The installed gate does not read crew&#39;s command rules .*with gateList on, a step that has allowed commands stops/);
+		assert.match(off, /A start on a program that runs repo code or other programs is refused: a package manager or runner \(<code>npm<\/code>/);
 		assert.match(off, /<input type="checkbox" role="switch" id="s-gate-list" class="switch" aria-describedby="s-gate-list-risk s-gate-list-off s-gate-list-on" data-initial="0" >/);
 		assert.match(rulesSection(rulesView({ gateList: true }), ""), /id="s-gate-list"[^>]* data-initial="1" checked>/);
 		const same = { approvals: "ask", approvalsInitial: "ask", ticked: [], patterns: "", initialAsk: [], allowed: "", initialAllowed: [] };
@@ -133,7 +145,8 @@ describe("CREW_COMMAND_RULES with gateList on", () => {
 		assert.deepEqual(rest, was, "everything but listRules (and the job's log path in the other home) is the same request");
 		assert.notEqual(listLog, plainLog);
 		assert.equal(stepEnv(before, {}, []).CREW_COMMAND_RULES, before.commandRules);
-		assert.equal(stepEnv(after, {}, []).CREW_COMMAND_RULES, listRules);
+		assert.equal(stepEnv(after, {}, []).CREW_COMMAND_RULES, before.commandRules, "stepEnv is every engine's: it never carries the list value, only the Pi engine sends it");
+		assert.equal(claudeEnv(after, {}, {}).CREW_COMMAND_RULES, before.commandRules);
 		assert.equal(parsed(listRules)?.list, 1);
 		assert.equal(stepEnv({ ...before, commandRules: undefined }, {}, []).CREW_COMMAND_RULES, undefined);
 		assert.deepEqual(stepEnv(after, {}, []).CREW_GRANTED_COMMANDS, stepEnv(before, {}, []).CREW_GRANTED_COMMANDS, "the exact command stays a grant too");
@@ -206,6 +219,19 @@ describe("the gate marker and gateList", () => {
 		assert.match(run(tool, done).rulesNote(sent) ?? "", /sent no marker/);
 	});
 
+	test("a step parked for allow rows the gate did not echo says that gateList sent them and how to go on", () => {
+		const rows = (list: object[]) => ({ CREW_COMMAND_RULES: JSON.stringify({ v: 1, list: 1, run: 0, rows: list }) });
+		const refused = (env: NodeJS.ProcessEnv) => {
+			const c = new PiJsonCollector({ sandbox: false, restricting: restrictingSent(env), rules: commandRulesSent(env)! });
+			c.push(`${JSON.stringify({ type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "ls" } })}\n`);
+			return c.refused ?? "";
+		};
+		const allow = { id: "crew.allow.0", do: "allow", cmd: "git status" };
+		assert.match(refused(rows([allow])), /crew sent 1 row; it sent no gate marker before the first assistant message\)\. Update northernaut-pi\. 1 of them is your allowed commands, sent as rows because gateList is on: turn gateList off in Settings, Rules to run with this gate\.$/);
+		assert.match(refused(rows([allow, { ...allow, id: "crew.allow.1" }, { id: "b", do: "block", cmd: "x y" }])), /crew sent 3 rows.*2 of them are your allowed commands/);
+		assert.match(refused(rows([{ id: "b", do: "block", cmd: "x y" }])), /Update northernaut-pi\.$/, "no allow row: the text of main");
+	});
+
 	test("the note is kept on the step, and the job page shows each note once", () => {
 		const j = job();
 		const s = step();
@@ -214,6 +240,8 @@ describe("the gate marker and gateList", () => {
 		const clean = step();
 		recordStep(j, clean, { text: "ok", cost: 0 });
 		assert.ok(!("gateNote" in clean));
+		recordStep(j, s, { text: "ok", cost: 0 });
+		assert.ok(!("gateNote" in s), "a later attempt of the step with no warning takes the old one away");
 		const view = readFileSync(join(import.meta.dirname, "..", "src", "panel", "ui", "thread-view.js"), "utf8");
 		assert.ok(view.includes("const notes = [j.note, ...fallbackNotes(j), ...new Set((j.steps ?? []).map((s) => s.gateNote))].filter(Boolean)"), "the details drawer lists the steps' gate notes with the job's note");
 	});
@@ -235,5 +263,31 @@ describe("gateList on the other engines", () => {
 		const engine = new ClaudeEngine({ home: tempDir("crew-list-claude-") });
 		await assert.rejects(engine.runStep(req({ budgetUsd: 1, commandRules: "{}", listRules: "{}" })), /command rows need the Pi engine/);
 		await assert.rejects(engine.runStep(req({ listRules: "{}" })), (e: Error) => !/command rows need the Pi engine/.test(e.message) && /no budget/.test(e.message));
+	});
+});
+
+describe("gateList in the real job flow", () => {
+	test("a job's Pi step gets CREW_COMMAND_RULES with list 1 and the owner's exact allowed command as an allow row; the reader of the job's folder decides which", async (t) => {
+		const was = process.env.CREW_PI_REPO;
+		process.env.CREW_PI_REPO = fakePiRepo("x secret"); // the gate's rules for crew's own checks, with one more environment reader
+		t.after(() => (was === undefined ? delete process.env.CREW_PI_REPO : (process.env.CREW_PI_REPO = was)));
+		const dir = home({ gateList: true, autoAnswer: false, allowedCommands: ["x y", "x secret", "z *"] });
+		const sent: (string | undefined)[] = [];
+		const line = (o: unknown) => JSON.stringify(o);
+		// A Pi that prints the gate marker with the echo of one allow row, then the plan.
+		const marker = line({ type: "message_end", message: { role: "custom", customType: GATE_MARKER, details: { v: 1, schema: 3, rules: "ok", list: 1, run: 0, listLive: true, path: null, rows: { block: 0, ask: 0, allow: 1 }, outside: null, off: null, offIgnored: [], rowsIgnored: [], vars: {} } } });
+		const answer = line({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: PLAN6 }], usage: { cost: { total: 0 } } } });
+		const fakePi = ((_c: string, _a: string[], o: object) => {
+			sent.push((o as { env?: NodeJS.ProcessEnv }).env?.CREW_COMMAND_RULES);
+			return spawn(process.execPath, ["-e", `console.log(${JSON.stringify(`${marker}\n${answer}`)})`], o);
+		}) as typeof spawn;
+		mkdirSync(join(dir, "repo"));
+		const store = new Store(dir);
+		const crew = new Crew(store, new PiEngine(process.execPath, 60_000, [], fakePi), new TinyActions(), () => DEFAULTS, undefined, new FakeDocker());
+		const job = await crew.start("t", join(dir, "repo"), {});
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "");
+		assert.equal(sent.length, 1);
+		assert.deepEqual(parsed(sent[0]), { v: 1, list: 1, run: 0, rows: [{ id: "crew.allow.0", do: "allow", cmd: "x y" }] }, "the exact entry that reads no environment; never the prefix");
+		assert.equal(job.steps[0].gateNote, undefined, "the marker says listLive");
 	});
 });

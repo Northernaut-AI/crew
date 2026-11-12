@@ -136,7 +136,8 @@ export class Markers {
 		for (const name of names) {
 			if (name === COMMAND_RULES_VAR) {
 				const bad = why ?? (rules ? rulesProblem(d, rules) : "crew did not say what it sent");
-				if (bad) return `crew refuses this step: the installed gate does not report ${name} (crew sent ${restricting[name]} ${restricting[name] === 1 ? "row" : "rows"}; ${bad}). Update northernaut-pi.`;
+				const listed = rules?.allow ? ` ${rules.allow} of them ${rules.allow === 1 ? "is" : "are"} your allowed commands, sent as rows because gateList is on: turn gateList off in Settings, Rules to run with this gate.` : "";
+				if (bad) return `crew refuses this step: the installed gate does not report ${name} (crew sent ${restricting[name]} ${restricting[name] === 1 ? "row" : "rows"}; ${bad}). Update northernaut-pi.${listed}`;
 				continue;
 			}
 			const got = vars?.[name];

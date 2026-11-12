@@ -151,7 +151,7 @@ export class PiEngine implements Engine {
 			}
 			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
 		}
-		const env = stepEnv(req, process.env, this.dropEnv);
+		const env = stepEnv(req.listRules ? { ...req, commandRules: req.listRules } : req, process.env, this.dropEnv); // only a Pi step sends the `gateList` value (`list: 1`); `stepEnv` is the other engines' too
 		const rulesSent = commandRulesSent(env);
 		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env), ...(rulesSent ? { rules: rulesSent } : {}) };
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
@@ -295,7 +295,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
 		...(req.gateLog ? { CREW_GATE_LOG: req.gateLog } : {}),
-		...(req.listRules ?? req.commandRules ? { CREW_COMMAND_RULES: req.listRules ?? req.commandRules } : {}), // `listRules`: the same rows with `list: 1` (the `gateList` setting)
+		...(req.commandRules ? { CREW_COMMAND_RULES: req.commandRules } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),
 		...(req.scriptShell ? { npm_config_script_shell: npmScriptShell(platform, comSpec) } : {}),
 	};

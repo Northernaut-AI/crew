@@ -10,10 +10,20 @@ import { gateRulesRepo } from "./gate-proof.ts";
 import { entryProblem } from "./owner-rules.ts";
 
 /**
- * Starts that run a repo script, or a program that a config file or an option names (#299, the last Minor of the #294 review): `npm run *`, `npm test *`, `uv run *`,
- * `go run *`, `cargo run *`, `java *`, `busybox sh *`, `pwsh *`, and `git *` alone (`git -c core.pager=./x log` is plain words). Refused as a start; the exact command is fine.
+ * Programs that run repo code or other programs (#299, the last Minor of the #294 review): package managers and runners, interpreters and shells. A start with `*` on one
+ * of them is refused whatever follows the program word (`npm *`, `npm -s test *`, `go *`); the exact command is fine. One closed set, no list of subcommands.
  */
-const SCRIPT_RUNNER = /^(?:(?:npm|pnpm|yarn) (?:run|test)|(?:uv|go|cargo) run|java|busybox|pwsh)(?: |$)|^git$/;
+const RUNS_CODE = new Set("npm npx pnpm pnpx yarn bun bunx uv uvx pip pipx poetry go cargo make gmake gradle gradlew mvn mvnw dotnet deno node python python3 ruby perl php java javaw sh bash zsh fish powershell pwsh cmd busybox".split(" "));
+
+/** A command's program word as the set names it: the basename, in lower case, without `.exe`, `.cmd`, `.bat` or `.ps1` and without a version suffix (`python3.12`, `pip3`, `NPM.CMD`). */
+export const programWord = (word: string): string => (word.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, "").replace(/[\d.-]+$/, "");
+
+/** Whether a start runs repo code or another program: its program is in `RUNS_CODE`, or it is `git` alone or with a global option before the subcommand (`git -C sub`, `git --no-pager`: an option there can name a program or a folder). */
+export function runsRepoCode(start: string): boolean {
+	const [first = "", second] = start.trim().split(/\s+/);
+	const program = programWord(first);
+	return RUNS_CODE.has(program) || (program === "git" && (second === undefined || second.startsWith("-")));
+}
 
 /** One refusal per bad entry of `entries`, in words that say what to change; empty when every entry may be saved. Fails closed: gate rules that do not load refuse them all. */
 export async function ownerCommandProblems(entries: readonly string[], cwd: string, piRepo = gateRulesRepo()): Promise<string[]> {
@@ -26,7 +36,7 @@ export async function ownerCommandProblems(entries: readonly string[], cwd: stri
 		const command = entry.trim().replace(/\*$/, "").trim();
 		const probes = entry.trim().endsWith("*") ? [command, `${command} `] : [command]; // a prefix runs with a space and more after it: the rule for -exec needs the space after it (#299 M4)
 		const any = (test: (c: string) => boolean) => probes.some(test);
-		if (probes.length > 1 && SCRIPT_RUNNER.test(command.split(/\s+/).join(" "))) return [`${shown}: refused, a start with * on a program that runs a repo script or a program an option names (npm run, npm test, uv run, go run, cargo run, java, busybox, pwsh, git alone): write each command out in full`];
+		if (probes.length > 1 && runsRepoCode(command)) return [`${shown}: refused, a start with * on a program that runs repo code or other programs (a package manager or runner such as npm, yarn, uv, go, cargo, gradle; an interpreter or a shell; git before its subcommand): write each command out in full`];
 		if (!rules) return [`${shown}: refused, crew could not load the permission gate's rules to check it (set CREW_PI_REPO, or install northernaut-pi in Pi)`];
 		if (any(personOnly) || any(rules.isOutbound)) return [`${shown}: refused, it sends work outside or acts for a person (push, deploy, publish, ssh, curl that posts, crew approve): a person runs it by hand`];
 		if (any(rules.isDangerous)) return [`${shown}: refused, the permission gate treats it as dangerous (rm -rf, git push --force, git reset --hard, sudo, publish): it is never allowed without a person`];
