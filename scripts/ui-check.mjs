@@ -230,6 +230,16 @@ try {
 				await page.evaluate(() => new Promise((r) => setTimeout(r, 100))); // one more round trip: the 400's console event can arrive after the error text is drawn
 				refusedSave = false;
 				await page.fill("#s-allowed", "");
+				// ADR 0008 phase 3: the compound-commands switch is off by default, shows its risk line, and a save keeps it.
+				if (await page.locator("#s-gate-list").isChecked()) throw new Error("gateList is on by default");
+				const risk = await page.locator("#s-gate-list-risk").innerText();
+				if (risk !== "Compound commands whose every part is read-only run without asking.") throw new Error(`the gateList risk line reads: ${risk}`);
+				for (const on of [true, false]) {
+					await page.locator("#s-gate-list").setChecked(on);
+					await page.click("[data-save-settings]");
+					await page.locator(`#s-gate-list[data-initial="${on ? 1 : 0}"]`).waitFor({ timeout: 10_000 });
+					if ((await page.locator("#s-gate-list").isChecked()) !== on) throw new Error(`after the save the gateList switch is ${on ? "off" : "on"}`);
+				}
 			});
 			await visit("tools-nav", async () => {
 				await go("logs");
