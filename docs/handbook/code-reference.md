@@ -1941,6 +1941,16 @@ The composer under the thread list and its **Job options** sheet.
 | `composerHtml` | The task field, the folder chip (the last folder; the picker's `nj` target) and the Options chip, outside the list's `[data-results]` part, so a refresh keeps your typing. A failed start keeps the task and shows why under it. |
 | `updateJobNotice` | The Options sheet's warning (`newJobNotice`), red when a choice removes a safety step; CI mode hides what it does not use, and the **Ask me** switches show the skip boxes that `skipFlags` and `engineSwitched` read and write. |
 
+## src/panel/ui/info.js
+
+Help text behind an info button (#318): a popover that opens on hover, keyboard focus and a tap. The text stays in the DOM, so `aria-describedby` still reads it.
+
+| Name | Purpose |
+| --- | --- |
+| `enhance` | Moves each help text into the popover of its label, heading or field. A tip's ids come from the help text's id (else its anchor's id or `for`), so they are the same at each paint. A mutation observer calls it too; `paint` calls it before it gives the focus back (#319). |
+| `openTip` | The tip open inside a root (its id and whether a tap pinned it), read by `paint` before it redraws the page. |
+| `reopenTip` | Opens that tip again after the redraw, pinned as it was. |
+
 ## src/panel/ui/budget.js
 
 Pure helpers for money on the page: the spending cap for all jobs on the Settings tab (#112), and a job's own cap on its page (#113).

@@ -373,7 +373,9 @@ describe("panel UI files", () => {
 		assert.doesNotMatch(nav, /Overview|href="#settings"[ >]/, "no list page in the side list: it is the list");
 		const screens = ui("screens.js");
 		for (const id of ["logs", "improve", "system"]) assert.match(screens, new RegExp(`${id}: inSettings\\("${id}", ${id}Screen\\)`), id);
-		assert.match(ui("app.js"), /if \(r\.tab === "settings" && !r\.section && matchMedia\(RAIL\)\.matches\) r\.section = SECTIONS\[0\]\.id;/, "a wide screen opens the first section");
+		const app = ui("app.js");
+		assert.match(app, /const wideSection = \(r\) => \(r\.tab === "settings" && sectionOf\(r\.section\) === "home" && matchMedia\(RAIL\)\.matches \? SECTIONS\[0\]\.id : r\.section\);/, "a wide screen opens the first section, also for a section it does not know (#319)");
+		assert.match(app, /matchMedia\(RAIL\)\.addEventListener\("change"/, "and again when the window is made wide (#319)");
 	});
 
 	test("#228: a failed System check shows a line above the Jobs list, read from /api/health at most every five minutes and never waited for", () => {

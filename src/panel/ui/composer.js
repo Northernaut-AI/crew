@@ -169,7 +169,8 @@ async function startJob(t) {
 		send.removeAttribute("aria-busy");
 	}
 	if (!run) return; // the task and the options stay as you left them
-	state.draftTask = "";
+	// The job is on its way: the right pane goes back to what needs you, not an empty New job (#319).
+	Object.assign(state, { draftTask: "", composing: false });
 	$("#nj-task").value = "";
 	rememberFolder(repo);
 	dialog.remove(); // the next job starts from Settings' defaults again

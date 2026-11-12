@@ -223,6 +223,26 @@ try {
 				const save = await page.locator("[data-save-settings]").boundingBox();
 				if (!save || save.y < 0 || save.y + save.height > height) throw new Error("Save changes is not on screen");
 			});
+			// #319: on a wide screen Settings never shows its list page beside the side list: not for a section it does not know, and not
+			// after the window is made wide on the list.
+			if (size === "pc") {
+				await visit("settings-wide-no-list-page", async () => {
+					const onFirst = async (how) => {
+						await page.waitForFunction(() => document.querySelector("#view")?.dataset.sec === "approvals", null, { timeout: 10_000 }).catch(() => {
+							throw new Error(`${how}: the first section did not open`);
+						});
+						if (await page.locator('[data-part="home"]').isVisible()) throw new Error(`${how}: the list page shows beside the side list`);
+					};
+					await go("settings/nope");
+					await onFirst("an unknown section");
+					await page.setViewportSize({ width: 390, height: 844 });
+					await go("jobs");
+					await go("settings");
+					await page.locator('[data-part="home"]').waitFor({ timeout: 10_000 }); // a phone shows the list
+					await page.setViewportSize({ width, height });
+					await onFirst("a window made wide");
+				});
+			}
 			await visit("settings-models-soft-fail", async () => {
 				await go("settings/models");
 				await page.getByText("Could not read models. Type a model name.").waitFor({ timeout: 5000 });
@@ -690,6 +710,37 @@ try {
 					}
 				});
 			}
+			// #319: New job gives the right pane back when you leave Threads: a thread that needs you opens there again.
+			if (size === "pc") {
+				await visit("new-job-gives-pane-back", async () => {
+					await go("jobs");
+					await page.locator("[data-new-job]").click();
+					await page.locator(".split-detail .new-job").waitFor({ timeout: 10_000 });
+					await go("board");
+					await go("jobs");
+					await page.locator(".split-detail .thread").waitFor({ timeout: 10_000 }).catch(() => {
+						throw new Error("after Board and back, the right pane is still New job");
+					});
+				});
+			}
+			// #319: a refresh (the job changed) keeps the focus on the info button you opened, and its text open.
+			await visit("info-button-survives-refresh", async () => {
+				await go(`job/${JOBS.plan[0]}`);
+				await page.locator(".note-bar .info-btn").click(); // a tap pins the text open, and the button has the focus
+				await page.locator("#note-help").waitFor({ timeout: 5000 });
+				const file = join(home, "jobs", `${JOBS.plan[0]}.json`);
+				const saved = readFileSync(file, "utf8");
+				try {
+					writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), costTotal: 1.23 }));
+					await page.evaluate(() => window.dispatchEvent(new Event("crew:render")));
+					await page.locator(".th-meta", { hasText: "$1.23" }).waitFor({ timeout: 10_000 });
+					if (!(await page.evaluate(() => document.activeElement?.matches(".note-bar .info-btn") ?? false))) throw new Error("the refresh took the focus from the info button");
+					if (!(await page.locator("#note-help").isVisible())) throw new Error("the refresh closed the info text");
+				} finally {
+					writeFileSync(file, saved);
+				}
+			});
+			await page.keyboard.press("Escape");
 			/** The open drawer's facts must say `want`: whether the job ran in the sandbox (#186), as plain text. */
 			const drawerSays = async (label, want) => {
 				const facts = await page.locator(".drawer:not([hidden]) dl.facts").innerText();

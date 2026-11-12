@@ -11,6 +11,8 @@ const HELP = [
 ].join(", ");
 const KEEP = ".warn, .note, [role], [aria-live], [hidden], .spend-now";
 let made = 0;
+/** One id for a tip at each paint: paint gives the focus back by id, so a refresh keeps it on the button (#319). */
+const tipKey = (help, anchor) => help.id || anchor.id || anchor.getAttribute("for") || `n${++made}`;
 
 /** What a help text explains: the heading above it, the label of the one control that reads it, or that control when its label is for screen readers only. */
 function anchorFor(help) {
@@ -24,7 +26,7 @@ function anchorFor(help) {
 }
 
 /** The info button of an anchor, made once. A label or heading gets a line of its own with the button beside it; a field gets it right after. */
-function tipFor(anchor) {
+function tipFor(anchor, key) {
 	const field = !anchor.matches("label, h2, h3");
 	let host = anchor.parentElement;
 	if (!field && !host.classList.contains("info-line")) {
@@ -39,7 +41,9 @@ function tipFor(anchor) {
 	if (next?.classList.contains("info")) return next;
 	const tip = document.createElement("span");
 	tip.className = "info";
-	tip.innerHTML = `<button type="button" class="info-btn" aria-expanded="false" aria-controls="info-${++made}">${ICON}</button><div class="info-pop" id="info-${made}" popover="manual"></div>`;
+	tip.innerHTML = `<button type="button" class="info-btn" aria-expanded="false">${ICON}</button><div class="info-pop" popover="manual"></div>`;
+	tip.firstChild.id = `info-${key}-btn`;
+	tip.firstChild.setAttribute("aria-controls", (tip.lastChild.id = `info-${key}`));
 	const name = (field ? anchor.labels?.[0]?.textContent : anchor.textContent)?.trim() || "this";
 	tip.firstChild.setAttribute("aria-label", `About ${name}`);
 	if (field) anchor.after(tip);
@@ -47,12 +51,13 @@ function tipFor(anchor) {
 	return tip;
 }
 
-function enhance() {
+/** Moves each help text behind its info button. paint calls it before it gives the focus back; the observer below catches the rest. */
+export function enhance() {
 	for (const help of document.querySelectorAll(HELP)) {
 		if (help.closest(".info-pop") || help.matches(KEEP) || !help.textContent.trim()) continue;
 		const anchor = anchorFor(help);
 		if (!anchor) continue;
-		const tip = tipFor(anchor);
+		const tip = tipFor(anchor, tipKey(help, anchor));
 		const pop = tip.lastChild;
 		pop.append(help);
 		// A switch's text for one state only: the button hides in the other state, where it would open an empty box (design.css).
@@ -63,6 +68,16 @@ function enhance() {
 
 const popOf = (btn) => document.getElementById(btn.getAttribute("aria-controls"));
 const openPops = () => [...document.querySelectorAll(".info-pop:popover-open")];
+
+/** The tip open in `root`, for paint to open again after it redraws the page (#319). */
+export function openTip(root) {
+	const pop = openPops().find((p) => root.contains(p));
+	return pop ? { id: pop.id, pinned: pop.dataset.pinned === "1" } : null;
+}
+export function reopenTip(tip) {
+	const btn = tip && document.querySelector(`[aria-controls="${CSS.escape(tip.id)}"]`);
+	if (btn) show(btn, tip.pinned);
+}
 
 /** Under the button, or over it when there is no room below; never past the screen's edge. */
 function place(pop) {

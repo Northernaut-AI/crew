@@ -2,12 +2,12 @@ import { splitModel } from "/models.js";
 import { esc, linkify, parseRoute, routeFor } from "/render.js";
 import { $, api, closeSheet, markTab, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
 import { cardStale, RAIL } from "/inbox.js";
-import { SECTIONS } from "/settings-sections.js";
+import { SECTIONS, sectionOf } from "/settings-sections.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
-import "/info.js";
+import { enhance, openTip, reopenTip } from "/info.js";
 import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
 
 let painted = null;
@@ -32,6 +32,7 @@ function paint(html) {
 	const key = active && view.contains(active) && active !== view ? focusKey(active) : null;
 	const scrolled = [...view.querySelectorAll("[data-scroll]")].map((el) => [el.dataset.scroll, el.scrollTop, el.scrollLeft]);
 	const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 80; // a thread read at its newest message follows the next one
+	const tip = openTip(view);
 	const next = document.createElement("template");
 	next.innerHTML = html;
 	const fresh = next.content.querySelectorAll("[data-results]");
@@ -50,8 +51,10 @@ function paint(html) {
 		panes.forEach((p, i) => i !== mine && p.replaceChildren(...freshPanes[i].childNodes));
 	} else {
 		view.replaceChildren(next.content);
+		enhance(); // the info buttons exist before the focus goes back to one (#319)
 		if (key) (view.querySelector(key) ?? viewHeading())?.focus({ preventScroll: true });
 	}
+	reopenTip(tip);
 	for (const [name, top, left] of scrolled) {
 		const el = view.querySelector(`[data-scroll="${name}"]`);
 		if (el) el.scrollTo(left, top);
@@ -101,13 +104,22 @@ async function render() {
 	}
 }
 
+/** A wide screen's side list is the list (#318): Settings with no section, or one it does not know, opens the first section (#319). */
+const wideSection = (r) => (r.tab === "settings" && sectionOf(r.section) === "home" && matchMedia(RAIL).matches ? SECTIONS[0].id : r.section);
+// A window made wide on the Settings list: the side list and the list page would show together.
+matchMedia(RAIL).addEventListener("change", () => {
+	if (state.tab !== "settings" || wideSection(state) === state.section) return;
+	state.section = wideSection(state);
+	render();
+});
+
 /** The address is the screen, so the back button, a reload and a saved link all work. */
 function showRoute() {
 	const r = parseRoute(location.hash);
 	if (askBeforeLeaving(r)) return;
 	if (r.jobId !== state.jobId) Object.assign(state, { bases: null, detailsOpen: false }); // another thread opens with its drawer closed
-	if (r.jobId) state.composing = false; // a thread you open takes the right pane back from New job
-	if (r.tab === "settings" && !r.section && matchMedia(RAIL).matches) r.section = SECTIONS[0].id; // a wide screen's side list is the list (#318)
+	if (r.jobId || r.tab !== "jobs") state.composing = false; // a thread you open, or another screen, takes the right pane back from New job (#319)
+	r.section = wideSection(r);
 	if (!state.jobId && r.jobId) state.listY = scrollY;
 	const backToList = state.jobId && !r.jobId && r.tab === "jobs";
 	Object.assign(state, r);
