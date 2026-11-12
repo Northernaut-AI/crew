@@ -246,7 +246,7 @@ describe("crew against real Pi", () => {
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
 		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
 		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
-		const commands = ["touch listed.txt", "cd ./src && cat a.ts | grep export", "cat src/a.ts && touch listed.txt", "touch other.txt", "cat src/a.ts && touch other.txt", "git push --force"];
+		const commands = ["touch listed.txt", "cd ./src && cat a.ts | grep export", "cat src/a.ts && touch listed.txt", "cd ./src && nl a.ts | head -3", "date && uname -s", "touch other.txt", "cat src/a.ts && touch other.txt", "git push --force"];
 		const { dir, agentDir } = setup(t, { worker: [...commands.map((command) => ({ tool: "bash", args: { command } })), { text: "done" }] });
 		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
 		const shell = withoutShellVars(t);
@@ -264,7 +264,7 @@ describe("crew against real Pi", () => {
 		assert.equal(req.commandRules, undefined, "no owner rows: nothing for another engine");
 		const result = await new PiEngine(pi).runStep(req);
 		assert.equal(result.text, "done", "the gate echoed the allow rows, so the step ran");
-		assert.equal(result.gateNote, undefined, `the marker says listLive (shell variables cleared: ${shell})`);
+		assert.equal(result.gateNote, "gateList: the gate judged each command of this step per part: read-only, listed R/T programs", `the marker says listLive and names its allow-list classes (shell variables cleared: ${shell})`);
 		assert.ok(existsSync(join(repo, "listed.txt")), "the listed command ran");
 		assert.ok(!existsSync(join(repo, "other.txt")), "the unlisted command did not run, alone or as a part");
 		assert.deepEqual(result.asks?.map((a) => a.command), ["touch other.txt", "cat src/a.ts && touch other.txt"], "the unlisted command is asked about (no Jev key here), never the listed one");
@@ -274,6 +274,8 @@ describe("crew against real Pi", () => {
 			["touch listed.txt", "allow", "grant", null],
 			["cd ./src && cat a.ts | grep export", "allow", "parts", ["cd", "readonly", "readonly"]],
 			["cat src/a.ts && touch listed.txt", "allow", "parts", ["readonly", "row:crew.allow.0"]],
+			["cd ./src && nl a.ts | head -3", "allow", "parts", ["cd", "list:nl", "readonly"]], // the gate's allow list, class R (northernaut-pi e9a7596)
+			["date && uname -s", "allow", "parts", ["list:date", "list:uname"]],
 			["touch other.txt", "judge-ask", "jev", null],
 			["cat src/a.ts && touch other.txt", "judge-ask", "jev", null],
 			["git push --force", "refuse", "outbound", null],
@@ -283,7 +285,7 @@ describe("crew against real Pi", () => {
 		job.status = "done";
 		const store = new Store(join(home, "jobs"));
 		store.save(job);
-		assert.deepEqual(outcomeMetrics(store.list(), home, { now: new Date(Date.now() + 60_000) }).all.gate?.byRule.parts, { allow: 2, judgeAllow: 0, judgeAsk: 0, refuse: 0 }, "crew stats counts the log's parts lines as rule parts");
+		assert.deepEqual(outcomeMetrics(store.list(), home, { now: new Date(Date.now() + 60_000) }).all.gate?.byRule.parts, { allow: 4, judgeAllow: 0, judgeAsk: 0, refuse: 0 }, "crew stats counts the log's parts lines as rule parts");
 	});
 
 	test("gateList with CDPATH set: the real gate's marker says listLive false and why, crew warns with that reason and the step runs; the compound command is judged as a whole", async (t) => {

@@ -74,9 +74,9 @@ describe("the gateList setting", () => {
 	});
 
 	test("the Rules section has the switch with its risk line, and Save sends the value only when it changed", () => {
-		assert.equal(GATE_LIST_RISK, "Compound commands whose every part is read-only run without asking.");
+		assert.equal(GATE_LIST_RISK, "Compound commands whose every part is read-only or on the gate's allow list run without asking.");
 		const off = rulesSection(rulesView({}), "");
-		assert.ok(off.includes(`<p class="note warn" id="s-gate-list-risk">${GATE_LIST_RISK} A part may also be one of your exact allowed commands, which then runs in each project folder a cd leads to (cd ./sub &amp;&amp; make test).</p>`));
+		assert.ok(off.includes(`<p class="note warn" id="s-gate-list-risk">${GATE_LIST_RISK.replace("'", "&#39;")} A part may also be one of your exact allowed commands, which then runs in each project folder a cd leads to (cd ./sub &amp;&amp; make test).</p>`));
 		assert.match(off, /<label for="s-gate-list">Judge a compound command part by part \(<code>gateList<\/code>\)<\/label>/);
 		assert.match(off, /id="s-gate-list-on">On for all folders: /);
 		assert.match(rulesSection(rulesView({}), "/r"), /id="s-gate-list-on">On in this folder \(its own value, or the one for all folders\): /);
@@ -180,7 +180,8 @@ describe("what the pinned gate does with the value crew builds", () => {
 		assert.equal(verdict(compound, undefined), "judge jev");
 		assert.equal(verdict("cat src/a.ts && docker context ls", built?.list), parts("readonly,row:crew.allow.0"), "a part may be the owner's exact allowed command");
 		assert.equal(verdict("docker context ls", built?.list), "allow row:crew.allow.0");
-		assert.equal(verdict("cat src/a.ts && docker ps", built?.list), "judge jev", "an unlisted part keeps the whole with Jev");
+		assert.equal(verdict("cat src/a.ts && docker run x", built?.list), "judge jev", "an unlisted part keeps the whole with Jev");
+		assert.equal(verdict("cat src/a.ts && docker ps", built?.list), parts("readonly,list:docker-ps"), "a part on the gate's allow list is allowed (northernaut-pi e9a7596)");
 		assert.equal(verdict("cat src/a.ts && git push --force", built?.list).split(" ")[0], "refuse", "a hard refusal wins over every part");
 		assert.equal(verdict("cat src/a.ts && terraform apply", built?.list), "refuse row:no-tf", "the owner's block row is matched in a part");
 	});
@@ -288,6 +289,6 @@ describe("gateList in the real job flow", () => {
 		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "");
 		assert.equal(sent.length, 1);
 		assert.deepEqual(parsed(sent[0]), { v: 1, list: 1, run: 0, rows: [{ id: "crew.allow.0", do: "allow", cmd: "x y" }] }, "the exact entry that reads no environment; never the prefix");
-		assert.equal(job.steps[0].gateNote, undefined, "the marker says listLive");
+		assert.equal(job.steps[0].gateNote, "gateList: the gate judged each command of this step per part: read-only (the installed gate has no allow list: update northernaut-pi)", "the marker says listLive, and has no listClasses (a gate before e9a7596)");
 	});
 });

@@ -188,6 +188,16 @@ export function listRunNote(d: unknown, sent: RulesSent): string | undefined {
 	return sent.list === 1 && d.listLive !== true ? whole(typeof d.path === "string" && d.path ? said(d.path) : "the installed gate has no part-by-part judgement: update northernaut-pi") : undefined;
 }
 
+/**
+ * With `list: 1` sent and in force (`listLive`): what a part may be, from the marker's `listClasses` (northernaut-pi e9a7596, schema 4). Not a warning: the job page says it.
+ * A gate before e9a7596 has no allow list and no such field, and that is said.
+ */
+export function listLiveNote(d: unknown, sent: RulesSent): string | undefined {
+	if (sent.list !== 1 || !isObject(d) || "error" in d || d.rules !== "ok" || d.list !== 1 || d.listLive !== true) return undefined;
+	const classes = Array.isArray(d.listClasses) ? d.listClasses.filter((c): c is string => typeof c === "string" && /^[A-Z]$/.test(c)) : [];
+	return `gateList: the gate judged each command of this step per part: read-only${classes.length ? `, listed ${classes.join("/")} programs` : " (the installed gate has no allow list: update northernaut-pi)"}`;
+}
+
 const warned = new Set<string>();
 /** One line on stderr, once per process for each `key` (by default the text). */
 export function warnOnce(text: string, key = text): void {

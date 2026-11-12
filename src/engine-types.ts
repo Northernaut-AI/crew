@@ -71,7 +71,7 @@ export interface StepResult {
 	refusalRules?: Record<string, string>;
 	/** The step's gate marker said schema 3 or later (`Step.gateLog`). */
 	gateLog?: true;
-	/** A warning about the step's gate setup that changes no decision (`gateList` not in force, and why): shown on the job page (`Step.gateNote`). */
+	/** A line about the step's gate setup that changes no decision (`gateList` not in force, and why; or in force, and what a part may be): shown on the job page (`Step.gateNote`). */
 	gateNote?: string;
 }
 

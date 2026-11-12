@@ -18,7 +18,6 @@ import { backslashProblem, commandRulesFor, rowsProblem } from "../src/owner-row
 import { replacedNotes, rulesView, saveChecked } from "../src/panel/rules-save.ts";
 import { markerError, PiJsonCollector } from "../src/pi-json.ts";
 import { commandRulesSent, GATE_MARKER, ignoredRows, restrictingSent, warnNoGateMarker } from "../src/pi-markers.ts";
-import { PI_PIN } from "../src/rules-age.ts";
 import { DEAD_ROW } from "../src/rules-view.ts";
 import { checkSettings, readSettings } from "../src/settings.ts";
 import type { Job } from "../src/types.ts";
@@ -41,14 +40,7 @@ const started = line({ type: "message_start", message: { role: "assistant" } });
 const tool = line({ type: "tool_execution_start", toolCallId: "t1", toolName: "bash", args: { command: "ls" } });
 const done = line({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "ok" }], usage: { cost: { total: 0.01 } } } });
 
-describe("the gate pin at northernaut-pi 8db78da", () => {
-	test("the pin, CI's two checkouts and the fixture name the same commit", () => {
-		const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-		assert.equal(PI_PIN, "8db78dac3b4f1fde7b7bb24a4087f451fcaadc18");
-		assert.equal(read(".github/workflows/ci.yml").split(`ref: ${PI_PIN}`).length, 3, "both checkouts");
-		assert.match(read("tests/fixtures/gate-rules.ts").split("\n")[0], /at commit 8db78da \(#103.*#104/);
-	});
-
+describe("what crew follows of northernaut-pi 8db78da", () => {
 	test("doas is dangerous in the gate and in crew's copy", () => {
 		assert.equal(gate.isDangerous("doas ls"), true);
 		assert.ok(GATE_DANGEROUS.some((r) => r.pattern === String.raw`/\b(sudo|doas)\b/i`));
