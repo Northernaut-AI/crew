@@ -47,14 +47,14 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 	const outside = mine.outsideRows.filter((r: OutsideRow) => own || r.do !== "allow");
 	const wantOff = own ? mine.turnedOff : [];
 	if (!rows.length && !outside.length && !wantOff.length) return undefined;
+	const slash = backslashProblem(rows); // before loading the gate: the reason is crew's own and needs no gate
+	if (slash) throw unreadable(slash);
 	const gate = api ?? (await loadRowsApi().catch((e: unknown) => {
 		throw new Error(`crew refuses this step: crew could not load the installed gate's rules to check your command rows (${e instanceof Error ? e.message : String(e)})`);
 	}));
 	const unlocked = new Set(gate.GATE_ROWS.filter((r) => !r.locked).map((r) => r.id));
 	const off = wantOff.filter((id) => unlocked.has(id) && !deleterProblem(id));
 	if (!rows.length && !outside.length && !off.length) return undefined;
-	const slash = backslashProblem(rows);
-	if (slash) throw unreadable(slash);
 	const json = JSON.stringify({ v: 1, list: 0, run: runsWorkerCode(job) ? 1 : 0, ...(rows.length ? { rows } : {}), ...(off.length ? { off } : {}), ...(outside.length ? { outside } : {}) });
 	const parsed = gate.parseCommandRules(json, env);
 	if (parsed.status !== "ok") throw unreadable(parsed.status === "unreadable" ? parsed.why : "the gate reads it as absent");
@@ -67,13 +67,13 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
  */
 export async function rowsProblem(rows: { commandRows: CommandRow[]; outsideRows: OutsideRow[]; turnedOff: string[] }, api?: RowsApi, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
 	if (!rows.commandRows.length && !rows.outsideRows.length && !rows.turnedOff.length) return undefined;
+	const slash = backslashProblem(rows.commandRows); // before loading the gate, so the owner learns this one even when the gate is missing
+	if (slash) return slash;
 	const gate = api ?? (await loadRowsApi().catch((e: unknown) => e instanceof Error ? e : new Error(String(e))));
 	if (gate instanceof Error) return `crew could not load the installed gate's rules to check them (${gate.message})`;
 	const unlocked = new Set(gate.GATE_ROWS.filter((r) => !r.locked).map((r) => r.id));
 	const bad = rows.turnedOff.find((id) => !unlocked.has(id));
 	if (bad !== undefined) return `turnedOff: ${JSON.stringify(bad.slice(0, 64))} is not a built-in row the installed gate lets you turn off`;
-	const slash = backslashProblem(rows.commandRows);
-	if (slash) return slash;
 	const value = JSON.stringify({ v: 1, ...(rows.commandRows.length ? { rows: rows.commandRows } : {}), ...(rows.turnedOff.length ? { off: rows.turnedOff } : {}), ...(rows.outsideRows.length ? { outside: rows.outsideRows } : {}) });
 	const parsed = gate.parseCommandRules(value, env);
 	return parsed.status === "unreadable" ? parsed.why : undefined;
