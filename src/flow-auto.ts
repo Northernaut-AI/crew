@@ -14,7 +14,7 @@ import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { inSandboxNoNetwork } from "./sandbox.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
 import { closeOnStop } from "./auto-merge.ts";
-import type { Store } from "./store.ts";
+import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, AutoCause, Job, Step } from "./types.ts";
 
 /**
@@ -36,7 +36,7 @@ export const precedentsApply = (home: string, job: Pick<Job, "ci" | "pushTo" | "
 
 /** The judge (#208): never for work other people chose: a CI job, a fix job, or a board or issue job (the judge would read a stranger's text). */
 /** Never in the list mode (ADR 0029): what `askOnly` names reaches a person, not a judge. */
-export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "plain" | "repo" | "baseRepo" | "askOnly">): boolean => job.issue === undefined && !job.askOnly && precedentsApply(home, job);
+export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "issueOpened" | "plain" | "repo" | "baseRepo" | "askOnly">): boolean => !fromOthersIssue(job) && !job.askOnly && precedentsApply(home, job);
 
 /** One line in the job's log of answers. `call`: it also goes into the summary of calls that can wait (#182). */
 export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | "auto", text: string, cause?: AutoCause, call = false): void {

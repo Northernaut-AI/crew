@@ -117,7 +117,7 @@ With **Check for duplicates first** on (`triageNewJobs` in `settings.json`, or `
         +-- {"duplicateOf": "#12", ...}  -> job cancelled; the note names #12. Nothing created, closed or linked
         |
         +-- {"duplicateOf": null, ...}   -> crew: gh issue create (cleaned task text), assign to you
-        |                                   -> a branch, then the plan, as a board job for that issue
+        |                                   -> a branch, then the plan, as your own job that closes that issue
         |
         +-- anything else, or a gh call failed -> needs_human; approve: crew creates and assigns the issue, then starts
 ```
@@ -131,7 +131,7 @@ With **Check for duplicates first** on (`triageNewJobs` in `settings.json`, or `
 | The task's issue has the task as text, cleaned as a filed issue | The task is yours, but it goes public: secrets, emails and home folders are hidden. |
 | The issue goes to the repo the PR goes to | In a fork clone gh's default repo can be upstream, not origin: the issue, its duplicates and the PR's `Closes owner/name#N` are all there. |
 | A reject during the triager step creates nothing | Crew checks for a reject after the step, before it creates the issue or a branch. A reject after it opened the issue says that the issue stays open, and names it. |
-| The job is then a board job for that issue | The PR closes it, one job per issue, a reject gives the assignment back. Board job rules apply: the skip settings and `runTests` do not. |
+| The job then works for that issue, and stays your own job | The PR closes it, one job per issue, a reject gives the assignment back. The issue is your task, which crew opened (`issueOpened`), not other people's text: your skip switches, **Merge my PRs**, **Merge it for me**, `runTests` and the judge apply as for any New job (#317). A board job for an issue someone else wrote keeps the board job rules. |
 | The triager step counts toward the job's cap and crew's spending cap | It is a model step, with the role's fallback model if it has one. |
 
 The triager is a role in the models table (Settings, `.crew.json`, `models.triager`; default `anthropic/claude-sonnet-5-5`). It writes and reviews no code, and crew checks its answer. Not with the `crew-plain` profile: with no gate, crew refuses the check.

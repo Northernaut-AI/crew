@@ -453,6 +453,7 @@ Moved from `src/engines/durable-gate.ts`, which re-exports every name here. Impo
 | --- | --- |
 | `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job and its gate log folder (`jobs/<id>/`). |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
+| `fromOthersIssue` | Other people wrote the job's issue: a board or issue job, not an issue crew opened for your own New job task (`issueOpened`, #317). Every trust check reads it: the skips, auto merge, the judge, `runTests`, the sandbox list, filing and the coach. |
 | `holdsIssue` | A job that still holds a board or CI issue (it did not give it back): never deleted, so the issue is not started twice. |
 | `givesBack` | A job gives its issue back when it is `cancelled`, or when a person accepted its proposal (`proposalUrl`, #137). `src/panel/ui/render.js` has the same rule. |
 | `newJobId` | Makes a job id. |

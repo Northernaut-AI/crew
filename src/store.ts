@@ -18,6 +18,12 @@ export const givesBack = (job: Pick<Job, "status" | "proposalUrl">): boolean => 
  * A job file is the only record that a board issue is taken (#79): deleting a done, failed or over-budget job that holds one
  * would let the next board pass start a second job and a second PR for it. A job that gave it back (`givesBack`) does not hold it.
  */
+/**
+ * Other people wrote the issue this job works from: a board or issue job (#90). Not an issue crew opened for your own New job task
+ * after the duplicate check (`issueOpened`, #114): that job is yours, and every check that trusts your own job trusts it (#317).
+ */
+export const fromOthersIssue = (job: Pick<Job, "issue" | "issueOpened">): boolean => job.issue !== undefined && !job.issueOpened;
+
 export const holdsIssue = (job: Pick<Job, "issue" | "ci" | "status" | "proposalUrl">): boolean => (job.issue !== undefined || !!job.ci?.issue) && !givesBack(job);
 
 /** crew's home: `$CREW_HOME`, else `~/.crew`. */

@@ -11,6 +11,7 @@ import { runWatched } from "./job-lock.ts";
 import { listRunActive } from "./list-state.ts";
 import { mergesItself } from "./auto-merge.ts";
 import { notOnGitHub } from "./gh-hosts.ts";
+import { fromOthersIssue } from "./store.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
 import { type Actions, type CiState, type CommandAsk, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
 
@@ -30,7 +31,7 @@ export const reviewCount = (job: Job) => job.steps.filter((s) => s.role === "rev
  * job's container when it has a sandbox (`testRunnerFor`). Never for a board or fix job, and never for a job saved before the
  * opt-in existed (it has `testCommand` but no `runTests`).
  */
-export const testsLocally = (job: Job) => !job.ci && !!job.testCommand && job.runTests === true && job.issue === undefined && !job.pushTo;
+export const testsLocally = (job: Job) => !job.ci && !!job.testCommand && job.runTests === true && !fromOthersIssue(job) && !job.pushTo;
 
 /** The tests fail, and they passed before this job started: this job caused it. A job crew moved into a worktree (#115, review I4) gates anyway: there they may not run before. */
 export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && (job.testsBefore === 0 || job.baseRepo !== undefined);
@@ -49,7 +50,7 @@ export const isRunning = (job: Job) => RUNNING.includes(job.status);
 export function filesOnStop(job: Job): boolean {
 	if (job.ci) return job.status === "done" && !!job.ci.fileIssues;
 	if (job.noIssues || job.status === "cancelled" || isRunning(job)) return false;
-	if (job.issue !== undefined || job.pushTo) return job.status === "done";
+	if (fromOthersIssue(job) || job.pushTo) return job.status === "done";
 	return job.steps.some((s) => s.role === "worker");
 }
 
@@ -163,7 +164,7 @@ export function ciProposal(job: Job, tier2: string[]): string {
  * jobs saved while #88 and #89 let them skip. Only a list run's own job does, while its run is running (#96, ADR 0012): the run sets its skips, never the settings.
  * And a board job a person started for one issue they picked, with the Start job switches on (`handPickedSkips`, #123): that start sets them, never the settings.
  */
-const maySkip = (job: Job) => (!job.pushTo && (job.issue === undefined || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
+const maySkip = (job: Job) => (!job.pushTo && (!fromOthersIssue(job) || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
 export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 

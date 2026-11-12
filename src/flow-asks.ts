@@ -10,7 +10,7 @@ import { refuseUnlisted } from "./list-mode.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
 import { personEvent } from "./job-events.ts";
 import { withJobLock } from "./job-lock.ts";
-import type { Store } from "./store.ts";
+import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, Job, PendingCommand, Step } from "./types.ts";
 
 /**
@@ -35,7 +35,7 @@ export function fenced(lines: string[]): string[] {
 export const GRANT_RISK = "The gate allows no extra words after a granted command. A granted command runs code in this repo that the worker may have changed, with your login and network.";
 /** For a board or fix job: its task is other people's text, or its branch other people's code. */
 export const OTHERS_RISK = "This job works from other people's text or code (a GitHub issue or someone's PR): that text may have led the worker to this command, and that code is what it runs.";
-const actsForOthers = (job: Job) => job.issue !== undefined || !!job.pushTo;
+const actsForOthers = (job: Job) => fromOthersIssue(job) || !!job.pushTo;
 
 /** A command as a line of a note: shown with every character (shownCommand). Only one too long to grant is cut (the job file has it whole); a grantable one is always shown in full. */
 const noteLine = (command: string, why?: string) => (why === "too long" ? `${shownCommand(command.slice(0, 300))} ... (cut)` : shownCommand(command));
