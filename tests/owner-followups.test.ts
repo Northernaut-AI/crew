@@ -87,6 +87,9 @@ describe("#299 M4: a prefix is checked with the space after it", () => {
 		const more = ["npm  run build *", "java -jar x.jar *", "cargo test *", "python3.12 x.py *", "pip3 install *", "Bun.EXE x *", "gradlew.bat build *", "build.ps1 *", "deno task *", "cmd /k *", "fish *", "mvnw verify *", "dotnet test *", "poetry run *"];
 		for (const e of [...old, ...review, ...more.filter((m) => m !== "build.ps1 *")]) assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* on a program that runs/, e);
 		assert.deepEqual(await problems(["npm test", "npm run build", "go run ./cmd/x", "java -version", "cargo test", "git -C sub status", "git log *", "git status", "gitk *", "javac *", "build.ps1 *", "flutter test *", "golangci-lint run *"]), [], "exact commands, and starts on a program that is not in the set (a longer word is another program)");
+		for (const e of ["corepack *", "volta run *", "nix run *", "py -m x *", "nodejs *", "pypy3 *", "ts-node *", "tsx *", "pytest *", "just *", "rake *", "bundle exec *", "mise exec *", "asdf exec *", "nvm exec *", "fnm exec *"]) assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* on a program that runs/, e);
+		for (const e of ['"npm" *', "'npm' *", 'n"p"m *', "'make' build *"]) assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* holds a quote/, e);
+		assert.deepEqual(await problems(['echo "hi"']), [], "an exact command may hold quotes");
 	});
 
 	test("the program word is the basename in lower case, without .exe, .cmd, .bat or .ps1 and without a version suffix; git only before its subcommand", () => {
