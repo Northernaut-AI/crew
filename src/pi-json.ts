@@ -21,6 +21,9 @@ function textOf(content: unknown): string {
  */
 const GATE_BLOCK = /blocked|may not send work outside|may not read or change crew's own state|not approved/i;
 
+/** A refusal for the step's markers, marked so the flow can tell it from every other failure (`StepError.markerRefused`, #309). */
+export const markerError = (text: string): StepError => Object.assign(new Error(text), { markerRefused: true as const });
+
 /**
  * Reads Pi's JSON event stream incrementally. Keeps only completed assistant messages
  * (message_end), the running cost, the number of tool calls, the shell commands the permission gate
@@ -44,6 +47,8 @@ export class PiJsonCollector {
 	tail = "";
 	private readonly markers = new Markers();
 	private violation: string | undefined;
+	/** The markers as they stood at the checkpoint (the first event where a tool could follow): what `gateAdvice` reads. */
+	private atCheckpoint: Markers | undefined;
 	private readonly expect: MarkerExpect | undefined;
 	/** `expect`: what the step needs from northernaut-pi's markers (src/pi-markers.ts); without it none are checked. */
 	constructor(expect?: MarkerExpect) {
@@ -68,7 +73,7 @@ export class PiJsonCollector {
 	}
 	/** What the gate marker says about variables that only make the gate ask more (src/pi-markers.ts `ADVISORY_VARS`): a text to warn with, never a refusal. */
 	gateAdvice(sent: Readonly<Record<string, number>>): string | undefined {
-		const why = Object.keys(sent).length ? this.markers.problem({ sandbox: false, restricting: sent }) : undefined;
+		const why = Object.keys(sent).length ? (this.atCheckpoint ?? this.markers).problem({ sandbox: false, restricting: sent }) : undefined; // a gate marker that came after the checkpoint is no echo (#309)
 		return why && `${why.replace(/^crew refuses this step: /, "crew: ")} The step ran: a gate that drops it only asks more.`;
 	}
 	/** A `list` or `run` the gate did not echo as crew sent it (src/pi-markers.ts `listRunNote`): a text to warn with, never a refusal. */
@@ -80,6 +85,7 @@ export class PiJsonCollector {
 	}
 	/** The first event where a tool could follow: the verdict is taken now and kept. */
 	private reach(): void {
+		this.atCheckpoint ??= this.markers.copy();
 		this.markers.checkpoint = true;
 		this.checked();
 	}
@@ -171,7 +177,7 @@ export class PiJsonCollector {
 		if (this.buf) this.line(this.buf);
 		this.buf = "";
 		const unmarked = this.markerProblem();
-		if (unmarked) throw new Error(unmarked);
+		if (unmarked) throw markerError(unmarked);
 		if (this.tooLarge) throw new Error("pi's final message was larger than 5 MB; refusing it");
 		const last = this.last;
 		if (!last) throw new Error("pi produced no assistant message");

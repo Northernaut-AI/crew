@@ -19,9 +19,13 @@ export interface OutsideRow {
 	note?: string;
 }
 
-/** Built-in rows that delete a folder: they stay on until northernaut-pi #101 closes the gaps that let `rm -rf` run through another program. */
-export const FOLDER_DELETERS: readonly string[] = ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item"];
-export const deleterProblem = (id: string): string | undefined => (FOLDER_DELETERS.includes(id) ? `${JSON.stringify(id)} deletes folders: it cannot be turned off, this waits for northernaut-pi #101` : undefined);
+/**
+ * Built-in rows that delete a folder or untracked files: crew keeps them on. `danger:git-clean` is one (#313): `git clean -f` without `-d` or `-x` removes an
+ * untracked Tier 2 file, and the gate's folder-writer check (northernaut-pi #103) does not read that form, so only this row refuses it.
+ */
+export const FOLDER_DELETERS: readonly string[] = ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"];
+export const DELETER_LOCK = "it deletes folders or untracked files: crew keeps it on, it cannot be turned off";
+export const deleterProblem = (id: string): string | undefined => (FOLDER_DELETERS.includes(id) ? `${JSON.stringify(id)}: ${DELETER_LOCK}` : undefined);
 
 /** The ids crew itself gives to the rows it builds from `allowedCommands` and `askOnly`: an owner's row may not use them. */
 export const RESERVED_PREFIX = "crew.";

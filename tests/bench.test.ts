@@ -126,6 +126,25 @@ describe("crew bench (#178, ADR 0025)", () => {
 		s.clean();
 	});
 
+	test("#313: every replayed step gets the owner's command rows, as a job step does; with none, no value is sent", async (t) => {
+		const was = process.env.CREW_PI_REPO;
+		process.env.CREW_PI_REPO = fakePiRepo();
+		t.after(() => (was === undefined ? delete process.env.CREW_PI_REPO : (process.env.CREW_PI_REPO = was)));
+		const none = setUp({ planner: ["PLAN 2"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		await none.bench.run([none.store.load(none.job.id)], 5);
+		assert.ok(none.engine.calls.length === 3 && none.engine.calls.every((c) => c.commandRules === undefined));
+		const s = setUp({ planner: ["PLAN 2"], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		writeFileSync(join(s.home, "settings.json"), JSON.stringify({ commandRows: [{ id: "no-tf", do: "block", cmd: "terraform apply" }], repos: { [s.dir]: { outsideRows: [{ id: "opt", path: "/opt/x", do: "block" }] } } }));
+		const run = await s.bench.run([s.store.load(s.job.id)], 5);
+		assert.equal(run.status, "done", run.note ?? "(none)");
+		assert.deepEqual(s.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+		for (const c of s.engine.calls) {
+			const v = JSON.parse(c.commandRules ?? "{}") as { rows?: { id: string }[]; outside?: { id: string }[]; list?: number };
+			assert.deepEqual([v.rows?.map((r) => r.id), v.outside?.map((r) => r.id), v.list], [["no-tf"], ["opt"], 0], `${c.role}: the rows of all folders and of the job's folder`);
+		}
+		s.clean();
+	});
+
 	test("a job that skipped its approvals counts a touch only where crew's stop list calls a person (#188); bench never pushes or merges", async () => {
 		const skips: Partial<Job> = { skipPlanApproval: true, skipPushApproval: true, events: [] };
 		const quiet = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, skips);

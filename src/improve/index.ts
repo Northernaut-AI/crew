@@ -13,7 +13,7 @@ import { coachPrompt, combineEdits, compactPrompt, editKind, parseCoach, parseCo
 import { commitMessage, isFinished, judgePrompt, knownBad, knownGood, listSkillFiles, pickLessons, replayable, totalCost } from "./jobs.ts";
 import { countMusts, judgeReviewerArm, judgeWorkerArm, SAMPLES, samplesFor } from "./score.ts";
 import { sweepDeadRuns, testSetupChanged, testsPass } from "./test-check.ts";
-import { BudgetExceeded, IMPROVE_CAP_USD, TrialRunner } from "./trial.ts";
+import { BudgetExceeded, IMPROVE_CAP_USD, TrialRunner, trialRules } from "./trial.ts";
 import type { Arm, Check, Edit, EditKind, ImproveRun, ReplayResult, ReviewSample, Sample, TrialEnv } from "./types.ts";
 
 // Moved out to keep this file short; re-exported so imports from "./index.ts" keep working.
@@ -116,7 +116,7 @@ export class Improver {
 			const coach = await this.engine.runStep({
 				role: "coach", sessionId: `${run.id}-coach`, model: cfg.models.coach, tools: cfg.tools.coach,
 				prompt: compactFile ? compactPrompt(job, compactFile, read(compactFile) ?? "", !!testCommand) : coachPrompt(job, listSkillFiles(piRepo), lessons, !!testCommand),
-				cwd: piRepo, resume: false, ...this.tier2(piRepo),
+				cwd: piRepo, resume: false, ...this.tier2(piRepo), ...(await trialRules(job, dirname(this.store.dir), piRepo)),
 			});
 			run.coachCost = coach.cost;
 			run.costTotal = totalCost(run);
@@ -347,8 +347,9 @@ export class Improver {
 		return globs.length ? { tier2Globs: globs } : {};
 	}
 
-	private step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string, sandbox: SandboxConfig | undefined) {
-		return this.trials.step(ctx.run, () => totalCost(ctx.run), { role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, ...this.tier2(ctx.job.baseRepo ?? ctx.job.repo) }, sandbox);
+	private async step(ctx: Ctx, role: "planner" | "worker" | "reviewer", sessionId: string, prompt: string, cwd: string, skillsDir: string, sandbox: SandboxConfig | undefined) {
+		const folder = ctx.job.baseRepo ?? ctx.job.repo;
+		return this.trials.step(ctx.run, () => totalCost(ctx.run), { role, sessionId, model: ctx.cfg.models[role], tools: ctx.cfg.tools[role], prompt, cwd, resume: false, skillsDir, ...this.tier2(folder), ...(await trialRules(ctx.job, dirname(this.store.dir), folder)) }, sandbox);
 	}
 
 	/** Records a real repo's state before the first trial that uses it. */

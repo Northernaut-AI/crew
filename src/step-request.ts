@@ -17,7 +17,7 @@ import type { Job, Step, StepRequest } from "./types.ts";
  * The owner's allowed commands (settings, ADR 0029) join them: exact ones as grants, prefixes on the allowed list only in a no-network sandbox.
  * A list mode job's `askOnly` patterns also take entries out of the job's own allowed list and the repo's script commands: a listed command always asks (#299 M2).
  * `rules`: the owner's command rows for CREW_COMMAND_RULES (`commandRulesFor`, ADR 0008 phase 2b): only `commandRows`, `outsideRows` and `turnedOff`, never `allowedCommands` or `askOnly`.
- * `reads` (#299 M1): the gate's environment readers for the job's folder, which the owner's exact entries are filtered with at each step (`ownerCommandsFor`).
+ * `reads` (#299 M1): the gate's environment readers for the job's folder, which the owner's exact entries are filtered with at each step (`ownerCommandsFor`); without it none of them is sent (#309).
  * Every Tier 2 glob crew's own checks use goes to the gate too (#145, #159): the job's risk map and the settings, read fresh, and the built-in entries the settings leave out of a job with no map (#143, `jobTier2Exclude`). `home`: the crew home.
  */
 export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: string, resume: boolean, home: string, reads?: EnvReader, rules?: BuiltRules): StepRequest {

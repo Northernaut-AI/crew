@@ -175,7 +175,7 @@ describe("owner rules: where an allowed command reaches the gate", () => {
 		writeFileSync(join(home, "settings.json"), JSON.stringify(settings));
 		return { job: newJob("t", repoDir(), DEFAULTS, opts, home), home };
 	};
-	const req = (j: Job, home: string) => stepRequest(j, step(), DEFAULTS, "p", false, home);
+	const req = (j: Job, home: string) => stepRequest(j, step(), DEFAULTS, "p", false, home, () => false); // a reader, as the flow always gives one (#309)
 
 	test("a plain local job: the exact entry goes with the grants, the prefix is not offered", () => {
 		const { job: j, home } = job();
@@ -206,9 +206,9 @@ describe("owner rules: where an allowed command reaches the gate", () => {
 	test("never for a CI job, a fix job or a plain job; never from .crew.json", () => {
 		const { job: j, home } = job();
 		// cast: only the presence of ci and pushTo matters to ownerCommandsFor
-		assert.deepEqual(ownerCommandsFor({ ...j, ci: { allowedCommands: ["ls"] } } as Job, home), { exact: [], prefix: [] });
-		assert.deepEqual(ownerCommandsFor({ ...j, pushTo: "u" } as Job, home), { exact: [], prefix: [] });
-		assert.deepEqual(ownerCommandsFor({ ...j, plain: true }, home), { exact: [], prefix: [] });
+		assert.deepEqual(ownerCommandsFor({ ...j, ci: { allowedCommands: ["ls"] } } as Job, home, () => false), { exact: [], prefix: [] });
+		assert.deepEqual(ownerCommandsFor({ ...j, pushTo: "u" } as Job, home, () => false), { exact: [], prefix: [] });
+		assert.deepEqual(ownerCommandsFor({ ...j, plain: true }, home, () => false), { exact: [], prefix: [] });
 		const repo = repoDir();
 		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ allowedCommands: ["evil"], approvals: "list", askOnly: [] }));
 		const none = tempDir("crew-owner-home-");

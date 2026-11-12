@@ -9,8 +9,8 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeDecision, contextFromEnv, gateLogLine, gateMark, jevChannelFromEnv, withJev } from "./claude-gate.ts";
-import { loadGateRules } from "./durable-gate.ts";
+import { claudeVerdict, contextFromEnv, gateLogLine, gateMark, jevChannelFromEnv, withJev } from "./claude-gate.ts";
+import { loadGateRules, loggedDecision } from "./durable-gate.ts";
 
 /** The answer, with the call's id marked at the end, so the engine sees this hook answered it before the tool ran. */
 const answer = (decision: "allow" | "deny", reason: string): void => {
@@ -35,14 +35,15 @@ try {
 	const rules = await loadGateRules(join(import.meta.dirname, "gate-rules.ts"));
 	// A command the rules leave unchecked goes to Jev through crew's broker, when the step has one (#205); every other refusal stands.
 	const ctx = contextFromEnv(process.env, rules);
-	const { reason, jev } = await withJev(tool, input, claudeDecision({ tool, input, cwd: call.cwd }, ctx, rules), jevChannelFromEnv(process.env), rules, ctx.root);
-	// Logged before the answer: an allow that cannot be logged is a deny.
-	appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input, jev))}\n`);
+	const verdict = claudeVerdict({ tool, input, cwd: call.cwd }, ctx, rules);
+	const { reason, jev } = await withJev(tool, input, verdict.reason, jevChannelFromEnv(process.env), rules, ctx.root);
+	// Logged before the answer: an allow that cannot be logged is a deny. The rule is the one of this decision (#311); a `jev` value means Jev was asked.
+	appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input, jev, loggedDecision(verdict, jev !== undefined, reason).rule))}\n`);
 	answer(reason === undefined ? "allow" : "deny", reason ?? "crew's permission gate allows it");
 } catch (e) {
 	const reason = `crew's permission gate could not check this tool call, so it is refused: ${e instanceof Error ? e.message : String(e)}`;
 	try {
-		if (log && id) appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input))}\n`);
+		if (log && id) appendFileSync(log, `${JSON.stringify(gateLogLine(id, tool, reason, input, undefined, "unchecked"))}\n`);
 	} catch {
 		// The deny below stands; the step fails its coverage check for the missing line.
 	}

@@ -1,11 +1,12 @@
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Job } from "./types.ts";
 
 /**
  * The gate's rule ids and log (northernaut-pi c189c06, ADR 0008 phase 2a, decision 7). Every refusal note of the gate ends with ` [rule <id>]`;
  * with CREW_GATE_LOG set the gate appends one JSON line per bash or powershell call to that file. Crew sets the path for every Pi step, keeps the
- * rule id of each refusal as data, and counts the job's log for `crew stats` and the panel. Imports nothing of crew's own but types.
+ * rule id of each refusal as data, and counts the job's log for `crew stats` and the panel. The durable and Claude Code engines run crew's own copy of the rules,
+ * so crew writes their lines itself (`appendGateLine`, #311). Imports nothing of crew's own but types.
  */
 
 /** The gate writes no line that would pass this size (extensions/lib/gate-log.ts GATE_LOG_MAX_BYTES). */
@@ -30,6 +31,26 @@ export function prepareGateLog(file: string): boolean {
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/**
+ * One line of crew's own gate (the durable and Claude Code engines, #311), in the Pi gate's shape: the decision, the rule of crew's own decision and the command
+ * cut to 120 characters. True when it is in the file `prepareGateLog` made: not through a link, and never past the cap. A false makes the step's counts unknown.
+ */
+export function appendGateLine(file: string, line: { tool: string; decision: "allow" | "refuse" | "judge-allow" | "judge-ask"; rule: string; command: string }): boolean {
+	const text = `${JSON.stringify({ tool: line.tool, decision: line.decision, rule: line.rule, parts: null, command: line.command.trim().slice(0, 120) })}\n`;
+	let fd: number | undefined;
+	try {
+		if (!RULE_ID.test(line.rule) || lstatSync(dirname(file)).isSymbolicLink() || lstatSync(file).isSymbolicLink()) return false;
+		fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0));
+		if (!fstatSync(fd).isFile() || fstatSync(fd).size + Buffer.byteLength(text) > GATE_LOG_CAP) return false;
+		writeSync(fd, text);
+		return true;
+	} catch {
+		return false;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
 	}
 }
 
@@ -98,7 +119,7 @@ export function readGateLog(file: string): GateCounts | undefined {
 /**
  * A job's gate counts: its log, when every step that ran (done, failed or still running) ran under a gate that writes one: its gate marker said schema
  * 3 or later (`step.gateLog`, kept for a failed step too, from the error). A step of an older gate or another engine wrote no line, and a running step
- * has not finished its lines, so counts of the rest would undercount: unknown. Crew creates the empty file before every step, so an empty file alone proves nothing.
+ * has not finished its lines, so counts of the rest would undercount: unknown. A durable or Claude Code step has the evidence when crew wrote a line for each of its shell commands. Crew creates the empty file before every step, so an empty file alone proves nothing.
  */
 export function jobGateCounts(job: Pick<Job, "id" | "steps">, home: string): GateCounts | undefined {
 	if (!/^j\d{12}[a-z0-9]{4}$/.test(job.id) || job.steps.some((s) => !s.gateLog)) return undefined;

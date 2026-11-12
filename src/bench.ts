@@ -6,7 +6,7 @@ import type { CrewConfig } from "./config.ts";
 import { envReaderFor, jobRepo, precedentsFor } from "./decisions.ts";
 import { allowedFor, runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
 import { isFinished, RealRepoTouched } from "./improve/index.ts";
-import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, type TrialSpend } from "./improve/trial.ts";
+import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, trialRules, type TrialSpend } from "./improve/trial.ts";
 import type { TrialEnv } from "./improve/types.ts";
 import { withoutFindings } from "./issues.ts";
 import { stopCause, type TouchCause } from "./job-events.ts";
@@ -247,10 +247,11 @@ export class Bench {
 			const repoScripts = allowed ? (job.repoCommands ?? []) : [];
 			const granted = [...repoScripts, ...precedentsFor(home, job, await envReaderFor(cwd), inSandboxNoNetwork(view)).granted]; // sandbox grants with no network only (N3)
 			const tier2 = settingsTier2Globs(repo, home);
+			const rows = await trialRules(view, home, repo); // the owner's command rows, as a job step gets them (#313)
 			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {
 					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
-					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(repoScripts.length ? { scriptShell: true } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}),
+					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(repoScripts.length ? { scriptShell: true } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}), ...rows,
 				}, sandbox);
 				r.bench.cost += res.cost;
 				run.costTotal = spent(run);

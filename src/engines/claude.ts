@@ -8,7 +8,7 @@ import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
 import { gateRulesRepo } from "../gate-proof.ts";
 import { type ClaudeSettings, readSettings } from "../settings.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { ClaudeJsonCollector, parseGateLog } from "./claude-json.ts";
+import { ClaudeJsonCollector, copyGateLines, parseGateLog } from "./claude-json.ts";
 import { type AllowedSkill, allowedSkills, checkSkills, copyAllowedSkills, describeSkill, skillNames, unreadYaml } from "./claude-skills.ts";
 import { stepAllows } from "./claude-gate.ts";
 import { type GateRules, loadGateRules } from "./durable-gate.ts";
@@ -204,6 +204,7 @@ export class ClaudeEngine implements Engine {
 		const open = join(dir, "attempt-open");
 		if (existsSync(open)) {
 			rmSync(open, { force: true });
+			copyGateLines(req.gateLog, join(dir, "gate-log.jsonl")); // that attempt's shell commands still count in the job's gate log, before the next attempt empties the hook's log (#311)
 			// `crashedAttempt`: the flow records it as a failed live check, then runs the step again at once (src/flow-fallback.ts).
 			throw Object.assign(new Error(`the last attempt of this ${req.role} step ended with crew itself (crew was stopped or crashed) before Claude Code gave its result: ${UNCHECKED}`), { crashedAttempt: true });
 		}
@@ -301,7 +302,13 @@ export class ClaudeEngine implements Engine {
 		return loaded; // the collector asks it, after the fact, about a call Claude Code refused before the hook (#287)
 	}
 
+	/** `runClaude`; then the step's shell commands go from the hook's log to the job's gate log (`copyGateLines`, #311), also when the step failed. */
 	private spawnStep(req: StepRequest, args: string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string; rules: GateRules }): Promise<StepResult> {
+		const counted = <T extends object>(v: T): T => (copyGateLines(req.gateLog, files.log) ? Object.assign(v, { gateLog: true as const }) : v);
+		return this.runClaude(req, args, env, files).then(counted, (e) => Promise.reject(e instanceof Error ? counted(e) : e));
+	}
+
+	private runClaude(req: StepRequest, args: string[], env: NodeJS.ProcessEnv, files: { log: string; marker: string; login: string; rules: GateRules }): Promise<StepResult> {
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
 		// As PiEngine: cmd /s /c strips one outer pair of quotes; every argument is quoted, and none can hold a quote or % ! ^ (claudeArgs).
 		const line = [this.command, ...args].map((a) => `"${a}"`).join(" ");

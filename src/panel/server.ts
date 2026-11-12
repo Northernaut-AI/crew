@@ -18,7 +18,7 @@ import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
-import { gateView, rulesView, saveChecked } from "./rules-save.ts";
+import { gateView, replacedNotes, rulesView, saveChecked } from "./rules-save.ts";
 import { chatApi, chatChecked } from "./chat-api.ts";
 import { houseRulesApi, SETTINGS_BODY_MAX } from "./house-rules-api.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
@@ -233,7 +233,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				try {
 					const before = readSettings(home);
 					const settings = await saveChecked(home, before, body);
-					return sendJson(res, 200, { settings, ...saveAnswer(before, settings, body.repo) }); // after the save: a failure here must not look like a refused save (#167)
+					return sendJson(res, 200, { settings, ...saveAnswer(before, settings, body.repo), rowNotes: replacedNotes(settings, body) }); // after the save: a failure here must not look like a refused save (#167)
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}

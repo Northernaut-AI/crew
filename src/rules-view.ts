@@ -10,7 +10,7 @@ import { ASK_ONLY_NAMES, isAskName, ownerRulesFor } from "./owner-rules.ts";
 import type { CommandRow, OutsideRow } from "./owner-row-keys.ts";
 import { type CrewSettings, repoEntry } from "./settings.ts";
 import { type GateView, readsRows } from "./gate-view.ts";
-import { deleterProblem } from "./owner-row-keys.ts";
+import { DELETER_LOCK, deleterProblem } from "./owner-row-keys.ts";
 
 export interface RuleRow {
 	id: string;
@@ -24,7 +24,7 @@ export interface RuleRow {
 	scope?: "all folders" | "this folder";
 	/** The kind of row: a gate row's `kind`, or `block`, `ask`, `outside` for yours. */
 	kind?: string;
-	/** Your row is saved but not in force, and why: the installed gate does not read command rows (schema below 3, or its rules did not load). */
+	/** Your row is saved but not in force, and why: the installed gate does not read command rows (schema below 3, or its rules did not load), or it ignores this outside row (`DEAD_ROW`). */
 	inactive?: string;
 	/** An ask row whose command is plainly read-only: the gate never reaches the ask. */
 	neverFires?: true;
@@ -45,6 +45,8 @@ export const BLOCK_NOTE = "stops the command when it is typed; it does not stop 
 const NO_ROWS = (gate: GateView | undefined) => (gate?.problem ? `the installed gate's rules could not be read (${gate.problem})` : `the installed gate (schema ${gate?.schema ?? "unknown"}) does not read command rows: update northernaut-pi`);
 
 const REPLACED = "a row of this folder has the same id and replaces it here";
+/** The gate's marker names such a row in `rowsIgnored` (northernaut-pi 8db78da). */
+export const DEAD_ROW = "the gate ignores this row: its path leads into your home folder, crew's home or Pi's agent folder, so it allows nothing";
 const GATE_LOCK = "the permission gate enforces this whatever crew sends (northernaut-pi): crew cannot lift it. Changing it is phase B of ADR 0029";
 const CREW_LOCK = "crew keeps this for every job and engine, whatever the settings say";
 const APPROVAL_NAMES: Record<string, string> = { plan: "the plan, before any work", push: "the review, before the push", merge: "the PR, before crew merges it" };
@@ -63,7 +65,7 @@ export function rulesView(settings: CrewSettings, folder?: string, gate?: GateVi
 	const off = (own ? own.turnedOff : settings.turnedOff) ?? []; // the scope the form edits
 	const inheritedOff = own ? (settings.turnedOff ?? []).filter((id) => !off.includes(id)) : [];
 	const fromGate = (gate?.rows ?? []).map((r): RuleRow => {
-		const keep = r.locked ? GATE_LOCK : deleterProblem(r.id) ? "it deletes folders: it cannot be turned off, this waits for northernaut-pi #101" : undefined;
+		const keep = r.locked ? GATE_LOCK : deleterProblem(r.id) ? DELETER_LOCK : undefined;
 		return { id: r.id, source: "gate", action: "refuse", kind: r.kind, pattern: r.id, reason: r.reason, ...(keep ? { locked: keep } : inheritedOff.includes(r.id) ? { off: true as const, inherited: true as const } : { canTurnOff: true as const, ...(off.includes(r.id) ? { off: true as const } : {}) }) };
 	});
 	const gateRows = live ? fromGate : [
@@ -76,7 +78,10 @@ export function rulesView(settings: CrewSettings, folder?: string, gate?: GateVi
 	const commandRows = (rows: CommandRow[] | undefined, scope: RuleRow["scope"], taken?: CommandRow[]) => owner(rows, scope, (r: CommandRow) => (r.do === "block"
 		? { kind: "block", action: "refuse", pattern: r.cmd, note: BLOCK_NOTE }
 		: { kind: "ask", action: "ask", pattern: r.cmd, ...(gate && !gate.problem && gate.readOnly(r.cmd.replace(/\*$/, "").trim(), cwd) ? { neverFires: true as const } : {}) }), taken);
-	const outsideRows = (rows: OutsideRow[] | undefined, scope: RuleRow["scope"], taken?: OutsideRow[]) => owner(rows, scope, (r: OutsideRow) => ({ kind: "outside", action: r.do === "block" ? "refuse" : r.do, pattern: r.path }), taken);
+	const outsideRows = (rows: OutsideRow[] | undefined, scope: RuleRow["scope"], taken?: OutsideRow[]) => {
+		const dead = new Set(rows?.length && reads ? gate?.dead?.(rows) : []);
+		return owner(rows, scope, (r: OutsideRow) => ({ kind: "outside", action: r.do === "block" ? "refuse" : r.do, pattern: r.path, ...(dead.has(r.id) ? { inactive: DEAD_ROW } : {}) }), taken);
+	};
 	const mine = (entries: string[] | undefined, scope: RuleRow["scope"], action: "allow" | "ask"): RuleRow[] => (entries ?? []).map((e) => ({ id: `${action}:${scope}:${e}`, source: "yours", action, pattern: e, reason: action === "allow" ? "runs on this machine without asking" : isAskName(e) ? (APPROVAL_NAMES[e] ?? "a stop-list row") : "a person is asked first", scope }));
 	const yours = [
 		...mine(settings.allowedCommands, "all folders", "allow"), ...mine(own?.allowedCommands, "this folder", "allow"),

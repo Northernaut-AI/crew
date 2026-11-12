@@ -37,7 +37,7 @@ describe("CREW_COMMAND_RULES and the gate marker", () => {
 	});
 
 	test("no gate marker, or one that failed: parked with CREW_COMMAND_RULES named", () => {
-		assert.match(run(value(ROWS), tool).refused ?? "", /the installed gate does not report CREW_COMMAND_RULES \(crew sent 4 rows; it sent no gate marker before the first tool call\)\. Update northernaut-pi\./);
+		assert.match(run(value(ROWS), tool).refused ?? "", /the installed gate does not report CREW_COMMAND_RULES \(crew sent 4 rows; it sent no gate marker before the first assistant message\)\. Update northernaut-pi\./);
 		assert.match(run(value(ROWS), marker({ v: 1, schema: null, rules: null, error: "boom" }), tool).refused ?? "", /does not report CREW_COMMAND_RULES.*its gate marker failed: boom/);
 		assert.throws(() => run(value(ROWS), done).result(), /does not report CREW_COMMAND_RULES/);
 	});

@@ -17,7 +17,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { connect } from "node:net";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { globMatches, PI_READ_TOOLS, readToolDecision, realOf } from "./claude-read.ts";
-import { gateDecision, type GateInput, type GateRules, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, type JevRules, MAX_ASK_CHARS, needsJev, readOnlyCommand } from "./durable-gate.ts";
+import { gateVerdict, type GateInput, type GateRules, type GateVerdict, JEV_MAX_CHARS, JEV_THRESHOLD, jevDecision, jevProbability, type JevRules, MAX_ASK_CHARS, needsJev, readOnlyCommand } from "./durable-gate.ts";
 
 /** What the hook reads from the step's environment (set by ClaudeEngine, never from crew's own shell). */
 export interface ClaudeGateContext {
@@ -69,6 +69,8 @@ export interface GateLogLine {
 	jev?: number | "unavailable";
 	/** The input the gate decided on (`inputDigest`): the collector checks that the stream's call is the same (#195). */
 	input?: Record<string, string>;
+	/** The rule of crew's own decision (`loggedDecision`, #311): `jev` when Jev rated the command. Never read from `reason`, which ends with the command. */
+	rule?: string;
 }
 
 /** JSON with sorted keys, so two inputs with the same content give the same text. */
@@ -106,13 +108,13 @@ export function markedId(stdout: unknown): string | undefined {
 }
 
 /** The log line for a decision. */
-export function gateLogLine(id: string, tool: string, reason: string | undefined, input: unknown, jev?: number | "unavailable"): GateLogLine {
+export function gateLogLine(id: string, tool: string, reason: string | undefined, input: unknown, jev?: number | "unavailable", rule?: string): GateLogLine {
 	const raw = tool === "Bash" ? (input as { command?: unknown } | undefined)?.command : undefined;
 	const command = typeof raw === "string" ? raw.trim() : undefined;
 	return {
 		tool_use_id: id, tool, decision: reason === undefined ? "allow" : "deny", ...(reason !== undefined ? { reason } : {}),
 		...(command !== undefined ? { command: command.slice(0, MAX_ASK_CHARS + 1), tooLong: command.length > MAX_ASK_CHARS } : {}),
-		...(jev !== undefined ? { jev } : {}), input: inputDigest(input),
+		...(jev !== undefined ? { jev } : {}), input: inputDigest(input), ...(rule !== undefined ? { rule } : {}),
 	};
 }
 
@@ -239,29 +241,36 @@ function uncheckable(command: string, words: string[]): string | undefined {
  * refused, since every rule resolves paths from the project root (ClaudeEngine sets CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so a
  * `cd` in one command does not carry to the next). Fails closed: an error in the rules refuses.
  */
-export function claudeDecision(call: { tool: string; input: unknown; cwd: unknown }, ctx: ClaudeGateContext, rules: GateRules): string | undefined {
+export const claudeDecision = (call: { tool: string; input: unknown; cwd: unknown }, ctx: ClaudeGateContext, rules: GateRules): string | undefined => claudeVerdict(call, ctx, rules).reason;
+
+/** `claudeDecision` with the rule that decided (#311): `gateVerdict`'s for a command, a file change or a read; `nested-agent`, `skill` and `tool` for this gate's own refusals; `unchecked` for a call it cannot check. */
+export function claudeVerdict(call: { tool: string; input: unknown; cwd: unknown }, ctx: ClaudeGateContext, rules: GateRules): GateVerdict {
 	const { tool } = call;
+	const refuse = (reason: string, rule = "unchecked"): GateVerdict => ({ reason, rule });
 	const input = call.input && typeof call.input === "object" && !Array.isArray(call.input) ? (call.input as Record<string, unknown>) : undefined;
-	if (!input) return `${tool} call has no input to check`;
-	if (typeof call.cwd !== "string" || realOf(resolve(call.cwd)) !== realOf(resolve(ctx.root))) return `the step's working folder is ${String(call.cwd)}, not ${ctx.root}: crew checks tool calls only from the project folder`;
+	if (!input) return refuse(`${tool} call has no input to check`);
+	if (typeof call.cwd !== "string" || realOf(resolve(call.cwd)) !== realOf(resolve(ctx.root))) return refuse(`the step's working folder is ${String(call.cwd)}, not ${ctx.root}: crew checks tool calls only from the project folder`);
 	const base: Omit<GateInput, "tool"> = {
 		cwd: ctx.root, role: ctx.role, allowedCommands: ctx.allowedCommands, grantedCommands: ctx.grantedCommands,
 		tier2Globs: ctx.tier2Globs, tier2Exclude: ctx.tier2Exclude, input, crewHome: ctx.crewHome,
 	};
 	if (tool === "Bash") {
-		if (typeof input.command !== "string") return "Bash call with no command";
+		if (typeof input.command !== "string") return refuse("Bash call with no command");
 		const agent = startsAgent(input.command, rules, ctx.root);
-		if (agent) return `crew ${ctx.role} may not run a command that ${agent}: an agent would run with no crew gate: ${input.command}`;
-		return gateDecision({ ...base, tool: "bash", command: input.command }, rules)?.reason;
+		if (agent) return refuse(`crew ${ctx.role} may not run a command that ${agent}: an agent would run with no crew gate: ${input.command}`, "nested-agent");
+		return gateVerdict({ ...base, tool: "bash", command: input.command }, rules);
 	}
 	const file = FILE_TOOLS[tool];
 	if (file) {
 		const path = input[file[1]];
-		return gateDecision({ ...base, tool: file[0], ...(typeof path === "string" ? { path } : {}) }, rules)?.reason;
+		return gateVerdict({ ...base, tool: file[0], ...(typeof path === "string" ? { path } : {}) }, rules);
 	}
-	if (Object.hasOwn(PI_READ_TOOLS, tool)) return readToolDecision(tool, input, ctx, base, rules);
-	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? undefined : `crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`;
-	return `tool not allowed in a crew step: ${tool}`;
+	if (Object.hasOwn(PI_READ_TOOLS, tool)) {
+		const reason = readToolDecision(tool, input, ctx, base, rules);
+		return reason === undefined ? { rule: "none" } : refuse(reason, "credential");
+	}
+	if (tool === "Skill") return typeof input.skill === "string" && ctx.skills.includes(input.skill) ? { rule: "none" } : refuse(`crew ${ctx.role} may load only crew's skills (${ctx.skills.join(", ") || "none"}): ${String(input.skill)}`, "skill");
+	return refuse(`tool not allowed in a crew step: ${tool}`, "tool");
 }
 
 /**

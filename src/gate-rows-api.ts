@@ -20,6 +20,8 @@ export interface RowsApi {
 	GATE_ROWS: readonly GateRowInfo[];
 	GATE_RULES_SCHEMA: number;
 	isReadOnly(command: string, cwd?: string, bash?: boolean): boolean;
+	/** northernaut-pi 8db78da: the ids of the outside rows that are dead at the gate (the marker's `rowsIgnored`). An older gate has none. */
+	deadOutsideRows?(rows: { id: string; path: string; do: string }[], env: Readonly<Record<string, string | undefined>>): string[];
 }
 
 /** Loads them the way DurableEngine loads the gate's rules (`loadGateRules`): from `<piRepo>/extensions/lib/gate-rules.ts`. A gate without them is too old: the error says so. */

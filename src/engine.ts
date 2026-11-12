@@ -11,7 +11,7 @@ import { npmScriptShell } from "./repo-scripts.ts";
 import { sandboxBashProven, sandboxExtensionArgs } from "./gate-proof.ts";
 import { ADVISORY_VARS, commandRulesSent, restrictingSent, warnNoGateMarker, warnOnce } from "./pi-markers.ts";
 import { STEP_VARS } from "./step-guard.ts";
-import { PiJsonCollector } from "./pi-json.ts";
+import { markerError, PiJsonCollector } from "./pi-json.ts";
 export { parsePiJson, PiJsonCollector } from "./pi-json.ts";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
 
@@ -52,8 +52,9 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
 /**
  * A step's error, with the cost the step reported before it failed (#54). A run Pi ended itself also carries Pi's `stopReason` and,
  * from the provider, `modelError` (Pi's `errorMessage`): src/flow-fallback.ts reads them to tell "this model cannot serve" (#117).
+ * `markerRefused`: crew refused the step for its start-of-session markers (src/pi-markers.ts), so the job keeps no proof of the gate (#309).
  */
-export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string; gateLog?: true };
+export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string; gateLog?: true; markerRefused?: true };
 
 /** `e` as an Error that carries `cost` (when above 0), counted toward the job's cap. */
 export function withCost(e: unknown, cost: number): StepError {
@@ -191,7 +192,7 @@ export class PiEngine implements Engine {
 				refused = true;
 				clearTimeout(timer);
 				killTree(child.pid);
-				fail(new Error(collector.refused));
+				fail(markerError(collector.refused));
 			});
 			child.stderr.on("data", (d) => (err = (err + d).slice(-4000)));
 			child.on("error", (e) => {
@@ -201,13 +202,13 @@ export class PiEngine implements Engine {
 			child.on("close", (code) => {
 				clearTimeout(timer);
 				try {
-					if (code !== 0) return fail(new Error(collector.refused ?? `pi exited ${code}: ${err.slice(-500) || collector.tail}`));
+					if (code !== 0) return fail(collector.refused ? markerError(collector.refused) : new Error(`pi exited ${code}: ${err.slice(-500) || collector.tail}`));
 					const result = collector.result();
 					const advice = collector.gateAdvice(restrictingSent(env, ADVISORY_VARS));
 					const note = collector.rulesNote(rulesSent);
 					if (note) warnOnce(note);
 					if (advice) warnOnce(advice);
-					else if (!collector.gateMarked) warnNoGateMarker();
+					else if (!collector.gateMarked) warnNoGateMarker(req.sessionId.split("-")[0]); // a step's session is `<job>-<role>-r<round>`
 					resolve(logs() || !result.gateLog ? result : { ...result, gateLog: undefined });
 				} catch (e) {
 					fail(e);

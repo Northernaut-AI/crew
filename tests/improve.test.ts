@@ -168,6 +168,27 @@ describe("crew improve v2", () => {
 		assert.match(env.committed!.message, /Each arm: 3 runs/);
 	});
 
+	test("#313: the coach and every trial step get the owner's command rows, as a job step does", async (t) => {
+		const { fakePiRepo } = await import("./fake-job.ts");
+		const was = process.env.CREW_PI_REPO;
+		process.env.CREW_PI_REPO = fakePiRepo();
+		const settings = join(home, "crew", "settings.json");
+		writeFileSync(settings, JSON.stringify({ commandRows: [{ id: "no-tf", do: "block", cmd: "terraform apply" }], repos: { "/repo": { commandRows: [{ id: "no-make", do: "ask", cmd: "make deploy*" }] } } }));
+		t.after(() => {
+			rmSync(settings, { force: true });
+			if (was === undefined) delete process.env.CREW_PI_REPO;
+			else process.env.CREW_PI_REPO = was;
+		});
+		const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
+		await improver.run(finishedJob().id, pi);
+		const ids = (c: StepRequest) => (JSON.parse(c.commandRules ?? "{}") as { rows?: { id: string }[] }).rows?.map((r) => r.id);
+		const coach = engine.calls.filter((c) => c.role === "coach");
+		const trial = engine.calls.filter((c) => c.role !== "coach");
+		assert.ok(coach.length === 1 && trial.length > 3);
+		assert.deepEqual(ids(coach[0]), ["no-tf"], "the coach works in northernaut-pi: the rows for all folders");
+		for (const c of trial) assert.deepEqual(ids(c), ["no-tf", "no-make"], `${c.sessionId}: the rows of all folders and of the job's folder`);
+	});
+
 	test("the judge is fixed: every judge run uses the unchanged skills, even for edited arms", async () => {
 		const { engine, improver } = make(reply([writerEdit]), () => "Verdict: APPROVE");
 		await improver.run(finishedJob().id, pi);
