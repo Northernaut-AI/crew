@@ -4,7 +4,7 @@ import { loadRowsApi, type RowsApi } from "./gate-rows-api.ts";
 import { deleterProblem, type OutsideRow, RESERVED_PREFIX } from "./owner-row-keys.ts";
 import { ownerCommandsFor } from "./owner-job.ts";
 import { ownerRulesFor } from "./owner-rules.ts";
-import { warnOnce } from "./pi-markers.ts";
+import { isListId, warnOnce } from "./pi-markers.ts";
 import { sandboxWidens } from "./sandbox.ts";
 import { readSettings, repoEntry } from "./settings.ts";
 import type { Job } from "./types.ts";
@@ -30,6 +30,8 @@ export interface BuiltRules {
 	json?: string;
 	/** With `gateList` on: the value a Pi step sends in place of `json` (`list: 1`, and the owner's exact allowed commands as allow rows). */
 	list?: string;
+	/** With `list`: 0 when the owner turned off every allow-list row of the installed gate (absent otherwise). For the job-page line; the gate does not read it. */
+	listLeft?: number;
 }
 
 /** The gate's limit on `rows` (ADR 0008 decision 4). */
@@ -55,8 +57,8 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 	const own = !job.ci && !job.pushTo && !job.plain; // off and outside allow lower a refusal: only for the person's own local job (as `ownerCommandsFor`)
 	const rows = mine.commandRows.map((r: CommandRow) => ({ ...r }));
 	const outside = mine.outsideRows.filter((r: OutsideRow) => own || r.do !== "allow");
-	const wantOff = own ? mine.turnedOff : [];
 	const listed = mine.gateList && !job.plain;
+	const wantOff = own ? mine.turnedOff.filter((id) => listed || !isListId(id)) : []; // an allow-list id is sent only with `list: 1`: without it, it is no reason to load the gate's rules
 	if (!rows.length && !outside.length && !wantOff.length && !listed) return undefined;
 	const slash = backslashProblem(rows); // before loading the gate: the reason is crew's own and needs no gate
 	if (slash) throw unreadable(slash);
@@ -84,7 +86,7 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 	const taken = exact.filter((cmd) => read(value(1, [...rows, row(cmd, 0)])).status === "ok").slice(0, MAX_ROWS - rows.length).map(row);
 	const allow = read(value(1, [...rows, ...taken])).status === "ok" ? taken : [];
 	if (allow.length < exact.length) warnOnce(`crew: ${exact.length - allow.length} of your allowed commands ${exact.length - allow.length === 1 ? "is" : "are"} not matched inside a compound command (the gate's limits on rows); each still runs alone.`);
-	return { ...(json === undefined ? {} : { json }), list: checked(value(1, [...rows, ...allow])) };
+	return { ...(json === undefined ? {} : { json }), list: checked(value(1, [...rows, ...allow])), ...([...listIds].every((id) => usable.includes(id)) ? { listLeft: 0 } : {}) };
 }
 
 /**

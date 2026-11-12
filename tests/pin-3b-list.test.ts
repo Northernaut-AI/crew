@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { newJob } from "../src/flow-new-job.ts";
@@ -120,6 +120,18 @@ describe("a list id in turnedOff", () => {
 		assert.deepEqual(await commandRulesFor(job(), home({ gateList: true, turnedOff: ["list:nl"] }), api, {}, noRead), { list: '{"v":1,"list":1,"run":0,"off":["list:nl"]}' }, "and with it, no value for another engine");
 	});
 
+	test("with gateList off a list id alone does not load the gate's rules; a danger id still does", async () => {
+		const broken = { GATE_ROWS: undefined } as unknown as RowsApi;
+		assert.equal(await commandRulesFor(job(), home({ turnedOff: ["list:nl"] }), broken, {}, noRead), undefined);
+		await assert.rejects(commandRulesFor(job(), home({ turnedOff: ["danger:git-reset-hard"] }), broken, {}, noRead));
+	});
+
+	test("listLeft is 0 only when every allow-list row is turned off", async () => {
+		assert.equal((await commandRulesFor(job(), home({ gateList: true }), api, {}, noRead))?.listLeft, undefined);
+		assert.equal((await commandRulesFor(job(), home({ gateList: true, turnedOff: LIST_IDS.slice(1) }), api, {}, noRead))?.listLeft, undefined);
+		assert.equal((await commandRulesFor(job(), home({ gateList: true, turnedOff: LIST_IDS }), api, {}, noRead))?.listLeft, 0);
+	});
+
 	test("a CI or fix job sends the list ids too (they only ask more), never an id that lowers a refusal", async () => {
 		const settings = { gateList: true, turnedOff: ["danger:git-reset-hard", "list:nl"] };
 		for (const over of [{ ci: { allowedCommands: [] } }, { pushTo: "x" }] as unknown as Partial<Job>[]) {
@@ -132,12 +144,13 @@ describe("a list id in turnedOff", () => {
 	test("the pinned gate: a part on the list is allowed with list 1, and goes to Jev when its row is off", () => {
 		const repo = tempDir("crew-3b-gate-");
 		writeFileSync(join(repo, "a.txt"), "a\n");
-		const env = { PATH: ["/usr/bin", "/bin"].join(delimiter) };
+		// the gate turns the list off for an empty, relative or project PATH entry: on Windows keep only the absolute entries of this process's PATH
+		const env = { PATH: process.platform === "win32" ? (process.env.PATH ?? "").split(delimiter).filter((e) => e && isAbsolute(e)).join(delimiter) : ["/usr/bin", "/bin"].join(delimiter) };
 		const verdict = (command: string, rules: object) => {
 			const v = gate.commandVerdict({ tool: "bash", input: { command }, cwd: repo, role: "worker", env: { ...env, CREW_COMMAND_RULES: JSON.stringify({ v: 1, run: 0, ...rules }) } });
 			return [v.verdict, v.rule, ...("parts" in v && v.parts ? [v.parts.join(",")] : [])].join(" ");
 		};
-		if (gate.perPartBlocker(env, repo, new gate.RealPaths(gate.FS_BUDGET))) return; // the gate's own rule turns the list off in this process
+		assert.equal(gate.perPartBlocker(env, repo, new gate.RealPaths(gate.FS_BUDGET)), undefined, "the gate's own rule must not turn the list off for this env");
 		assert.equal(verdict("nl a.txt | head -3", { list: 1 }), "allow parts list:nl,readonly");
 		assert.equal(verdict("date && uname -s", { list: 1 }), "allow parts list:date,list:uname");
 		assert.equal(verdict("nl a.txt | head -3", { list: 1, off: ["list:nl"] }), "judge jev");
@@ -164,6 +177,23 @@ describe("the gate marker's listClasses", () => {
 		assert.equal(listLiveNote(echo({ listClasses: [] }), sent), none);
 		assert.equal(listLiveNote(echo({ listClasses: "RT" }), sent), none, "not a list");
 		assert.equal(listLiveNote(echo({ listClasses: ["<b>", 1, "r", "RT", "T"] }), sent), "gateList: the gate judged each command of this step per part: read-only, listed T programs", "only one capital letter is a class");
+	});
+
+	test("repeated classes are named once, a class only from schema 4, and unknown letters not at all", () => {
+		assert.equal(listLiveNote(echo({ listClasses: ["T", "R", "R", "T", "R"] }), sent), LIVE);
+		assert.equal(listLiveNote(echo({ schema: 2 }), sent), "gateList: the gate judged each command of this step per part: read-only (the installed gate has no allow list: update northernaut-pi)");
+		assert.equal(listLiveNote(echo({ schema: "4" }), sent), "gateList: the gate judged each command of this step per part: read-only (the installed gate has no allow list: update northernaut-pi)");
+		assert.equal(listLiveNote(echo({ listClasses: ["Q", "R"] }), sent), "gateList: the gate judged each command of this step per part: read-only, listed R programs");
+	});
+
+	test("the line names what applies: rows turned off, your exact allowed commands, and no listed program when every row is off", () => {
+		const some = commandRulesSent({ CREW_COMMAND_RULES: '{"v":1,"list":1,"run":0,"off":["list:nl"]}' })!;
+		const allow = commandRulesSent({ CREW_COMMAND_RULES: '{"v":1,"list":1,"run":0,"rows":[{"id":"crew.allow.0","do":"allow","cmd":"npm test"}],"off":["danger:git-reset-hard"]}' })!;
+		const base = "gateList: the gate judged each command of this step per part: read-only";
+		assert.equal(listLiveNote(echo(), some), `${base}, listed R/T programs (rows you turned off excluded)`);
+		assert.equal(listLiveNote(echo(), allow), `${base}, listed R/T programs, your exact allowed commands`, "a danger id is not a list row");
+		assert.equal(listLiveNote(echo(), some, 0), base);
+		assert.equal(listLiveNote(echo(), allow, 0), `${base}, your exact allowed commands`);
 	});
 
 	test("not in force, not sent, or no usable marker: no live note (the warning says it)", () => {

@@ -264,7 +264,7 @@ describe("crew against real Pi", () => {
 		assert.equal(req.commandRules, undefined, "no owner rows: nothing for another engine");
 		const result = await new PiEngine(pi).runStep(req);
 		assert.equal(result.text, "done", "the gate echoed the allow rows, so the step ran");
-		assert.equal(result.gateNote, "gateList: the gate judged each command of this step per part: read-only, listed R/T programs", `the marker says listLive and names its allow-list classes (shell variables cleared: ${shell})`);
+		assert.equal(result.gateNote, "gateList: the gate judged each command of this step per part: read-only, listed R/T programs, your exact allowed commands", `the marker says listLive and names its allow-list classes (shell variables cleared: ${shell})`);
 		assert.ok(existsSync(join(repo, "listed.txt")), "the listed command ran");
 		assert.ok(!existsSync(join(repo, "other.txt")), "the unlisted command did not run, alone or as a part");
 		assert.deepEqual(result.asks?.map((a) => a.command), ["touch other.txt", "cat src/a.ts && touch other.txt"], "the unlisted command is asked about (no Jev key here), never the listed one");

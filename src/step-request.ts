@@ -43,7 +43,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		...(job.tier2Off ? { tier2Off: true as const } : {}), // ADR 0036
 		gateLog: gateLogPath(home, job.id),
 		...(rules?.json ? { commandRules: rules.json } : {}),
-		...(rules?.list ? { listRules: rules.list } : {}),
+		...(rules?.list ? { listRules: rules.list, ...(rules.listLeft === undefined ? {} : { listLeft: rules.listLeft }) } : {}),
 		...(job.sandbox ? { sandbox: { name: job.sandbox, root: sandboxRoot(job.repo), ...(job.sandboxFrom ? { from: job.sandboxFrom } : {}) } } : {}),
 	};
 }

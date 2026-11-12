@@ -289,6 +289,6 @@ describe("gateList in the real job flow", () => {
 		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "");
 		assert.equal(sent.length, 1);
 		assert.deepEqual(parsed(sent[0]), { v: 1, list: 1, run: 0, rows: [{ id: "crew.allow.0", do: "allow", cmd: "x y" }] }, "the exact entry that reads no environment; never the prefix");
-		assert.equal(job.steps[0].gateNote, "gateList: the gate judged each command of this step per part: read-only (the installed gate has no allow list: update northernaut-pi)", "the marker says listLive, and has no listClasses (a gate before e9a7596)");
+		assert.equal(job.steps[0].gateNote, "gateList: the gate judged each command of this step per part: read-only, your exact allowed commands (the installed gate has no allow list: update northernaut-pi)", "the marker says listLive, and has no listClasses (a gate before e9a7596)");
 	});
 });

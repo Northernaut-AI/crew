@@ -21,6 +21,8 @@ export const COMMAND_RULES_VAR = "CREW_COMMAND_RULES";
 export const RESTRICTING_VARS: readonly string[] = [COMMAND_RULES_VAR];
 /** The first GATE_RULES_SCHEMA whose gate reads CREW_COMMAND_RULES (northernaut-pi c189c06, ADR 0008 phase 2b). */
 export const COMMAND_RULES_SCHEMA = 3;
+/** The first GATE_RULES_SCHEMA whose gate has the allow list and names its classes in the marker's `listClasses` (northernaut-pi e9a7596, ADR 0008 phase 3b). */
+const LIST_SCHEMA = 4;
 /**
  * Sent variables whose loss only makes a gate ask more (ADR 0008 decision 6, item 4): a missing or silent gate marker is warned about and the step runs.
  * CREW_TIER2_EXCLUDE removes built-in entries and CREW_TIER2_OFF (ADR 0036) turns the rest off, so a gate that drops either is stricter, never looser.
@@ -39,14 +41,19 @@ export interface RulesSent {
 	outsideAllow?: string[];
 	list?: number;
 	run?: number;
+	/** How many `off` ids are allow-list rows (`list:<name>`): the owner turned those off. */
+	listOff?: number;
 }
+
+/** An id of an allow-list row of the gate (`GATE_ROWS` kind `list`), by its form: for crew's own text, and before the gate's rules are loaded. */
+export const isListId = (id: unknown): boolean => typeof id === "string" && id.startsWith("list:");
 
 /** The counts in the value crew built for a step (a JSON object it made itself), or undefined when it sent none. */
 export function commandRulesSent(env: NodeJS.ProcessEnv): RulesSent | undefined {
 	if (env[COMMAND_RULES_VAR] === undefined) return undefined;
 	const v = JSON.parse(env[COMMAND_RULES_VAR]) as { rows?: { do: string }[]; outside?: { id: string; do: string }[]; off?: unknown[]; list?: number; run?: number };
 	const count = (d: string) => (v.rows ?? []).filter((r) => r.do === d).length;
-	return { block: count("block"), ask: count("ask"), allow: count("allow"), outside: v.outside?.length ?? 0, ...(v.rows ? { rows: true as const } : {}), ...(v.off ? { off: v.off.length } : {}), ...(v.outside?.some((r) => r.do === "allow") ? { outsideAllow: v.outside.filter((r) => r.do === "allow").map((r) => r.id) } : {}), ...(v.list !== undefined ? { list: v.list } : {}), ...(v.run !== undefined ? { run: v.run } : {}) };
+	return { block: count("block"), ask: count("ask"), allow: count("allow"), outside: v.outside?.length ?? 0, ...(v.rows ? { rows: true as const } : {}), ...(v.off ? { off: v.off.length } : {}), ...(v.off?.some(isListId) ? { listOff: v.off.filter(isListId).length } : {}), ...(v.outside?.some((r) => r.do === "allow") ? { outsideAllow: v.outside.filter((r) => r.do === "allow").map((r) => r.id) } : {}), ...(v.list !== undefined ? { list: v.list } : {}), ...(v.run !== undefined ? { run: v.run } : {}) };
 }
 
 /** What a step needs from the markers: a sandbox marker (the step runs in a container) and, for each restricting variable crew sent, how many entries it held. */
@@ -188,14 +195,24 @@ export function listRunNote(d: unknown, sent: RulesSent): string | undefined {
 	return sent.list === 1 && d.listLive !== true ? whole(typeof d.path === "string" && d.path ? said(d.path) : "the installed gate has no part-by-part judgement: update northernaut-pi") : undefined;
 }
 
+/** The allow-list classes crew knows by name (northernaut-pi ADR 0008 decision 1): reads, formatters, programs that run project code. */
+const LIST_CLASS_NAMES: readonly string[] = ["R", "T", "X"];
+
 /**
- * With `list: 1` sent and in force (`listLive`): what a part may be, from the marker's `listClasses` (northernaut-pi e9a7596, schema 4). Not a warning: the job page says it.
- * A gate before e9a7596 has no allow list and no such field, and that is said.
+ * With `list: 1` sent and in force (`listLive`): what a part of a command may be in this step. Not a warning: the job page says it.
+ * The classes are the marker's `listClasses`, each known letter once, and only from a gate of schema 4 or later (northernaut-pi e9a7596); any other gate has no allow list, and that is said.
+ * `listLeft`: 0 when every allow-list row is turned off (`BuiltRules.listLeft`); no listed program is named then.
  */
-export function listLiveNote(d: unknown, sent: RulesSent): string | undefined {
+export function listLiveNote(d: unknown, sent: RulesSent, listLeft?: number): string | undefined {
 	if (sent.list !== 1 || !isObject(d) || "error" in d || d.rules !== "ok" || d.list !== 1 || d.listLive !== true) return undefined;
-	const classes = Array.isArray(d.listClasses) ? d.listClasses.filter((c): c is string => typeof c === "string" && /^[A-Z]$/.test(c)) : [];
-	return `gateList: the gate judged each command of this step per part: read-only${classes.length ? `, listed ${classes.join("/")} programs` : " (the installed gate has no allow list: update northernaut-pi)"}`;
+	const has = typeof d.schema === "number" && d.schema >= LIST_SCHEMA && Array.isArray(d.listClasses);
+	const classes = has ? LIST_CLASS_NAMES.filter((c) => (d.listClasses as unknown[]).includes(c)) : [];
+	const may = [
+		"read-only",
+		...(classes.length && listLeft !== 0 ? [`listed ${classes.join("/")} programs${sent.listOff ? " (rows you turned off excluded)" : ""}`] : []),
+		...(sent.allow ? ["your exact allowed commands"] : []),
+	];
+	return `gateList: the gate judged each command of this step per part: ${may.join(", ")}${classes.length ? "" : " (the installed gate has no allow list: update northernaut-pi)"}`;
 }
 
 const warned = new Set<string>();

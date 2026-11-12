@@ -82,8 +82,8 @@ export class PiJsonCollector {
 	}
 
 	/** `gateList` in force: what a part may be, by the gate marker's `listClasses` (src/pi-markers.ts `listLiveNote`). For the job page, no warning. */
-	liveNote(sent: RulesSent | undefined): string | undefined {
-		return sent && listLiveNote(this.markers.gateDetails, sent);
+	liveNote(sent: RulesSent | undefined, listLeft?: number): string | undefined {
+		return sent && listLiveNote(this.markers.gateDetails, sent, listLeft);
 	}
 	private checked(): void {
 		if (this.expect && this.markers.checkpoint) this.violation ??= this.markers.problem(this.expect);
