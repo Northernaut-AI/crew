@@ -82,7 +82,7 @@ src/
   issues.ts         issues that steps report
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1820,7 +1820,7 @@ What the other page files share.
 | `notify` | The message at the bottom: results and errors. |
 | `chip`, `stuckChip`, `short`, `time` | Small render helpers. |
 | `isSplit`, `SPLIT` | Two panes (the inbox and the job) from 768 px up. |
-| `markTab` | Marks the nav item of a screen (`navTab`), and marks it again when the window crosses `RAIL`, where Tools shows or hides. Moved from `app.js`. |
+| `markTab` | Marks the nav item of a screen (`navTab`). Moved from `app.js`. |
 | `viewHeading` | The screen's first heading, made focusable: a refresh moves the focus there when the control that had it is gone (a card that left Needs you). |
 | `showWaiting` | The tab's waiting count and the page title; a change of the count is said once in the `#live` region. |
 | `sheet`, `closeSheet` | The sheets: native `<dialog>` elements. |
@@ -1893,7 +1893,7 @@ The Jobs page as a thread list, the stage bar and the navigation. No DOM access:
 | `cardStale` | True when a thread card's button (its `data-status` and `data-asks`) no longer matches the job: the page then says "This job changed. Check it first." and redraws, instead of opening a sheet for something the card did not say. |
 | `autoSelect` | The job a wide screen opens when the address names none: the one already shown while it exists, else the first in **Needs you**. |
 | `STAGES`, `stageOf`, `stageBar` | The stage bar: Plan, Work, Review, Push. `stageOf` gives the stage and its mark (current, waits, stopped, done); `stageBar` draws it with each stage's state in words for a screen reader. |
-| `NAV`, `RAIL`, `TOOLS`, `navTab`, `toolsScreen` | The navigation (ui-review S6, P12): Threads (`jobs`), Board, Settings, and Tools on the rail only (from `RAIL`, 960 px). **Tools** lists Logs, Improve, System, Board auto-pick (the Board's Auto-pick sheet) and Docs. `navTab(tab, rail)` marks Tools on a tool's screen on the rail, and Settings on a phone, where Tools opens from Settings. A test keeps `index.html` equal to `NAV`. |
+| `NAV`, `RAIL`, `navTab` | The navigation (ui-review S6, P12; #318): Threads (`jobs`), Board and Settings on every screen, a bar in the header from `RAIL` (960 px). A chat's screen marks Threads and a tool's (Logs, Improve, System) marks Settings, which holds the tools. |
 
 ## src/panel/ui/jobs.js
 
@@ -1940,6 +1940,16 @@ The composer under the thread list and its **Job options** sheet.
 | --- | --- |
 | `composerHtml` | The task field, the folder chip (the last folder; the picker's `nj` target) and the Options chip, outside the list's `[data-results]` part, so a refresh keeps your typing. A failed start keeps the task and shows why under it. |
 | `updateJobNotice` | The Options sheet's warning (`newJobNotice`), red when a choice removes a safety step; CI mode hides what it does not use, and the **Ask me** switches show the skip boxes that `skipFlags` and `engineSwitched` read and write. |
+
+## src/panel/ui/info.js
+
+Help text behind an info button (#318): a popover that opens on hover, keyboard focus and a tap. The text stays in the DOM, so `aria-describedby` still reads it.
+
+| Name | Purpose |
+| --- | --- |
+| `enhance` | Moves each help text into the popover of its label, heading or field. A tip's ids come from the help text's id (else its anchor's id or `for`), so they are the same at each paint. A mutation observer calls it too; `paint` calls it before it gives the focus back (#319). |
+| `openTip` | The tip open inside a root (its id and whether a tap pinned it), read by `paint` before it redraws the page. |
+| `reopenTip` | Opens that tip again after the redraw, pinned as it was. |
 
 ## src/panel/ui/budget.js
 
@@ -2035,9 +2045,10 @@ Settings as short sections (ui-review S6, P3). No DOM access: the tests import i
 | Name | Purpose |
 | --- | --- |
 | `SECTIONS`, `sectionOf` | The section pages in list order, each with its title, one-line intro and the handbook heading of its **Learn more**; and the section an address names, or `home` (the list) for none or an unknown name. |
-| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with **Health** (`#system`) and **Tools** (`#tools`) under it. |
+| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with the tools under **Tools**. |
 | `sectionHeads` | Each section page's head: **← Settings**, the title (it gets the focus after a route change) and the intro with **Learn more**. |
 | `learnMore` | A link to a handbook heading, opened beside the panel, named for a screen reader. |
+| `sectionNav`, `TOOLS` | The side list of a wide screen (#318): every section's title with its icon and a dot while it is not saved, then the tools (Logs, Improve, System, Docs). The section or tool on screen is `aria-current`. Hidden on a phone. `TOOLS`: the tool rows, each with its screen id. |
 
 ## src/panel/ui/screens.js
 
@@ -2045,7 +2056,7 @@ Settings as short sections (ui-review S6, P3). No DOM access: the tests import i
 | --- | --- |
 | `confirm` | The sheet that asks before an action. A note typed in the thread fills its reason (Reject, Deny) or its result (Go on); `scope` starts the park sheet on that grant scope. |
 | `jobsScreen` | The Jobs tab: one pane on a phone (the thread list, or one thread), the list beside the thread from 768 px. |
-| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs (Tools is `toolsScreen` in `inbox.js`), and the list of all screens. |
+| `boardScreen`, `logsScreen`, `logEntry`, `improveScreen`, `systemScreen`, `SCREENS` | The other tabs, and the list of all screens. Logs, Improve and System open inside Settings, beside its side list (#318). |
 
 ## src/panel/ui/app.js
 
@@ -2053,7 +2064,7 @@ The panel page: drawing, the address, events and live updates.
 
 | Name | Purpose |
 | --- | --- |
-| `render`, `showWaiting` | Draws the current tab and the count of jobs that wait. `markTab` is in `core.js` (it marks the nav again when the window crosses `RAIL`). |
+| `render`, `showWaiting` | Draws the current tab and the count of jobs that wait. `markTab` is in `core.js`. |
 | `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
 | `showRoute`, `go` | The address names the screen. |
 | `followRun` | Polls a run and shows its output. |

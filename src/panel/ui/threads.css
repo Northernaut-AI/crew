@@ -157,7 +157,6 @@ html:has(#view .thread) { scroll-padding: 10rem 0 8rem; }
 @media (min-width: 768px) {
 	html:has(#view .thread) { scroll-padding: 14rem 0 8rem; }
 	.split { grid-template-columns: min(var(--list-col), 42%) minmax(0, 1fr); }
-	.split-list .composer { bottom: -0.25rem; margin: 1rem 0 0; padding: 0.6rem 0.25rem 0.5rem; }
 	.split .th-back { display: none; }
 	.split .thread-head { margin: 0; padding-left: 0.9rem; border: 1px solid var(--line); border-radius: var(--radius); }
 	.split .note-bar { bottom: calc(var(--bar) + env(safe-area-inset-bottom)); margin: 0; padding: 0.5rem 0 0.75rem; }

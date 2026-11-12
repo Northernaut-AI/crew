@@ -5,12 +5,14 @@ import { boardScreen } from "/board.js";
 import { benchSection } from "/bench.js";
 import { capCopy } from "/budget.js";
 import { canRaiseCap, improvable, confirmCopy, esc, filterLog, formatElapsed, MAX_COST_CAP_USD, relTime, routeFor } from "/render.js";
-import { autoSelect, toolsScreen } from "/inbox.js";
+import { autoSelect } from "/inbox.js";
 import { chatScreen } from "/chat.js";
+import { composerHtml } from "/composer.js";
 import { jobList } from "/jobs.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { api, chip, isSplit, sheet, short, state, time } from "/core.js";
 import { settingsScreen } from "/settings.js";
+import { sectionNav, TOOLS } from "/settings-sections.js";
 import { STEP_TONE, threadScreen } from "/thread-view.js";
 
 /** The confirm sheet of a button. `scope`: the park sheet starts on that grant scope (#180). A note typed in the thread goes in as the reason or the result. */
@@ -40,11 +42,17 @@ async function autoJob() {
 	return (state.autoJobId = autoSelect(jobs, report?.held, state.autoJobId));
 }
 
-/** One pane on a phone: the thread list, or one thread. On a wide screen the list stays beside the thread. */
+/** The right pane with no thread in it (#318): the composer, as the page's one question. */
+const newJobPane = () => `<section class="new-job" aria-labelledby="new-job-title"><h2 id="new-job-title">What should crew do?</h2>${composerHtml()}</section>`;
+
+/**
+ * One pane on a phone: the thread list, or one thread. On a wide screen the list stays beside the thread, or beside New job: after its
+ * button, while you type in it, or when nothing needs you.
+ */
 async function jobsScreen() {
 	if (!isSplit()) return state.jobId ? threadScreen(state.jobId) : jobList();
-	const shown = state.jobId ?? (await autoJob());
-	const [list, detail] = await Promise.all([jobList(), shown ? threadScreen(shown) : `<p class="empty">Nothing needs you. Choose a thread from the list.</p>`]);
+	const shown = state.jobId ?? (state.composing ? (state.autoJobId = null) : await autoJob());
+	const [list, detail] = await Promise.all([jobList(), shown ? threadScreen(shown) : newJobPane()]);
 	return `<div class="split"><div class="split-list" data-scroll="list" data-pane>${list}</div><div class="split-detail" data-pane>${detail}</div></div>`;
 }
 
@@ -122,6 +130,10 @@ async function systemScreen() {
 	</div>`;
 }
 
-const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: logsScreen, improve: improveScreen, system: systemScreen, settings: settingsScreen, tools: async () => toolsScreen(), chat: chatScreen };
+/** A tool opens inside Settings (#318): the side list stays beside it on a wide screen, and a phone gets the way back to the list. */
+const inSettings = (id, screen) => async () => `<div class="settings-page">${sectionNav(id)}<div class="tool-page"><a class="back-link" href="#settings">← Settings</a>
+	<h2 id="tool-head" tabindex="-1">${TOOLS.find((t) => t.id === id).title}</h2>${await screen()}</div></div>`;
+
+const SCREENS = { jobs: jobsScreen, board: boardScreen, logs: inSettings("logs", logsScreen), improve: inSettings("improve", improveScreen), system: inSettings("system", systemScreen), settings: settingsScreen, chat: chatScreen };
 
 export { confirm, SCREENS };
