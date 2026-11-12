@@ -386,3 +386,15 @@ describe("round 2 minors", () => {
 		assert.match(tier2BlockNote({ ...step, tier2Blocked: ["web/x.txt"] }) ?? "", /web\/x\.txt \(rule: tier2\)/);
 	});
 });
+
+describe("a compound command allowed part by part (northernaut-pi 8db78da, ADR 0008 phase 3a): the log's `parts` is a list", () => {
+	test("the line counts as one command of rule `parts`, in crew stats and in the panel's Outcomes card", () => {
+		const home = tempDir("crew-gl-parts-");
+		const parts = `${JSON.stringify({ tool_use_id: "t", tool: "bash", decision: "allow", rule: "parts", parts: ["cd", "readonly", "row:crew.allow.0"], command: "cd ./src && cat a.ts && docker context ls", tooLong: false, input: {} })}\n`;
+		writeLog(home, ID, logLine("allow", "readonly") + parts + parts);
+		assert.deepEqual(readGateLog(gateLogPath(home, ID)), { commands: 3, byRule: { readonly: { allow: 1, judgeAllow: 0, judgeAsk: 0, refuse: 0 }, parts: { allow: 2, judgeAllow: 0, judgeAsk: 0, refuse: 0 } } });
+		const m = outcomeMetrics([job(ID)], home, { now: new Date(NOW.getTime() + 60_000) });
+		assert.match(formatMetrics(m), /rule parts: 2 allowed, 0 judged \(0 asked\), 0 refused, park rate 0%/);
+		assert.ok(outcomeRows(m.all).some(([name, value]) => name === "· rule parts" && /^2 allowed/.test(value)));
+	});
+});
