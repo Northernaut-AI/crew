@@ -69,9 +69,13 @@ export function enhance() {
 const popOf = (btn) => document.getElementById(btn.getAttribute("aria-controls"));
 const openPops = () => [...document.querySelectorAll(".info-pop:popover-open")];
 
-/** The tip open in `root`, for paint to open again after it redraws the page (#319). */
+/**
+ * The tip open in `root`, for paint to open again after it redraws the page (#319). Only one a tap pinned or the keyboard focus is in: a
+ * tip open by hover closes when the pointer leaves, and its timer closes the old element, not the redrawn one.
+ */
 export function openTip(root) {
-	const pop = openPops().find((p) => root.contains(p));
+	const focused = document.activeElement?.matches(":focus-visible") ? document.activeElement : null;
+	const pop = openPops().find((p) => root.contains(p) && (p.dataset.pinned === "1" || p.parentElement.contains(focused)));
 	return pop ? { id: pop.id, pinned: pop.dataset.pinned === "1" } : null;
 }
 export function reopenTip(tip) {

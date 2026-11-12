@@ -67,7 +67,6 @@ h1, h2, h3 { letter-spacing: -0.012em; }
 .switch::before { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
 .switch:checked { background: var(--active); }
 .switch:checked::before { background: var(--surface); } /* white on the dark theme's light blue is 2:1 */
-.switch:checked::before { background: #fff; }
 .sheet { background: var(--surface); box-shadow: var(--shadow-lg); }
 .sheet::backdrop { background: rgb(9 11 15 / 0.5); backdrop-filter: blur(3px); }
 .sheet-foot { background: var(--surface); }

@@ -49,12 +49,11 @@ function paint(html) {
 	else if (mine >= 0 && mineOld.length === mineFresh.length) {
 		mineOld.forEach((o, i) => o.replaceWith(mineFresh[i]));
 		panes.forEach((p, i) => i !== mine && p.replaceChildren(...freshPanes[i].childNodes));
-	} else {
-		view.replaceChildren(next.content);
-		enhance(); // the info buttons exist before the focus goes back to one (#319)
-		if (key) (view.querySelector(key) ?? viewHeading())?.focus({ preventScroll: true });
-	}
-	reopenTip(tip);
+	} else view.replaceChildren(next.content);
+	enhance(); // the info buttons exist before the focus goes back to one (#319)
+	reopenTip(tip); // and the tip is open again: a link in it can take the focus back
+	// A control you type in kept its element; after a full redraw the focus goes back by key.
+	if (key && !view.contains(document.activeElement)) (view.querySelector(key) ?? viewHeading())?.focus({ preventScroll: true });
 	for (const [name, top, left] of scrolled) {
 		const el = view.querySelector(`[data-scroll="${name}"]`);
 		if (el) el.scrollTo(left, top);

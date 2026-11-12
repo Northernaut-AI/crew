@@ -620,7 +620,7 @@ describe("panel UI files", () => {
 	test("a refresh keeps what you are doing: filters keep focus, and an unchanged page is not rebuilt", () => {
 		const js = uiCode();
 		assert.match(js, /html === painted/);
-		assert.match(ui("app.js"), /if \(key\) \(view\.querySelector\(key\) \?\? viewHeading\(\)\)\?\.focus\(\{ preventScroll: true \}\);/, "a control that is gone after the refresh (a card that left Needs you) hands the focus to the heading, not to the body");
+		assert.match(ui("app.js"), /if \(key && !view\.contains\(document\.activeElement\)\) \(view\.querySelector\(key\) \?\? viewHeading\(\)\)\?\.focus\(\{ preventScroll: true \}\);/, "a control that is gone after the refresh (a card that left Needs you) hands the focus to the heading, not to the body");
 		assert.match(ui("core.js"), /const h = view\.querySelector\("h2, h1"\);\n\th\?\.setAttribute\("tabindex", "-1"\);/);
 		assert.match(ui("core.js"), /\?\.close\(\);\n[^\n]*\n\tif \(document\.activeElement === document\.body\) viewHeading\(\)\?\.focus\(\{ preventScroll: true \}\);/, "also when a sheet closes after its card is gone");
 		assert.match(ui("jobs.js"), /<h2 class="group-title" id="g-\$\{g\.key\}" tabindex="-1">/, "a heading the refresh draws again can take the focus back");

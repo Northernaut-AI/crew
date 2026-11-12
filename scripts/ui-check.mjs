@@ -223,6 +223,27 @@ try {
 				const save = await page.locator("[data-save-settings]").boundingBox();
 				if (!save || save.y < 0 || save.y + save.height > height) throw new Error("Save changes is not on screen");
 			});
+			// #319: the keyboard opens a tip with Enter and with Space, Escape closes it, and the focus stays on the button. An on switch's knob
+			// is not white in dark, where white on the light blue is 2:1.
+			await visit("info-button-keyboard", async () => {
+				await go("settings/approvals");
+				const btn = page.locator(".setting", { has: page.locator("#s-skip-plan") }).locator(".info-btn");
+				const help = page.locator("#s-skip-plan-off");
+				for (const key of ["Enter", "Space"]) {
+					await btn.focus();
+					await page.keyboard.press(key);
+					await help.waitFor({ timeout: 5000 });
+					await page.keyboard.press("Escape");
+					await help.waitFor({ state: "hidden", timeout: 5000 });
+					if (!(await btn.evaluate((b) => b === document.activeElement))) throw new Error(`after ${key} and Escape the focus is not on the info button`);
+				}
+				const knob = await page.evaluate(() => {
+					const on = document.querySelector(".switch:checked");
+					return on && getComputedStyle(on, "::before").backgroundColor;
+				});
+				if (!knob) throw new Error("no switch is on to check its knob");
+				if (scheme === "dark" && knob === "rgb(255, 255, 255)") throw new Error("an on switch's knob is white in dark");
+			});
 			// #319: on a wide screen Settings never shows its list page beside the side list: not for a section it does not know, and not
 			// after the window is made wide on the list.
 			if (size === "pc") {
@@ -736,6 +757,20 @@ try {
 					await page.locator(".th-meta", { hasText: "$1.23" }).waitFor({ timeout: 10_000 });
 					if (!(await page.evaluate(() => document.activeElement?.matches(".note-bar .info-btn") ?? false))) throw new Error("the refresh took the focus from the info button");
 					if (!(await page.locator("#note-help").isVisible())) throw new Error("the refresh closed the info text");
+					// A tip open by hover is not opened again by a refresh after the pointer left it.
+					if (size === "pc") {
+						await page.keyboard.press("Escape");
+						await page.evaluate(() => document.activeElement?.blur()); // a hover tip only: a tip the keyboard focus is in opens again, by design
+						await page.mouse.move(5, 5); // off the button first: a hover from where the click left the pointer fires nothing
+						await page.locator(".note-bar .info-btn").hover();
+						await page.locator("#note-help").waitFor({ timeout: 5000 });
+						await page.mouse.move(5, 5);
+						writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), costTotal: 2.34 }));
+						await page.evaluate(() => window.dispatchEvent(new Event("crew:render")));
+						await page.locator(".th-meta", { hasText: "$2.34" }).waitFor({ timeout: 10_000 });
+						await page.waitForTimeout(400); // past the 250 ms close timer
+						if (await page.locator("#note-help").isVisible()) throw new Error("a refresh opened a hover tip again after the pointer left");
+					}
 				} finally {
 					writeFileSync(file, saved);
 				}
