@@ -80,6 +80,13 @@ describe("#299 M4: a prefix is checked with the space after it", () => {
 	test("a prefix that is fine either way is still saved", async () => {
 		assert.deepEqual(await problems(["flutter test *", "docker context ls"]), []);
 	});
+
+	test("#299, the last Minor of the #294 review: a start on a program that runs a repo script or a config-chosen program is refused; the exact command is saved", async () => {
+		for (const e of ["npm run *", "pnpm run *", "yarn run *", "npm test *", "npm  run build *", "uv run *", "go run *", "cargo run *", "java *", "java -jar x.jar *", "busybox sh *", "pwsh *", "git *"]) {
+			assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* on a program that runs a repo script or a program an option names/, e);
+		}
+		assert.deepEqual(await problems(["npm test", "npm run build", "go run ./cmd/x", "java -version", "git log *", "git status", "cargo test *", "gitk *", "javac *"]), [], "exact commands, and starts that name no such program (a longer word is another program)");
+	});
 });
 
 describe("#299: approvals list on an issue or fix job says it is ignored", () => {
