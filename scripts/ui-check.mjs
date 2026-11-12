@@ -272,15 +272,18 @@ try {
 			});
 			// #278, #273: the Rules page lists the gate's rules locked, warns when the list mode is chosen, and refuses a bad allowed command with its reason.
 			await visit("settings-rules", async () => {
-				await go("settings/rules");
+				// #323: Who is asked lives on Approvals and merge; the gate's rows and the allowed commands stay on Rules.
+				await go("settings/approvals");
 				await page.locator("#s-approvals").waitFor({ timeout: 5000 });
-				await page.locator("details.more summary", { hasText: "Gate, locked" }).click();
-				const locked = await page.locator('[data-rule^="dangerous:"]').first().innerText();
-				if (!locked.includes("Locked")) throw new Error(`a gate row is not shown locked: ${locked}`);
 				if (!(await page.locator("#s-approvals-warn").isHidden())) throw new Error("the list-mode warning shows with Ask me as usual");
 				await page.selectOption("#s-approvals", "list");
 				await page.locator("#s-approvals-warn").waitFor({ state: "visible", timeout: 5000 });
 				await page.selectOption("#s-approvals", "ask");
+				await go("settings/rules");
+				await page.locator("#s-allowed").waitFor({ timeout: 5000 });
+				await page.locator("details.more summary", { hasText: "Gate, locked" }).click();
+				const locked = await page.locator('[data-rule^="dangerous:"]').first().innerText();
+				if (!locked.includes("Locked")) throw new Error(`a gate row is not shown locked: ${locked}`);
 				await page.fill("#s-allowed", "echo $HOME");
 				refusedSave = true;
 				await page.click("[data-save-settings]");
