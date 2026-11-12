@@ -18,10 +18,34 @@ export async function saveChecked(home: string, before: CrewSettings, body: Reco
 		if (problems.length) throw new Error(`allowedCommands: ${problems.join("; ")}`);
 	}
 	if (["commandRows", "outsideRows", "turnedOff"].some((k) => body[k] !== undefined)) {
-		const scoped = ownerRulesFor(settings, typeof body.repo === "string" ? repoEntry(settings, body.repo) : undefined);
-		const why = await rowsProblem(scoped); // the gate's own parser, so crew and the gate never disagree
+		const why = await scopesProblem(settings, typeof body.repo === "string" ? body.repo : undefined);
 		if (why) throw new Error(`command rows: ${why}`);
 	}
 	saveSettings(home, settings);
 	return settings;
+}
+
+/**
+ * The rows of every scope a save changes, as a step gets them (#313): a folder's save its merged set (All folders and the folder, so the gate's limits count both);
+ * an All folders save the global set and then every folder's merged set, since each of them changed. The gate's own parser reads each, so crew and the gate never disagree.
+ */
+async function scopesProblem(settings: CrewSettings, repo: string | undefined): Promise<string | undefined> {
+	for (const folder of repo === undefined ? [undefined, ...Object.keys(settings.repos ?? {})] : [repo]) {
+		const why = await rowsProblem(ownerRulesFor(settings, folder === undefined ? undefined : repoEntry(settings, folder)));
+		if (why) return folder === undefined ? why : `${why} (the rows of all folders and of ${folder} count together)`;
+	}
+	return undefined;
+}
+
+/**
+ * What a save's rows replace, in words, for the answer of POST /api/settings (#313): a folder's row with the id of an All folders row takes its place in that folder.
+ * Nothing when the save sent no rows.
+ */
+export function replacedNotes(settings: CrewSettings, body: Record<string, unknown>): string[] {
+	if (body.commandRows === undefined && body.outsideRows === undefined) return [];
+	const own = typeof body.repo === "string" ? [[body.repo, repoEntry(settings, body.repo)] as const] : Object.entries(settings.repos ?? {});
+	return own.flatMap(([folder, entry]) => (["commandRows", "outsideRows"] as const).flatMap((key) => {
+		const ids = (entry?.[key] ?? []).map((r) => r.id).filter((id) => (settings[key] ?? []).some((g) => g.id === id));
+		return ids.length ? [`In ${folder}, the folder's own ${ids.map((id) => JSON.stringify(id)).join(", ")} of ${key} ${ids.length === 1 ? "replaces the All folders row" : "replace the All folders rows"} with the same id.`] : [];
+	}));
 }

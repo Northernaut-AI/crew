@@ -70,7 +70,8 @@ async function runBudgeted(engine: Engine, store: Store, job: Job, step: Step, r
 	} catch (e) {
 		// Phase 1's live check refused a Claude Code step: the job keeps no proof of the gate, also after a resume (ADR 0024), so the skips
 		// that only the proof turned on go too, and every later plan and push waits for a person (fix-INT1 ruling 2). The note says why.
-		if (e instanceof Error && LIVE_CHECK_FAILED.test(e.message)) {
+		// A Pi step refused for its markers (#309) is the same: crew could not see the gate, or the sandbox, that the step was to run under.
+		if (e instanceof Error && (LIVE_CHECK_FAILED.test(e.message) || (e as StepError).markerRefused)) {
 			job.gateUnseen = true;
 			if (dropProofSkips(job)) e.message = `${e.message}; ${PROOF_SKIPS_DROPPED}`;
 			save();

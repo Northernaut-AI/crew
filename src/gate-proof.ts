@@ -282,10 +282,11 @@ function personalGateRoots(env: NodeJS.ProcessEnv): string[] {
 /**
  * Pi's arguments for a sandboxed step's extensions (ADR 0008 decision 6): `--no-extensions` and an explicit `-e` for exactly crew's two,
  * the permission gate and sandbox-bash of the package Pi's personal settings name, so Pi's settings, packages and the checkout load nothing
- * else. Undefined when no such folder holds both files. The load marker (src/pi-markers.ts) then confirms the set.
+ * else. The folder must be the gate's own package (its `package.json` names `northernaut-pi`, #309): another package's files are never loaded as "the gate".
+ * Undefined when no such folder holds both files. The load marker (src/pi-markers.ts) then confirms the set.
  */
 export function sandboxExtensionArgs(env: NodeJS.ProcessEnv = process.env): string[] | undefined {
-	const root = personalGateRoots(env).find((r) => SANDBOX_FILES.every((f) => existsSync(join(r, f))));
+	const root = personalGateRoots(env).find((r) => packageName(r) === "northernaut-pi" && SANDBOX_FILES.every((f) => existsSync(join(r, f))));
 	return root === undefined ? undefined : ["--no-extensions", ...SANDBOX_FILES.flatMap((f) => ["-e", join(root, f)])];
 }
 

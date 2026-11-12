@@ -18,7 +18,7 @@ export const GATE_DANGEROUS: readonly GateRow[] = [
 	{ pattern: String.raw`/\bxargs\b.*\brm\b/i`, reason: "xargs rm deletes what it is given" },
 	{ pattern: String.raw`/\b(rmdir|del|rd)\s+\/s\b/i`, reason: "deletes a folder tree on Windows" },
 	{ pattern: String.raw`/\bRemove-Item\b/i`, reason: "PowerShell's delete" },
-	{ pattern: String.raw`/\bsudo\b/i`, reason: "runs as root" },
+	{ pattern: String.raw`/\b(sudo|doas)\b/i`, reason: "sudo or doas runs as another user" },
 	{ pattern: String.raw`/\b(chmod|chown)\b.*777/i`, reason: "opens file permissions to everyone" },
 	{ pattern: String.raw`/\bgit\s+push\b.*(--force|\s-f\b|--force-with-lease|--delete|\s:)/i`, reason: "a forced or deleting push rewrites or removes remote history" },
 	{ pattern: String.raw`/\bgit\s+push\b.*\b(main|master)\b/i`, reason: "a push to main or master" },

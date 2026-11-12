@@ -15,7 +15,8 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
-import { gateDecision, jevDecision, loadGateRules, needsJev, Refusals } from "./durable-gate.ts";
+import { gateVerdict, jevDecision, loadGateRules, loggedDecision, needsJev, Refusals } from "./durable-gate.ts";
+import { appendGateLine, prepareGateLog } from "../gate-log.ts";
 import { askJev, type JevAccess, jevAccess, withJevNote } from "./jev.ts";
 import { houseRulesBlock } from "../house-rules.ts";
 import { withoutSecrets } from "./secrets.ts";
@@ -92,6 +93,9 @@ export class DurableEngine implements Engine {
 
 		let toolCalls = 0;
 		const refusals = new Refusals();
+		// The job's gate log (#311): crew's own gate writes a line for each shell command. One line that could not be written, and the step's counts are unknown.
+		let logged = req.gateLog !== undefined && prepareGateLog(req.gateLog);
+		const counted = <T extends object>(v: T): T => (logged ? Object.assign(v, { gateLog: true as const }) : v);
 		const Crew = defineExtension({
 			name: "crew",
 			sections: [
@@ -106,11 +110,14 @@ export class DurableEngine implements Engine {
 						const args = call.arguments as { command?: unknown; path?: unknown; file_path?: unknown };
 						const command = typeof args.command === "string" ? args.command : undefined;
 						const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : undefined;
-						const decision = gateDecision({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, tier2Exclude: req.tier2Exclude, input: call.arguments, crewHome: this.home }, rules);
+						const verdict = gateVerdict({ tool: call.name, command, path, cwd: req.cwd, role: req.role, allowedCommands: req.allowedCommands, grantedCommands: req.grantedCommands, tier2Globs: req.tier2Globs, tier2Exclude: req.tier2Exclude, input: call.arguments, crewHome: this.home }, rules);
 						// The Pi gate's last rule, after every other (#205): Jev rates a command the rules leave unchecked.
-						const reason = "classify" in jev && needsJev(decision?.reason, command ?? "", rules, req.cwd) ? jevDecision(await askJev(jev.classify, command ?? ""), command ?? "") : decision?.reason;
+						const asked = "classify" in jev && needsJev(verdict.reason, command ?? "", rules, req.cwd);
+						const reason = asked ? jevDecision(await askJev(jev.classify, command ?? ""), command ?? "") : verdict.reason;
+						const said = loggedDecision(verdict, asked, reason);
+						if ((call.name === "bash" || call.name === "powershell") && !(req.gateLog && appendGateLine(req.gateLog, { tool: call.name, ...said, command: command ?? "" }))) logged = false;
 						if (!reason) return undefined;
-						refusals.add(call.name, reason, command?.trim());
+						refusals.add(call.name, reason, command?.trim(), false, undefined, { rule: said.rule }); // the rule of crew's own decision, never read from text that ends with the command (#311)
 						return { block: reason };
 					},
 				}),
@@ -151,7 +158,7 @@ export class DurableEngine implements Engine {
 			const pending = (await harness.inspect(ctx)).submissions.find((s) => s.conversationId === conv.id);
 			if (!pending && req.resume && !req.followUp) {
 				const answer = await lastAnswer(conv);
-				if (answer) return { text: answer, cost: await cost(harness, conv), toolCalls, ...refusals.result() };
+				if (answer) return counted({ text: answer, cost: await cost(harness, conv), toolCalls, ...refusals.result() });
 			}
 			const submission = pending ? (await harness.submission(pending.id, ctx))! : await conv.submit({ type: "input", content: req.prompt }, ctx);
 			harness.resume();
@@ -175,7 +182,9 @@ export class DurableEngine implements Engine {
 			}
 			const text = textOf(message.content);
 			if (!text.trim()) throw new Error("durable run's final message has no text");
-			return withJevNote({ text, cost: Math.max(0, (await cost(harness, conv)) - costBefore), toolCalls, ...refusals.result() }, "durable engine", unavailable);
+			return counted(withJevNote({ text, cost: Math.max(0, (await cost(harness, conv)) - costBefore), toolCalls, ...refusals.result() }, "durable engine", unavailable));
+		} catch (e) {
+			throw e instanceof Error ? counted(e) : e; // a failed step's commands are in the log too
 		} finally {
 			clearTimeout(timer);
 			this.open.delete(harness);

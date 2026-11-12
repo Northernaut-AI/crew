@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
@@ -214,7 +214,7 @@ describe("crew against real Pi", () => {
 		const s: Step = { role: "worker", round: 1, sessionId: `${job.id}-worker-r1`, model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
 		const rules = await commandRulesFor(job, home);
 		assert.ok(rules, "the rows were built, and the installed gate's parser read them");
-		const req = stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home, undefined, rules);
+		const req = stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home, () => false, rules); // a reader, as the flow gives one: with none no exact entry is sent (#309)
 		assert.equal(req.commandRules, rules.json);
 		const result = await new PiEngine(pi).runStep(req);
 		assert.equal(result.text, "done", "the gate echoed every count crew sent, so the step ran");
@@ -225,13 +225,33 @@ describe("crew against real Pi", () => {
 		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule]), [["touch blocked.txt", "refuse", "row:no-blocked"], ["touch fine.txt", "allow", "grant"]]);
 	});
 
+	// Windows: the temp folder lies inside the home folder there, where the gate's parser refuses every allow row before a step starts.
+	test("an outside allow row that is dead at the real gate is in its marker's rowsIgnored, not in outside: crew adds them up and the step runs (northernaut-pi 8db78da)", { skip: process.platform === "win32" ? "an allow row under the home folder is refused at the parser" : false }, async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "ls" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const [home, repo, shared, dead] = [join(dir, "home"), join(dir, "repo"), join(dir, "shared"), join(dir, "into-agent")];
+		for (const d of [home, repo, shared]) mkdirSync(d);
+		symlinkSync(agentDir, dead, "junction"); // Pi's agent folder is protected: an allow row that leads into it is dead at the gate
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ outsideRows: [{ id: "dead", path: dead, do: "allow" }, { id: "live", path: shared, do: "allow" }] }));
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const s: Step = { role: "worker", round: 1, sessionId: `${job.id}-worker-r1`, model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
+		const rules = await commandRulesFor(job, home);
+		assert.equal((JSON.parse(rules?.json ?? "{}") as { outside?: unknown[] }).outside?.length, 2, "crew sent both rows");
+		const result = await new PiEngine(pi).runStep(stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home, () => false, rules));
+		assert.equal(result.text, "done", "outside 1 plus rowsIgnored 1 is the 2 crew sent: the step ran");
+	});
+
 	test("a step that sent the owner's rows parks when the gate does not echo them: no gate marker at all, or a gate that reads none (ADR 0008 phase 2b)", async (t) => {
 		const pi = piCommand();
 		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
 		const value = JSON.stringify({ v: 1, list: 0, run: 0, rows: [{ id: "r", do: "block", cmd: "touch x.txt" }] });
 		const script = { worker: [{ tool: "bash", args: { command: "touch x.txt" } }, { text: "done" }] };
 		const none = setup(t, script);
-		await assert.rejects(new PiEngine(pi).runStep(step(none.dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], commandRules: value })), /the installed gate does not report CREW_COMMAND_RULES \(crew sent 1 row; it sent no gate marker before the first tool call\)/);
+		await assert.rejects(new PiEngine(pi).runStep(step(none.dir, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"], commandRules: value })), /the installed gate does not report CREW_COMMAND_RULES \(crew sent 1 row; it sent no gate marker before the first assistant message\)/);
 		assert.ok(!existsSync(join(none.dir, "x.txt")), "the tool did not run");
 		const fake = setup(t, script);
 		const marker = { v: 1, version: "0.0.0", schema: 3, rules: "absent", why: null, list: null, run: null, rows: null, outside: null, off: null, offIgnored: [], vars: {} };

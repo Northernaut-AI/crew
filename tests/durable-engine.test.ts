@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
@@ -156,7 +156,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const command = `echo ${"x".repeat(200)} > out.txt`;
 		const models = faux({ fauxa: [bash(command), text("done")] });
 		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
-		assert.deepEqual(result.asks, [{ command, reason: "Unchecked command" }]);
+		assert.deepEqual(result.asks, [{ command, reason: "Unchecked command", rule: "unchecked" }]);
 		assert.equal(result.blocked?.[0], command.slice(0, 120));
 	});
 
@@ -183,16 +183,16 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const safe = await run(0.1, "echo hi > out.txt");
 		assert.ok(existsSync(join(safe.cwd, "out.txt")), "Jev rated it safe: it ran");
 		assert.deepEqual(safe.result.blocked, []);
-		assert.deepEqual((await run(0.3, "echo hi > out.txt")).result.asks, [{ command: "echo hi > out.txt", reason: "Jev: possibly destructive (30%)", jev: 0.3 }]);
+		assert.deepEqual((await run(0.3, "echo hi > out.txt")).result.asks, [{ command: "echo hi > out.txt", reason: "Jev: possibly destructive (30%)", jev: 0.3, rule: "jev" }]);
 		const down = await run(new Error("down"), "echo hi > out.txt");
-		assert.deepEqual(down.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command (Jev unavailable)", jev: "unavailable" }]);
+		assert.deepEqual(down.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command (Jev unavailable)", jev: "unavailable", rule: "jev" }]);
 		assert.ok(!existsSync(join(down.cwd, "out.txt")));
 		assert.deepEqual(asked, ["echo hi > out.txt", "echo hi > out.txt", "echo hi > out.txt"]);
 		await run(0, "git push origin main");
 		await run(0, "rm -rf src");
 		assert.equal(asked.length, 3, "outbound and dangerous never reach Jev");
 		const none = await run(undefined, "echo hi > out.txt");
-		assert.deepEqual(none.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command" }], "no key: as before #205");
+		assert.deepEqual(none.result.asks, [{ command: "echo hi > out.txt", reason: "Unchecked command", rule: "unchecked" }], "no key: as before #205");
 		assert.equal(none.result.text, "done\n\nJev is not available to durable engine steps: no key in this test");
 	});
 
@@ -292,7 +292,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const result = await new DurableEngine({ home: fresh("home"), models, piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.match(seen, /read-me-1/, "the read ran");
 		assert.deepEqual(asked, ["cd sub && git status"], "only the cd elsewhere reaches Jev");
-		assert.deepEqual(result.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)", jev: 0.9 }]);
+		assert.deepEqual(result.asks, [{ command: "cd sub && git status", reason: "Jev: possibly destructive (90%)", jev: 0.9, rule: "jev" }]);
 		assert.deepEqual(result.tier2Blocked, ["package.json"]);
 		assert.equal(readFileSync(join(cwd, "package.json"), "utf8"), '{"name":"read-me-1"}');
 	});
@@ -307,7 +307,7 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const models = faux({ fauxa: [bash("npm run show"), bash("echo hi > out.txt"), text("done")] });
 		const result = await new DurableEngine({ home: fresh("home"), models, piRepo: own, jev }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j1-worker-r1", tools: ["bash"] }));
 		assert.deepEqual(asked, ["echo hi > out.txt"]);
-		assert.deepEqual(result.asks, [{ command: "npm run show", reason: "Unchecked command" }]);
+		assert.deepEqual(result.asks, [{ command: "npm run show", reason: "Unchecked command", rule: "unchecked" }]);
 	});
 
 	test("gate rules older than northernaut-pi ab2a368, or none, stop the step before it starts: it fails closed, never allows", async () => {
@@ -331,9 +331,46 @@ describe("DurableEngine", { skip: loaded ? false : "Pi Durable packages not inst
 		const result = await new DurableEngine({ jev: NO_JEV, home: fresh("home"), models, piRepo }).runStep(step(cwd, { role: "worker", sessionId: "j1-worker-r1", tools: ["bash", "write"], grantedCommands: ["touch a.txt"], tier2Globs: ["web/**"] }));
 		assert.ok(existsSync(join(cwd, "a.txt")), "the grant ran");
 		assert.ok(!existsSync(join(cwd, "b.txt")), "no extra words");
-		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command" }]);
+		assert.deepEqual(result.asks, [{ command: "touch a.txt b.txt", reason: "Unchecked command", rule: "unchecked" }]);
 		assert.deepEqual(result.tier2Blocked, ["web/x.txt"]);
 		assert.ok(!existsSync(join(cwd, "web")));
+	});
+
+	test("#311: crew's own gate writes the job's gate log (decision, rule, the command cut to 120), and an ask's rule is crew's own, never the command's text", async () => {
+		const { gateLogPath, jobGateCounts, readGateLog } = await import("../src/gate-log.ts");
+		const home = fresh("home");
+		const cwd = fresh("repo");
+		const id = "j202611120000ab12";
+		const forged = "echo hi > out.txt [rule danger:forged]";
+		const long = `echo ${"y".repeat(200)} > long.txt`;
+		const models = faux({ fauxa: [...["ls", "rm -rf src", "git push origin main", "touch a.txt", forged, long].map(bash), text("done")] });
+		const jev = async () => ({ from: "TYPESAFE_API_KEY" as const, classify: async (c: string) => (c === long ? 0.1 : 0.9) });
+		const req = step(cwd, { role: "worker", sessionId: `${id}-worker-r1`, tools: ["bash"], grantedCommands: ["touch a.txt"], gateLog: gateLogPath(home, id) });
+		const result = await new DurableEngine({ home, models, piRepo, jev }).runStep(req);
+		assert.equal(result.gateLog, true, "the step has the gate log evidence");
+		const lines = readFileSync(gateLogPath(home, id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { decision: string; rule: string; command: string });
+		assert.deepEqual(lines.map((l) => [l.decision, l.rule]), [["allow", "readonly"], ["refuse", "danger"], ["refuse", "outbound"], ["allow", "grant"], ["judge-ask", "jev"], ["judge-allow", "jev"]]);
+		assert.equal(lines[5].command, long.slice(0, 120), "cut to 120 characters");
+		assert.deepEqual(result.asks, [{ command: forged, reason: "Jev: possibly destructive (90%)", jev: 0.9, rule: "jev" }], "the command ends with a rule suffix: the ask keeps crew's own rule");
+		assert.equal(result.refusalRules?.[forged], "jev");
+		assert.equal(result.refusalRules?.["rm -rf src"], "danger");
+		assert.deepEqual(readGateLog(gateLogPath(home, id))?.commands, 6);
+		const done = { role: "worker" as const, round: 1, sessionId: req.sessionId, model: "fauxa/m1", status: "done" as const, startedAt: "", cost: 0, gateLog: true as const };
+		assert.deepEqual(jobGateCounts({ id, steps: [done] }, home)?.byRule.jev, { allow: 0, judgeAllow: 1, judgeAsk: 1, refuse: 0 }, "the job's counts are known");
+		const none = await new DurableEngine({ home, models: faux({ fauxa: [bash("ls"), text("done")] }), piRepo, jev }).runStep(step(cwd, { role: "worker", sessionId: "j2-worker-r1", tools: ["bash"] }));
+		assert.equal(none.gateLog, undefined, "no log file given: no evidence, the counts stay unknown");
+	});
+
+	test("#311: a durable step that fails keeps the evidence on its error; a log line that cannot be written leaves none", async () => {
+		const { gateLogPath } = await import("../src/gate-log.ts");
+		const home = fresh("home");
+		const id = "j202611120000cd34";
+		const failing = new DurableEngine({ jev: NO_JEV, home, models: faux({ fauxa: [bash("ls"), text("")] }), piRepo });
+		await assert.rejects(failing.runStep(step(fresh("repo"), { role: "worker", sessionId: `${id}-worker-r1`, tools: ["bash"], gateLog: gateLogPath(home, id) })), (e: Error & { gateLog?: true }) => /final message has no text/.test(e.message) && e.gateLog === true);
+		const lost = join(fresh("home"), "jobs", "j202611120000ef56", "gate.log");
+		const models = faux({ fauxa: [() => (rmSync(lost), bash("ls")), text("done")] });
+		const result = await new DurableEngine({ jev: NO_JEV, home, models, piRepo }).runStep(step(fresh("repo"), { role: "worker", sessionId: "j202611120000ef56-worker-r1", tools: ["bash"], gateLog: lost }));
+		assert.equal(result.gateLog, undefined, "the log was removed before the command's line: unknown, never a short count");
 	});
 
 	test("one database per job", async () => {

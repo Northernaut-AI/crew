@@ -1,5 +1,5 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit c189c06 (#100: one order function, rule ids in refusal notes, GATE_ROWS, CREW_GATE_LOG; #102: the owner's
-// command rules CREW_COMMAND_RULES v1, GATE_RULES_SCHEMA 3; on top of #96 glob option not read-only, #98 git grep pathspecs, `**/.gitattributes` in Tier 2, shellDrivePath, #99 GATE_RULES_SCHEMA, #94 jq read-only),
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 8db78da (#103: folder writers above a Tier 2 path are Tier 2 writes; #104: compound commands judged part by part behind `list: 1`;
+// #105: `doas` in DANGEROUS, a row `cmd` with `\` or an empty word is unreadable, the marker's `rowsIgnored`; on top of #100 rule ids, GATE_ROWS, CREW_GATE_LOG and #102 CREW_COMMAND_RULES v1, GATE_RULES_SCHEMA 3),
 // CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
 // Verbatim apart from these four header lines.
 /**
@@ -10,7 +10,7 @@
 import { type Dirent, readFileSync, statSync, closeSync, constants, existsSync, fstatSync, globSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, posix, relative, resolve, sep, win32 } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DANGEROUS: RegExp[] = [
@@ -20,7 +20,7 @@ export const DANGEROUS: RegExp[] = [
 	/\bxargs\b.*\brm\b/i,
 	/\b(rmdir|del|rd)\s+\/s\b/i,
 	/\bRemove-Item\b/i,
-	/\bsudo\b/i,
+	/\b(sudo|doas)\b/i,
 	/\b(chmod|chown)\b.*777/i,
 	/\bgit\s+push\b.*(--force|\s-f\b|--force-with-lease|--delete|\s:)/i,
 	/\bgit\s+push\b.*\b(main|master)\b/i,
@@ -53,8 +53,16 @@ const abbreviatesRunsProgram = (command: string) =>
 const READ_ONLY =
 	/^\s*(ls|dir|pwd|cat|type|head|tail|od|hexdump|xxd|sort|jq|echo|printf|which|where|grep|rg|wc|git\s+(status|log|diff|show|branch|remote|rev-parse|ls-files)|node\s+--version|npm\s+(ls|--version)|bun\s+--version|pi\s+(--version|list))(\s|$)/;
 
+/** The command as typed, and as bash reads its words (quotes and `\` removed: `s''udo`, `su""do`, `su\do`), one part per line, so a split name still matches (#101); the same for each script it runs (`bash -c "s''udo ls"`). */
+const dangerForms = (command: string) => {
+	const texts: string[] = [];
+	withNested(shellSegments(command, false), 0, texts);
+	return [command, ...[command, ...texts].map((t) => shellSegments(t).map((w) => w.join(" ")).join("\n;\n"))];
+};
+
 export function isDangerous(command: string): boolean {
-	return DANGEROUS.some((p) => p.test(command));
+	const forms = dangerForms(command);
+	return DANGEROUS.some((p) => forms.some((f) => p.test(f)));
 }
 
 /** `git branch` and `git remote` are read-only only in their listing forms. */
@@ -1573,7 +1581,7 @@ function blankQuoted(command: string): string {
 }
 
 /** A command's parts at `&&`, `||`, `;` and `|` outside quotes; undefined for an empty part, `&`, `|&`, an open quote or other syntax. */
-function readOnlyParts(command: string): string[] | undefined {
+export function readOnlyParts(command: string): string[] | undefined {
 	const parts: string[] = [];
 	let cur = "";
 	let quote = "";
@@ -1961,17 +1969,25 @@ function piPath(raw: string): string {
 }
 
 /**
+ * A path without the spellings NTFS opens as the same file (#97): the trailing dots and spaces of each component (`.gitattributes.`, `.github /x`) and a stream suffix
+ * (`::$DATA`, `:$DATA`, `::$INDEX_ALLOCATION`, `:$I30:$INDEX_ALLOCATION`), with dots and spaces before or after it. `.` and `..` stay, and so does a component of dots and spaces only.
+ */
+export const withoutWindowsAliases = (p: string) => p.split(/([\\/])/).map((c) => c.replace(/[. ]+$/, "").replace(/(:[^:]*)?:\$\w+$/, "").replace(/[. ]+$/, "") || c).join("");
+
+/**
  * Paths to check for a tool's target: as given, and where it really points. Outside cwd counts as Tier 2. `rewrite` false: `raw` as a
  * shell reads it, with no `piPath` rewrite (a shell word, or a tool that reads the path as written, #69).
  */
 export function candidatePaths(cwd: string, raw: string, fsr = new RealPaths(), rewrite = true): { rel: string; outside: boolean; abs: string }[] {
 	const target = rewrite ? piPath(raw) : raw;
 	const abs = resolve(isAbsolute(target) ? target : join(cwd, target));
+	// On Windows also the path without the aliases NTFS opens as the same file (#97); `fsr.real` expands an 8.3 short name of anything that exists.
+	const forms = fsr.platform === "win32" ? [...new Set([abs, withoutWindowsAliases(abs)])] : [abs];
 	const root = fsr.real(resolve(cwd));
 	// Also as the kernel walks a `..` after a link: to the parent of the link's target (physicalTarget).
 	const walked = /(^|[\\/])\.\.([\\/]|$)/.test(target) ? [physicalTarget(cwd, target, fsr)] : [];
-	return [abs, fsr.real(abs), ...walked].map((p) => {
-		const base = p === abs ? resolve(cwd) : root;
+	return [...forms.flatMap((a) => [a, fsr.real(a)]), ...walked].map((p) => {
+		const base = forms.includes(p) ? resolve(cwd) : root;
 		const rel = relative(base, p).replace(/\\/g, "/");
 		return { rel, outside: rel.startsWith("../") || rel === ".." || isAbsolute(rel), abs: p };
 	});
@@ -2060,8 +2076,354 @@ export function tier2PathsInCommand(cwd: string, command: string, extraGlobs: Ti
 	};
 	return [...new Set(scannedForms(command).flatMap((c) => {
 		const form = harmlessDropped(c, bash);
-		return pathsInCommand(cwd, form, check, true, crew, fsr, notPathWords(form), TIER2_TEXT_OPTIONS);
+		return [...pathsInCommand(cwd, form, check, true, crew, fsr, notPathWords(form), TIER2_TEXT_OPTIONS), ...folderWriterHits(cwd, form, extraGlobs, fsr), ...(bash ? [] : powershellBuiltOperands(form)), ...gitIndirectHits(cwd, form, matcher, fsr), ...outputTargetHits(cwd, form, matcher, fsr)];
 	}))];
+}
+
+/** Programs that delete a folder whatever their options say (`rm` without `-r` fails on one): every operand is a folder to check (#101). */
+/**
+ * Every name of PowerShell's and cmd's remove, move, copy and rename commands, one table (#101 round 3), case-insensitive through `commandName`. The POSIX twins that share a name
+ * (`rm`, `mv`, `cp`, `rmdir`) are read with their own options below; the rest by `powershellParts`.
+ */
+const WRITER_ALIASES = {
+	remove: ["remove-item", "ri", "del", "erase", "rd", "rmdir", "rm"],
+	move: ["move-item", "mi", "move", "mv"],
+	copy: ["copy-item", "cpi", "copy", "cp"],
+	rename: ["rename-item", "rni", "ren"],
+};
+const FOLDER_DELETERS = new Set(WRITER_ALIASES.remove);
+const POWERSHELL_MOVERS = new Set([...WRITER_ALIASES.move, ...WRITER_ALIASES.rename].filter((n) => n !== "mv"));
+const POWERSHELL_COPIERS = new Set(WRITER_ALIASES.copy.filter((n) => n !== "cp"));
+/** Every program `folderWriterOperands` reads: one of them under `xargs` or `parallel`, or after a `|` with no path, takes its operands from input (#101 round 2). */
+const WRITER_NAMES = new Set([...Object.values(WRITER_ALIASES).flat(), "rsync"]);
+/** rsync options whose value is the next word, so a pattern is not taken for the destination. Common ones: an unlisted one may shift the destination (shortcut: upgrade when rsync is allowed unasked). */
+const RSYNC_VALUE_OPTS = new Set(["-e", "-f", "-T", "-B", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from", "--filter", "--files-from", "--rsync-path", "--backup-dir", "--partial-dir", "--log-file", "--port", "--bwlimit", "--max-size", "--min-size", "--timeout", "--compare-dest", "--copy-dest", "--link-dest", "--suffix", "--temp-dir", "--chmod", "--chown", "--info", "--debug", "--out-format", "--max-delete"]);
+const POWERSHELL_VALUE_OPTS = /^-(filter|include|exclude|stream|credential)$/i;
+
+/** The long options of cp and mv whose full name `folderWriterOperands` knows to leave the roles of the operands alone, or reads (`--recursive`, `--archive`, `--no-target-directory`, `--target-directory`, `--suffix`). */
+const COPY_LONG_OPTS = new Set(["--recursive", "--archive", "--no-target-directory", "--target-directory", "--suffix", "--force", "--interactive", "--verbose", "--update", "--preserve", "--no-preserve", "--no-clobber", "--dereference", "--no-dereference", "--backup", "--strip-trailing-slashes", "--one-file-system", "--reflink", "--sparse", "--attributes-only", "--debug"]);
+
+/** `-t` and `--target-directory` as GNU cp and mv read them: in a short cluster (`-ft x`, `-vtx`), as a long option or any abbreviation of 3 or more characters, with `=` or the next word (#101 round 2). `-S`/`--suffix` take a value too. */
+function targetOption(w: string, next: string | undefined): { value?: string; skip: boolean } {
+	if (w.startsWith("--")) {
+		const [n, ...v] = w.split("=");
+		if (n.length >= 3 && "--target-directory".startsWith(n)) return v.length ? { value: v.join("="), skip: false } : { value: next, skip: true };
+		return { skip: n === "--suffix" && !v.length };
+	}
+	for (let k = 1; k < w.length; k++) {
+		if (w[k] === "t") return w.length > k + 1 ? { value: w.slice(k + 1), skip: false } : { value: next, skip: true };
+		if (w[k] === "S") return { skip: w.length === k + 1 };
+	}
+	return { skip: false };
+}
+
+/** The path a copy puts `src` at inside folder `dest`: `dest/<last name of src>`, or `dest` itself for `merge` (`-T`, a source `x/` for rsync) and for a source that names no entry (`x/.`). */
+function childOf(dest: string, src: string, merge = false): string {
+	const base = src.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+	return merge || base === "" || base === "." || base === ".." ? dest : `${dest.replace(/[\\/]+$/, "")}/${base}`;
+}
+
+/** The parts of a PowerShell Move-Item, Rename-Item or Copy-Item call: `-Path`/`-LiteralPath` and `-Destination` (any abbreviation, `-Name:value`, in any position) and the words in order. */
+function powershellParts(args: string[]): { sources: string[]; dest?: string; recurse: boolean } {
+	const positional: string[] = [];
+	const named: Record<string, string[]> = {};
+	let recurse = false;
+	for (let i = 0; i < args.length; i++) {
+		const m = /^-([A-Za-z]+)(?::(.*))?$/.exec(args[i]);
+		if (!m) {
+			positional.push(args[i]);
+			continue;
+		}
+		const low = m[1].toLowerCase();
+		const known = ["destination", "literalpath", "newname", "path"].filter((n) => n.startsWith(low));
+		if (known.length === 1) (named[known[0]] ??= []).push(m[2] ?? args[++i] ?? "");
+		else if ("recurse".startsWith(low)) recurse = true;
+		else if (POWERSHELL_VALUE_OPTS.test(args[i]) && m[2] === undefined) i++;
+	}
+	const list = (v: string[] | undefined) => (v ?? []).flatMap((x) => x.split(","));
+	const given = [...list(named.path), ...list(named.literalpath)];
+	const dest = named.destination?.[0] ?? (given.length ? positional[0] : positional[1]);
+	const rest = given.length ? [] : named.destination || named.newname ? positional : positional.length > 1 ? positional.slice(0, -1) : positional;
+	return { sources: [...given, ...rest.flatMap((x) => x.split(","))], dest, recurse };
+}
+
+/** Whether a segment of `command` (`n` of `segments`) runs a folder writer on operands it reads from input, which the gate cannot see: under `xargs`, as `parallel`'s or `ForEach-Object`'s program, in `find -exec`, or a PowerShell deleter, mover or copier with no path after a `|` (#101 round 2). */
+function writerFedFromInput(words: string[], n: number): boolean {
+	const { index, wrappers } = walkWrappers(words);
+	const name = commandName(words[index] ?? "");
+	const cleans = (w: string[], k: number) => commandName(w[k] ?? "") === "git" && w[subcommand(w, k + 1, GIT_VALUE_OPTS)] === "clean";
+	const writes = (w: string[], k: number) => WRITER_NAMES.has(commandName(w[k] ?? "")) || cleans(w, k);
+	if (wrappers.includes("xargs")) return writes(words, index);
+	if (["parallel", "rush", "foreach-object", "foreach", "%"].includes(name)) return words.some((_, k) => k > index && writes(words, k));
+	if (name === "find") return words.some((w, k) => k > index && /^-(exec|execdir|ok|okdir)$/.test(w) && writes(words, k + 1));
+	return n > 0 && WRITER_NAMES.has(name) && name !== "rsync" && powershellParts(words.slice(index + 1)).sources.length === 0;
+}
+
+/**
+ * The folders one simple command deletes, moves, empties or overwrites (#101), as the words it names them with; undefined for any other command.
+ * `rm`, `rmdir`, `rd`, `del`, `Remove-Item`: every operand. `mv`, `Move-Item`, `Rename-Item`: what is moved (`mv`: all but the last operand, or all with `-t`). `cp -r`, `Copy-Item -Recurse` and
+ * `rsync --delete`: where each source lands in the destination (`dest/name`; `dest` itself for `cp -T`, `rsync src/` and a source `x/.`). `find <dir> -delete`: the start folders
+ * (`.` when none). `git clean` with `-d` or `-x`/`-X` (a dry run too): its pathspecs, the whole tree for none or for pathspec magic (`:/`, `:!x`), a global option that moves git (`-C`, `-c`, `--work-tree`, `--git-dir`) the whole tree.
+ * An operand list the command leaves empty names nothing.
+ */
+export function folderWriterOperands(words: string[]): string[] | undefined {
+	const ci = commandIndex(words);
+	const name = commandName(words[ci] ?? "");
+	const args = words.slice(ci + 1);
+	if (name === "find") {
+		if (!args.includes("-delete")) return undefined;
+		const starts: string[] = [];
+		for (let i = 0; i < args.length && !/^[-!,]/.test(args[i]); i++) starts.push(args[i]);
+		return starts.length ? starts : ["."];
+	}
+	if (POWERSHELL_MOVERS.has(name)) return powershellParts(args).sources;
+	if (POWERSHELL_COPIERS.has(name)) {
+		const { sources, dest, recurse } = powershellParts(args);
+		return recurse && dest !== undefined ? sources.map((x) => childOf(dest, x)) : [];
+	}
+	if (name === "git") return gitCleanOperands(words, ci);
+	const operands: string[] = [];
+	const options: string[] = [];
+	let target: string | undefined;
+	let past = false;
+	let unknownLong = false;
+	const winRemoval = ["rmdir", "rd", "del", "erase"].includes(name);
+	for (let i = 0; i < args.length; i++) {
+		const w = args[i];
+		if (!past && w === "--") past = true;
+		else if (past || !w.startsWith("-") || w === "-") {
+			if (!past && winRemoval && /^\/[A-Za-z?]$/.test(w)) options.push(w);
+			else operands.push(w);
+		} else {
+			options.push(w);
+			if (name === "cp" || name === "mv") {
+				if (w.startsWith("--") && !COPY_LONG_OPTS.has(w.split("=")[0])) unknownLong = true;
+				const t = targetOption(w, args[i + 1]);
+				if (t.value !== undefined) target = t.value;
+				if (t.skip) i++;
+			} else if ((name === "rsync" && RSYNC_VALUE_OPTS.has(w)) || ((name === "remove-item" || name === "ri") && POWERSHELL_VALUE_OPTS.test(w))) i++;
+		}
+	}
+	if (FOLDER_DELETERS.has(name)) return operands;
+	// An option of cp or mv whose full name this code does not know (an abbreviation too: `--no-t`, `--su`, `--rec`) may change which operand is the destination: every operand is a possible one, and each is checked as a folder (#101 round 3).
+	if ((name === "cp" || name === "mv") && unknownLong) return target !== undefined ? [...operands, target] : operands;
+	if (name === "mv") return target !== undefined ? operands : operands.length > 1 ? operands.slice(0, -1) : operands;
+	if (name === "cp") {
+		// Without `-r` no folder is copied, but a source the gate cannot read (`` cp `cat list` . ``) may be any file name: the destination folder is checked for what it holds.
+		if (!options.some((o) => /^-[A-Za-z]*[rRa]/.test(o) || o === "--recursive" || o === "--archive")) return operands.slice(0, target !== undefined ? undefined : -1).some((x) => /[$`]/.test(x)) ? [target ?? operands.slice(-1)[0]] : [];
+		const merge = options.some((o) => /^-[A-Za-z]*T/.test(o) || o === "--no-target-directory");
+		const dest = target ?? operands.slice(-1)[0];
+		const sources = target !== undefined ? operands : operands.slice(0, -1);
+		return dest === undefined ? [] : sources.map((x) => childOf(dest, x, merge));
+	}
+	// A host:path is another machine's folder (outbound is another rule); a drive letter is not a host. `-n` and `--dry-run` change nothing; an `n` after a letter that takes a value (`-Tnew`: `--temp-dir=new`) is that value.
+	if (name === "rsync") {
+		if (!options.some((o) => /^--del(ete(-(before|during|after|delay|excluded))?)?$/.test(o)) || options.some((o) => /^-[^-efTBM]*n/.test(o) || (o.length >= 5 && "--dry-run".startsWith(o)))) return [];
+		const dest = operands.slice(-1)[0];
+		if (dest === undefined || (!/^[A-Za-z]:[\\/]/.test(dest) && /^[^/\\]*:/.test(dest))) return [];
+		return operands.slice(0, -1).map((x) => childOf(dest, x, /(^|[\\/])\.?$/.test(x)));
+	}
+	return undefined;
+}
+
+/**
+ * The pathspecs of a `git clean` that can delete folders: `-d`, `-x` or `-X` in a short cluster, a dry run (`-n`, `--no-dry-run` after it) or not: the last `-n` decides, so the gate does not read it. `-f` is not needed (without it git
+ * only refuses, and `-c clean.requireForce=false` makes it delete). `-e`/`--exclude` (and `-e<v>`, `--exclude=<v>`) take their value, which is no pathspec. No pathspec, or magic (`:/`, `:(top)`, `:!x`),
+ * means the whole tree: `.`.
+ */
+function gitCleanOperands(words: string[], ci: number): string[] | undefined {
+	const si = subcommand(words, ci + 1, GIT_VALUE_OPTS);
+	if (words[si] !== "clean") return undefined;
+	const given = words.slice(si + 1);
+	const letters = new Set<string>();
+	const paths: string[] = [];
+	let ended = false;
+	for (let i = 0; i < given.length; i++) {
+		const w = given[i];
+		if (ended || !w.startsWith("-") || w === "-") paths.push(w);
+		else if (w === "--") ended = true;
+		else if (w.startsWith("--")) {
+			const n = w.split("=")[0];
+			if (n.length >= 3 && "--exclude".startsWith(n) && !w.includes("=")) i++;
+		} else {
+			for (let k = 1; k < w.length; k++) {
+				if (w[k] === "e") {
+					if (k === w.length - 1) i++;
+					break;
+				}
+				letters.add(w[k]);
+			}
+		}
+	}
+	if (!(letters.has("d") || letters.has("x") || letters.has("X"))) return [];
+	// A global option that moves where git works (`-C`, `-c`, `--work-tree`, `--git-dir`) makes the pathspecs relative to a folder the gate does not follow: the whole tree (fails closed).
+	const moved = words.slice(ci + 1, si).some((w) => w === "-C" || w === "-c" || /^--(work-tree|git-dir)\b/.test(w));
+	const whole = moved || !paths.length || paths.some((p) => p.startsWith(":"));
+	return [...new Set([...(moved ? [] : paths.filter((p) => !p.startsWith(":"))), ...(whole ? ["."] : [])])];
+}
+
+/**
+ * Tier 2 hits of the folder writers in `command` (#101): an operand that is the project root, a Tier 2 path, `.git`, or a folder that holds one
+ * (`lib` with `lib/auth/**`: `walkForTier2`). An operand the gate cannot resolve (a variable, a substitution, `~user`, a glob over the budget)
+ * is a hit too: for these commands only, it fails closed.
+ */
+function folderWriterHits(cwd: string, command: string, extraGlobs: Tier2Extra, fsr: RealPaths): string[] {
+	const globs = tier2Globs(cwd, extraGlobs).map((g) => globMatcher(g));
+	const hits: string[] = [];
+	const left = { n: FOLDER_WALK_LIMIT }; // one walk bound for the whole command: 20 big operands cost no more than one
+	const segments = shellSegments(command, false);
+	segments.forEach((words, n) => {
+		const operands = folderWriterOperands(words) ?? [];
+		if (writerFedFromInput(words, n)) hits.push(`${commandName(words[commandIndex(words)] ?? "")} (a folder writer whose operands come from input, cannot be checked)`);
+		// After a `cd`, `tier2PathsAfterCds` reads the operands from the folder it leads to; here only a `cd` that cannot be followed (fails closed) or can end in the project folder itself.
+		const dirs = operands.length ? foldersAfterCds(cwd, segments, n, fsr) : undefined;
+		if (dirs === null) hits.push(`${operands.join(" ")} (a folder writer after a cd that cannot be followed)`);
+		if (dirs === null || (dirs?.length && dirs.every((dir) => relative(fsr.real(cwd), dir) !== ""))) return;
+		for (const raw of operands) {
+			if (/[$`]/.test(raw) || /^~[^/\\]/.test(raw)) {
+				hits.push(`${raw} (a folder writer's operand built from a variable or substitution, cannot be checked)`);
+				continue;
+			}
+			const expanded = expandBraces(raw);
+			if (!expanded) {
+				hits.push(`${raw} (brace expansion too large to check)`);
+				continue;
+			}
+			for (const w of expanded) {
+				let named = [w];
+				if (/[*?[]/.test(w)) {
+					try {
+						named = globPaths(cwd, w, fsr);
+					} catch {
+						hits.push(`${w} (a folder writer's glob cannot be checked)`);
+						continue;
+					}
+				}
+				for (const p of named) {
+					for (const c of candidatePaths(cwd, p, fsr)) {
+						const held = c.outside ? `${c.rel} (outside the project)` : c.rel === "" ? `. (the project root)` : walkForTier2(c.abs, c.rel, globs, left);
+						if (held) hits.push(c.outside || c.rel === "" ? held : `${p} (a folder that holds ${held})`);
+					}
+				}
+			}
+		}
+	});
+	return hits;
+}
+
+/**
+ * Tier 2 paths a git command writes without naming them (#97). `git lfs track|untrack <pattern>` (also `git-lfs`) writes `.gitattributes`. `git apply` writes every path its patch names: the patch
+ * file is read (one outside the project is an outside path already), and each name is checked as written, cut at its first space, and without its first component (`a/`, `b/`). A patch from stdin,
+ * unreadable, over 1 MiB, binary or encoded, with no name or a quoted one, `-p<n>` other than 1, `--directory`, `--unsafe-paths`, a global option that moves git, or a `cd` before it: reported as
+ * not checkable (fails closed). `git am` is always reported: a mail's names cannot be read safely. `git apply --stat|--numstat|--summary|--check` without `--apply`, and
+ * `git am --abort|--quit|--show-current-patch`, write no file.
+ */
+function gitIndirectHits(cwd: string, command: string, matcher: (raw: string) => string | undefined, fsr: RealPaths): string[] {
+	const segments = shellSegments(command, false);
+	return segments.flatMap((words, n) => {
+		const ci = commandIndex(words);
+		const direct = commandName(words[ci] ?? "") === "git-lfs"; // the binary `git lfs` runs
+		if (commandName(words[ci] ?? "") !== "git" && !direct) return [];
+		const si = direct ? ci : subcommand(words, ci + 1, GIT_VALUE_OPTS);
+		const [sub, args] = [direct ? "lfs" : words[si], words.slice(si + 1)];
+		const via = (hit: string | undefined) => (hit === undefined ? [] : [`${hit} (written by git ${sub})`]);
+		if (sub === "lfs") return /^(track|untrack)$/.test(args[0] ?? "") && args.slice(1).some((a) => !a.startsWith("-")) ? via(matcher(".gitattributes")) : [];
+		if (sub !== "apply" && sub !== "am") return [];
+		const opts = args.includes("--") ? args.slice(0, args.indexOf("--")) : args; // after `--` a word is a file name, even `--abort`
+		if (sub === "apply" ? opts.some((a) => /^--(stat|numstat|summary|check)$/.test(a)) && !opts.some((a) => a.startsWith("--a")) : opts.some((a) => /^--(abort|quit|show-current-patch(=.*)?)$/.test(a))) return [];
+		const unread = (why: string) => [`git ${sub} (${why}, cannot be checked)`];
+		// A mail has too many encodings (quoted-printable, base64 parts) to read its names safely: `git am` always counts.
+		if (sub === "am") return unread("a mailbox of patches");
+		if (words.slice(ci + 1, si).some((w) => w === "-C" || /^--(work-tree|git-dir)\b/.test(w)) || foldersAfterCds(cwd, segments, n, fsr) !== undefined) return unread("a patch applied in another folder");
+		if (args.some((a) => /^(-p(?!1$)|--directory|--unsafe-paths)/.test(a))) return unread("an option that moves the paths of the patch");
+		const dashes = args.indexOf("--");
+		const files = args.filter((a, k) => (dashes >= 0 && k > dashes) || !a.startsWith("-") || a === "-");
+		if (!files.length || files.includes("-")) return unread("a patch from stdin");
+		return files.flatMap((file) => {
+			const names = new Set<string>();
+			try {
+				for (const line of readRegularFile(resolve(cwd, file)).split(/\r?\n/)) {
+					if (/^(GIT binary patch|Binary files .* differ|Content-Transfer-Encoding:)/i.test(line)) return unread(`${file}: a binary or encoded patch`);
+					const m = /^(?:---|\+\+\+) (.+?)(?:\t.*)?$/.exec(line) ?? /^(?:rename|copy) (?:from|to) (.+)$/.exec(line) ?? /^diff --git (.+)$/.exec(line);
+					if (!m) continue;
+					if (m[1].includes('"')) return unread(`${file}: a quoted name`);
+					// `diff --git a/x b/x`: the two halves when they are the same name; else every word (a rename also has its `rename from|to` lines).
+					const half = line.startsWith("diff --git") && m[1].length % 2 === 1 ? [m[1].slice(0, (m[1].length - 1) / 2), m[1].slice((m[1].length + 1) / 2)] : [];
+					for (const name of half.length && half[0].replace(/^[^/]*\//, "") === half[1].replace(/^[^/]*\//, "") ? half : line.startsWith("diff --git") ? [m[1], ...m[1].split(" ")] : [m[1]]) {
+						// Also the name cut at its first space: a traditional header may end with ` 2020-01-01 ...` after a space, not a tab.
+						for (const n of [name, name.split(" ")[0]]) if (n !== "/dev/null") names.add(n).add(n.replace(/^[^/]*\//, ""));
+					}
+				}
+			} catch {
+				return unread(`${file}: a patch that cannot be read`);
+			}
+			if (!names.size) return unread(`${file}: a patch that names no path`);
+			return [...names].filter(Boolean).flatMap((name) => via(matcher(name)));
+		});
+	});
+}
+
+const POWERSHELL_FILE_WRITERS = new Set(["out-file", "set-content", "add-content", "sc", "ac"]);
+/**
+ * Tier 2 hits of the files a command writes by redirection (`>`, `>>`, `>|`, `&>`, `2>`, `1>`) or with PowerShell's `Out-File`, `Set-Content` and `Add-Content` (#97). Such a word is always
+ * a path, whatever its spelling (`Makefile`, `GITATT~1`: no `.` or `/` needed), and it is read in the project folder and in each folder the earlier `cd`s lead to. `>&2` and `2>&1` name no file.
+ * For the PowerShell commands every word that is no option, and every `-Name:value`, is checked: the gate does not sort the path from the text.
+ */
+function outputTargetHits(cwd: string, command: string, matcher: (raw: string) => string | undefined, fsr: RealPaths): string[] {
+	const outputs: { word: string; op: string; n: number }[] = [];
+	const segments = shellSegments(command, false, outputs);
+	const targets = outputs.filter((o) => !(o.op.endsWith("&") && /^(\d+|-)$/.test(o.word))).map((o) => ({ word: o.word, n: o.n }));
+	segments.forEach((words, n) => {
+		const ci = commandIndex(words);
+		if (!POWERSHELL_FILE_WRITERS.has(commandName(words[ci] ?? ""))) return;
+		for (const w of words.slice(ci + 1)) {
+			const value = /^-[A-Za-z]+:(.+)$/.exec(w)?.[1] ?? (w.startsWith("-") ? undefined : w);
+			if (value) targets.push({ word: value, n });
+		}
+	});
+	return targets.flatMap(({ word, n }) => {
+		// A word with `$` is reported by the word scan already; a glob is left to it too.
+		if (!word || /[$`*?[]/.test(word)) return [];
+		const dirs = foldersAfterCds(cwd, segments, n, fsr) ?? [];
+		// `dir` is a real path, and the session folder may be a short (8.3) or linked spelling of the same folder: the target is named from the real session folder, as `tier2PathsAfterCds` names its words.
+		const from = (dir: string, rel = relative(fsr.real(resolve(cwd)), dir)) => (rel.startsWith("..") || isAbsolute(rel) ? dir : rel);
+		const moved = isAbsolute(word) || /^~|^[A-Za-z]:/.test(word) ? [] : dirs.map((dir) => join(from(dir), word));
+		return [word, ...moved].flatMap((p) => matcher(p) ?? []);
+	});
+}
+
+const POWERSHELL_BUILT_OPERAND = new RegExp(`(^|[\\s;|&{(])(${Object.values(WRITER_ALIASES).flat().join("|")})(\\.exe)?(?=[\\s(])[^;|&\\n]*?(\\(|(?<=[\\s,:])@[A-Za-z_])`, "i");
+/** PowerShell only: a remove, move, copy or rename whose operand is a splat (`Remove-Item @p`) or an expression (`Remove-Item (Get-Item lib)`, `ri -Path:(x)`, `ri a,(x)`, `ri(x)`) names a path the gate cannot read: a hit (#101, fails closed). */
+const powershellBuiltOperands = (command: string): string[] => {
+	const m = POWERSHELL_BUILT_OPERAND.exec(command);
+	return m ? [`${m[2]} (a folder writer's operand built by a splat or an expression, cannot be checked)`] : [];
+};
+
+/** More folders than this under one writer's target, and it cannot be checked. The walk reads folders itself, so a crew call's `FS_BUDGET` does not bound it. */
+const FOLDER_WALK_LIMIT = 5000;
+
+/**
+ * The first Tier 2 path under folder `abs` (`rel` from the project, `/`-separated), or undefined. Links are not followed; `node_modules` is not entered, nor is a folder inside it
+ * (`**\/package.json` would match every package in it, and `rm -rf node_modules` is a normal command). Over the limit: reported as a hit (fails closed).
+ */
+function walkForTier2(abs: string, rel: string, globs: { test(path: string): boolean }[], left = { n: FOLDER_WALK_LIMIT }): string | undefined {
+	if (/(^|\/)node_modules(\/|$)/.test(rel)) return undefined;
+	if (--left.n < 0) return `${rel} (too large to check)`;
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(abs, { withFileTypes: true });
+	} catch {
+		return undefined; // not a folder, gone or not listable: nothing to hold
+	}
+	for (const e of entries) {
+		const at = `${rel}/${e.name}`;
+		if (GIT_DIR.test(at) || globs.some((g) => g.test(at) || g.test(`${at}/`))) return at;
+		if (e.isDirectory()) {
+			const hit = walkForTier2(join(abs, e.name), at, globs, left);
+			if (hit) return hit;
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -2273,6 +2635,9 @@ function outsidePathsInForm(cwd: string, command: string, fsr: RealPaths, detail
  * word with more than 64 expansions is reported instead of left as it is, and globs are matched through `fsr` (folders listed
  * once, within its budget) as bash matches them; for a person they go to node's globSync, as before.
  */
+/** With Windows name rules a word with no `.` or `/` may still name a file: its 8.3 short name (`GITATT~1` is `.gitattributes`), which `RealPaths.real` expands (#97). */
+const mayBeShortName = (w: string, fsr: RealPaths) => fsr.platform === "win32" && /~\d/.test(w);
+
 function pathsInCommand(cwd: string, command: string, checkPath: (path: string) => string | undefined, attached = false, crew = false, fsr = new RealPaths(), notPaths = new Set<string>(), text = TEXT_OPTIONS): string[] {
 	// Over the brace limit a crew role is refused; a person's word stays as it is, as before brace expansion was added.
 	// A word that is no path (`notPaths`) becomes empty rather than dropped, so an option before it does not take the next word as its value.
@@ -2289,7 +2654,7 @@ function pathsInCommand(cwd: string, command: string, checkPath: (path: string) 
 		}
 		const glob = /[*?[]/.test(w);
 		// A bare `*` names no path, unless the shell matches dotfiles (`bash -O dotglob -c 'cat *'`): then it reaches a `.env` (#75 review C3).
-		const bare = !/[./\\]/.test(w);
+		const bare = !/[./\\]/.test(w) && !mayBeShortName(w, fsr);
 		if (bare && !(glob && !fsr.skipDotfiles)) return;
 		if (glob) {
 			let matches: string[] = [];
@@ -2341,7 +2706,7 @@ function pathsInCommand(cwd: string, command: string, checkPath: (path: string) 
  * read as a search start (`grep -r KEY > out` searches `.`), and an input file (`<`, `<>`) becomes its own `cat <file>` command, which the
  * readers' checks still see; a here-document's word is dropped (#55 follow-up).
  */
-export function shellSegments(command: string, redirects = true): string[][] {
+export function shellSegments(command: string, redirects = true, outputs?: { word: string; op: string; n: number }[]): string[][] {
 	const segments: string[][] = [];
 	let words: string[] = [];
 	let cur = "";
@@ -2349,7 +2714,10 @@ export function shellSegments(command: string, redirects = true): string[][] {
 	let inWord = false;
 	let quoted = false; // the current word holds a quote: not an fd number
 	let target: "out" | "in" | "doc" | undefined; // the next word is a redirection's target
+	let targetOp = "";
 	const endWord = () => {
+		// `outputs`: each output target with its operator and the count of commands before its own (for the `cd`s that come first).
+		if (inWord && target === "out") outputs?.push({ word: cur, op: targetOp, n: segments.length });
 		if (inWord && target === "in") segments.push(["cat", cur]);
 		else if (inWord && !target) words.push(cur);
 		if (inWord) target = undefined;
@@ -2374,6 +2742,7 @@ export function shellSegments(command: string, redirects = true): string[][] {
 			let op = ch;
 			while (/[<>&]/.test(chars[i + 1] ?? "") || (op === ">" && chars[i + 1] === "|") || (op === "<<" && chars[i + 1] === "-")) op += chars[++i];
 			target = op.startsWith("<<") ? "doc" : op === "<" || op === "<>" ? "in" : "out";
+			targetOp = op;
 			continue;
 		}
 		if (escaped) {
@@ -3334,6 +3703,10 @@ export function tier2PathsAfterCds(cwd: string, segments: string[][], extra: Tie
 		if (dirs === undefined) return;
 		const ci = commandIndex(words);
 		const args = words.slice(ci + 1).filter((w) => w && !changesFolder(words));
+		const written = folderWriterOperands(words);
+		const operands = new Set(written);
+		// every bare word of a writer other than git (`rm -rf lib`, `cp -r src lib`) is a folder; git's are its pathspecs only (`clean` is no path)
+		const bareFolders = written !== undefined && commandName(words[ci] ?? "") !== "git";
 		if (dirs === null) {
 			hits.push(...args.filter((w) => /[*?[]/.test(w) && CREDENTIAL_SAMPLES.some((c) => fnmatch(w.split("/").pop() ?? w, c))).map((w) => `${w} (after a cd that cannot be followed)`));
 			return;
@@ -3343,10 +3716,12 @@ export function tier2PathsAfterCds(cwd: string, segments: string[][], extra: Tie
 			const rel = relative(fsr.real(cwd), dir);
 			if (!rel) continue;
 			const from = rel.startsWith("..") || isAbsolute(rel) ? dir : rel;
-			const moved = args.map((w) => {
+			// A folder writer's bare operand (`rm -rf lib`) is a folder, and one it implies (`git clean -fd`: `.`) is added, so both run from the folder the `cd`s lead to (#101).
+			const implied = operands.has(".") && !args.includes(".") ? ["."] : [];
+			const moved = (commandName(words[ci] ?? "") === "find" ? [...implied, ...args] : [...args, ...implied]).map((w) => {
 				const m = /^(--?[\w-]+=)(.*)$/.exec(w);
 				const [head, path] = m ? [m[1], m[2]] : ["", w];
-				return head + quote(path.startsWith("-") || /^[/~$]|^[A-Za-z]:/.test(path) || !/[*?[/.]/.test(path) ? path : `${from}/${path}`); // a bare word (`status`) is no path: the name rules read it as it stands
+				return head + quote(path.startsWith("-") || /^[/~$]|^[A-Za-z]:/.test(path) || !/[*?[/.]/.test(path) && !mayBeShortName(path, fsr) && !operands.has(path) && !bareFolders ? path : `${from}/${path}`); // a bare word (`status`) is no path: the name rules read it as it stands
 			});
 			hits.push(...tier2PathsInCommand(cwd, [words[ci] ?? "", ...moved].join(" "), extra, crew, fsr, bash));
 		}
@@ -4136,6 +4511,8 @@ function gitConfigsBelow(top: string, follow: boolean, fsr: RealPaths, budget: {
 		if (--budget.left < 0) throw new Error("too large to check");
 		const g = join(folder, ".git");
 		const st = lstatSafe(g);
+		// Any `.git/config` is read by `grep -r`, also in a `.git` folder that is no complete repository (no `HEAD` or `objects`) (#101).
+		if (existsSync(join(g, "config"))) configs.add(join(g, "config"));
 		if (follow ? isGitDir(g) : st?.isDirectory()) addGitDir(g);
 		else if (st?.isFile()) {
 			const to = /^gitdir:\s*(.+?)\s*$/m.exec(readRegularFile(g))?.[1];
@@ -4545,7 +4922,7 @@ const DANGER_ROWS: (GateRow & { pattern: RegExp })[] = (
 		["xargs-rm", false, /\bxargs\b.*\brm\b/i, "xargs rm deletes what it is given"],
 		["rmdir-s", false, /\b(rmdir|del|rd)\s+\/s\b/i, "deletes a folder tree on Windows"],
 		["remove-item", false, /\bRemove-Item\b/i, "PowerShell's delete"],
-		["sudo", true, /\bsudo\b/i, "runs as root"],
+		["sudo", true, /\b(sudo|doas)\b/i, "sudo or doas runs as another user"],
 		["chmod-777", true, /\b(chmod|chown)\b.*777/i, "opens file permissions to everyone"],
 		["push-force", true, /\bgit\s+push\b.*(--force|\s-f\b|--force-with-lease|--delete|\s:)/i, "a forced or deleting push rewrites or removes remote history"],
 		["push-main", true, /\bgit\s+push\b.*\b(main|master)\b/i, "a push to main or master"],
@@ -4565,7 +4942,8 @@ const DANGER_ROWS: (GateRow & { pattern: RegExp })[] = (
 
 /** The rule id of a dangerous command: its row (`danger:<name>`). When several rows match, a locked one is named first, so an owner's `off` is never matched to an unlocked row while a locked one also refuses. */
 const dangerRule = (command: string, off: readonly string[] = []) => {
-	const hits = DANGER_ROWS.filter((r) => r.pattern.test(command));
+	const forms = dangerForms(command);
+	const hits = DANGER_ROWS.filter((r) => forms.some((f) => r.pattern.test(f)));
 	// `off` filters row by row: a row the owner turned off is dropped, and a locked one never is.
 	const active = hits.filter((r) => r.locked || !off.includes(r.id));
 	return hits.length ? (active.find((r) => r.locked) ?? active[0])?.id : "danger:other";
@@ -4602,6 +4980,8 @@ export interface GateVerdict {
 	note?: string;
 	/** A refusal a person may approve in a session with a UI: the title and the detail they are shown. Absent: never asked. */
 	ask?: { title: string; detail: string };
+	/** `allow` by rule `parts` (ADR 0008 phase 3a): the rule of each part in order (`cd`, `readonly`, `row:<id>`), for the gate log. */
+	parts?: string[];
 	/** `judge` with CREW_COMMAND_RULES read: what the shadow fields ask for (ADR 0008, phase 2b). `exposes`: ask Jev's second question and log it. `runsCode`: a part would be refused as `runs-code`. Neither changes a verdict. */
 	shadow?: { exposes: boolean; runsCode: boolean };
 }
@@ -4644,10 +5024,10 @@ export interface CommandGateInput {
 }
 
 /**
- * The gate's decision for a bash or powershell command: the checks in the order of ADR 0008 (steps 1 to 8, 10, 11) and the rule that
+ * The gate's decision for a bash or powershell command: the checks in the order of ADR 0008 (steps 1 to 9, 10, 11) and the rule that
  * decided. `judge` means every rule passed and Jev rates it (step 11); the caller asks. Phase 2b reads CREW_COMMAND_RULES (crew roles): `off` in step 3,
  * block rows in step 4, outside rows in step 6, exact allow rows in step 7, ask rows in step 8, and the shadow `exposes` and `runsCode` fields at 10a
- * (reported in `shadow`, never acted on). Step 9 (the allow list) is phase 3. With no value the order is today's.
+ * (reported in `shadow`, never acted on). Step 9 judges a compound command part by part, only with `list: 1` (phase 3a). With no value the order is today's.
  * A refusal with `ask` is one a person may approve in a session with a UI; the rest are never asked. An error thrown by a scanner outside the
  * first `try` is not caught, as before.
  */
@@ -4732,16 +5112,21 @@ export function commandVerdict(i: CommandGateInput): GateVerdict {
 		: tool === "powershell" && powershellOpaque(command) ? "unchecked"
 		: undefined;
 	if (before) return askVerdict("Unchecked command", command, before);
-	// 7. exact grants: a person's grant, the product's own commands
-	if (role && parseAllowedCommands(env.CREW_GRANTED_COMMANDS).includes(command.trim())) return { verdict: "allow", rule: "grant" };
-	if (role && isAllowedCommand(command, parseAllowedCommands(env.CREW_ALLOWED_COMMANDS))) return { verdict: "allow", rule: "allowed" };
+	// 7. exact grants: a person's grant, the product's own commands. Not for `make` while a block or ask row exists: a Makefile is code the rows cannot read, so it goes to Jev (#101).
+	const granted = role && !(rules?.rows.some((r) => r.do !== "allow") && runsMake(command));
+	if (granted && parseAllowedCommands(env.CREW_GRANTED_COMMANDS).includes(command.trim())) return { verdict: "allow", rule: "grant" };
+	if (granted && isAllowedCommand(command, parseAllowedCommands(env.CREW_ALLOWED_COMMANDS))) return { verdict: "allow", rule: "allowed" };
 	// 7. the owner's exact allow rows (never over a refusal of steps 1 to 4 or 6, which ran above)
 	const owned = rules && ownerAllowHit(command, rules);
 	if (owned) return { verdict: "allow", rule: `row:${owned.id}` };
 	// 8. owner ask rows: a person decides
 	const asked = rules && rowHit(command, cwd, rules.rows.filter((r) => r.do === "ask"));
 	if (asked) return { verdict: "refuse", rule: `row:${asked.id}`, note: ruleNote(settingText(asked), `row:${asked.id}`), ask: { title: `Your setting asks first: ${asked.id}${asked.note ? ` (${asked.note})` : ""}`, detail: command } };
-	// 9 (the allow list): phase 3
+	// 9. the parts of a compound command (phase 3a; the allow list's R, T and X entries are the next PR). Not over an environment reader, which step 10 refuses.
+	if (rules?.list === 1 && tool === "bash" && !readsEnvironment(command) && link === undefined && !perPartBlocker(env, cwd, fsr)) {
+		const parts = allowedParts(command, cwd, rules, fsr, platform);
+		if (parts) return { verdict: "allow", rule: "parts", parts };
+	}
 	// 10. What cannot be checked (a link that cannot be resolved, over a budget) is asked about too; a reader that follows links goes to Jev.
 	if (readsEnvironment(command) || link !== undefined) return askVerdict("Unchecked command", command, "environment");
 	// 10a. an unlisted code runner on a host step with no `run`: shadow only in this phase, logged and never acted on (`exposes` the same, asked by the caller)
@@ -4787,7 +5172,7 @@ export const COMMAND_RULES_MAX_BYTES = 16 * 1024;
 const RULE_FIELDS = ["v", "list", "run", "exposes", "runsCode", "rows", "off", "outside"];
 const RULE_ID = /^[A-Za-z0-9._:-]{1,64}$/;
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
-const CMD_OPERATORS = /[;&|<>$`(){}\r\n]/;
+const CMD_OPERATORS = /[;&|<>$`(){}\\\r\n]/;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A path for comparison: a Windows drive path in one case with `/`, any other as it is. */
@@ -4878,10 +5263,10 @@ export function parseCommandRules(text: string | undefined, env: Readonly<Record
 		if (problem) return bad(problem);
 		if (r.do !== "block" && r.do !== "ask" && r.do !== "allow") return bad(`${what}: do is not block, ask or allow`);
 		const cmd = r.cmd;
-		if (typeof cmd !== "string" || cmd.length > 160 || !PRINTABLE_ASCII.test(cmd) || CMD_OPERATORS.test(cmd)) return bad(`${what}: cmd is over 160 characters, not printable ASCII, or holds a shell operator`);
+		if (typeof cmd !== "string" || cmd.length > 160 || !PRINTABLE_ASCII.test(cmd) || CMD_OPERATORS.test(cmd)) return bad(`${what}: cmd is over 160 characters, not printable ASCII, or holds a shell operator or a \\`);
 		const prefix = cmd.endsWith("*");
 		const words = shellWords(prefix ? cmd.slice(0, -1) : cmd);
-		if (!words.length || cmd.slice(0, -1).includes("*")) return bad(`${what}: cmd is empty or holds a * that is not its last character`);
+		if (!words.length || words.includes("") || cmd.slice(0, -1).includes("*")) return bad(`${what}: cmd is empty, holds an empty word, or holds a * that is not its last character`);
 		if (r.do === "allow" && prefix) return bad(`${what}: an allow row is an exact command, it takes no trailing *`);
 		rules.rows.push({ id: r.id as string, do: r.do, cmd, ...(r.note !== undefined ? { note: r.note as string } : {}), words, prefix });
 	}
@@ -4890,8 +5275,9 @@ export function parseCommandRules(text: string | undefined, env: Readonly<Record
 	if (typeof off === "string") return bad(off);
 	if (!off.every((o) => typeof o === "string")) return bad("off holds a value that is not a string");
 	const known = new Set(GATE_ROWS.filter((r) => !r.locked).map((r) => r.id));
-	rules.off = [...new Set(off as string[])].filter((o) => known.has(o));
-	const offIgnored = [...new Set(off as string[])].filter((o) => !known.has(o));
+	// Duplicates are kept in both, so `off` plus `offIgnored` is the count crew sent (#101).
+	rules.off = (off as string[]).filter((o) => known.has(o));
+	const offIgnored = (off as string[]).filter((o) => !known.has(o));
 
 	const outside = list("outside", 20);
 	if (typeof outside === "string") return bad(outside);
@@ -4988,6 +5374,9 @@ function launched(words: string[]): { lists: string[][]; anywhere: string[][] } 
 	return { lists, anywhere };
 }
 
+/** Launchers whose options and positional values differ per tool (`chrt -f 10 cmd`, `taskset 0x3 cmd`, `strace -o f cmd`): the rows read what they run without walking them (#101). */
+const ROW_LAUNCHERS = new Set(["chrt", "taskset", "setsid", "unbuffer", "caffeinate", "strace", "ltrace", "doas"]);
+
 /** The command's parts as word lists (`readOnlyParts` for the split; nested scripts, reader suffixes and launched programs). `loose`: some of it could not be read, so matching ignores position and reads the raw text too. */
 function commandWordLists(command: string): { lists: string[][]; loose: boolean; anywhere: string[][] } {
 	const texts: string[] = [];
@@ -4996,6 +5385,13 @@ function commandWordLists(command: string): { lists: string[][]; loose: boolean;
 	const loose = !parts || !nested;
 	const lists = [...(parts?.map(shellWords) ?? []), ...(nested ?? shellSegments(command, false)), ...(loose ? [command, ...texts].map(looseWords) : [])];
 	const anywhere: string[][] = [];
+	// After a launcher a row matches at any word, and each of the first 16 suffixes is read as a command of its own (its package script, its `bash f.sh`), as `readerSuffixes` does for the credential checks.
+	for (const words of [...lists]) {
+		const { index } = walkWrappers(words);
+		if (!ROW_LAUNCHERS.has(commandName(words[index] ?? ""))) continue;
+		anywhere.push(words.slice(index + 1));
+		for (let k = index + 1; k < Math.min(words.length, index + 17); k++) lists.push(words.slice(k));
+	}
 	for (let frontier = lists, depth = 0; frontier.length && depth < 3; depth++) {
 		const more = frontier.map(launched);
 		frontier = more.flatMap((m) => m.lists);
@@ -5159,6 +5555,18 @@ const rowHit = (command: string, cwd: string, rows: CommandRow[]): CommandRow | 
 	}
 };
 
+const MAKES = ["make", "gmake"];
+/** Whether a part of the command runs `make` or `gmake` (through wrappers, launchers, `sh -c`); when the command cannot be read, it does. */
+function runsMake(command: string): boolean {
+	const makes = MAKES.map((m): CommandRow => ({ id: "", do: "block", cmd: m, words: [m], prefix: true }));
+	try {
+		const { lists, loose, anywhere } = commandWordLists(command);
+		return makes.some((make) => lists.some((words) => rowMatches(make, words, loose)) || anywhere.some((words) => rowMatches(make, words, true)));
+	} catch {
+		return true;
+	}
+}
+
 /**
  * The owner's exact allow row for a command (step 7): one part with no shell syntax whose words are the row's words (an allow row takes no `*`).
  * While a block or ask row exists, a `make` row does not allow (`make <target>` runs a Makefile the rows cannot read: it goes to Jev).
@@ -5170,7 +5578,7 @@ function ownerAllowHit(command: string, rules: CommandRules): CommandRow | undef
 	const guarded = rules.rows.some((r) => r.do !== "allow");
 	return rules.rows.find(
 		(r) =>
-			r.do === "allow" && !(guarded && programKey(r.words[0]) === "make") && r.words.every((w, i) => words[i] === w) &&
+			r.do === "allow" && !(guarded && MAKES.includes(programKey(r.words[0]))) && r.words.every((w, i) => words[i] === w) &&
 			words.length === r.words.length,
 	);
 }
@@ -5180,16 +5588,7 @@ function ownerAllowHit(command: string, rules: CommandRules): CommandRow | undef
  * Row and path are both resolved through links first; a row that resolves into the protected folders matches nothing; a path that only some row reaches in one of its spellings stays outside.
  */
 function outsideRowsFor(outside: string[], details: Map<string, string[]>, rows: OutsideRow[], env: Readonly<Record<string, string | undefined>>, fsr: RealPaths): { left: string[]; verdict?: GateVerdict } {
-	const prot = protectedFolders(env);
-	const live = rows.flatMap((row) => {
-		const star = row.path.endsWith("*");
-		const stem = star ? row.path.slice(0, -1) : row.path;
-		const dir = fsr.real(resolve(stem));
-		const real = flatPath(star && /[\\/]$/.test(stem) && !dir.endsWith(sep) ? dir + sep : dir);
-		// Only an allow row is dropped (the parser already refuses one that reaches there, so this is a link now): a block or ask row on any path stays, and wins.
-		if (row.do === "allow" && rowReachesProtected(real, star, prot)) return [];
-		return [{ row, covers: (p: string) => (star ? flatPath(p).startsWith(real) : underPath(flatPath(p), real)) }];
-	});
+	const live = liveOutsideRows(rows, env, fsr);
 	const left: string[] = [];
 	const used: OutsideRow[] = [];
 	for (const hit of outside) {
@@ -5200,6 +5599,30 @@ function outsideRowsFor(outside: string[], details: Map<string, string[]>, rows:
 	}
 	const row = used.find((r) => r.do === "block") ?? used.find((r) => r.do === "ask");
 	return { left, verdict: row && outsideVerdict(row, outside) };
+}
+
+/** The outside rows that can match at the gate, each with its test. An `allow` row that resolves now (through a link, or another case of a name) into the protected folders is dead: it matches nothing. */
+function liveOutsideRows(rows: OutsideRow[], env: Readonly<Record<string, string | undefined>>, fsr: RealPaths): { row: OutsideRow; covers: (p: string) => boolean }[] {
+	const prot = protectedFolders(env);
+	return rows.flatMap((row) => {
+		const star = row.path.endsWith("*");
+		const stem = star ? row.path.slice(0, -1) : row.path;
+		const dir = fsr.real(resolve(stem));
+		const real = flatPath(star && /[\\/]$/.test(stem) && !dir.endsWith(sep) ? dir + sep : dir);
+		// Only an allow row is dropped (the parser already refuses one that reaches there, so this is a link now): a block or ask row on any path stays, and wins.
+		if (row.do === "allow" && rowReachesProtected(real, star, prot)) return [];
+		return [{ row, covers: (p: string) => (star ? flatPath(p).startsWith(real) : underPath(flatPath(p), real)) }];
+	});
+}
+
+/** The ids of the outside rows that are dead at the gate (`liveOutsideRows`), for the gate marker's `rowsIgnored` (#101); when they cannot be resolved, every allow row. */
+export function deadOutsideRows(rows: OutsideRow[], env: Readonly<Record<string, string | undefined>>, fsr = new RealPaths()): string[] {
+	try {
+		const live = new Set(liveOutsideRows(rows, env, fsr).map((l) => l.row));
+		return rows.filter((r) => !live.has(r)).map((r) => r.id);
+	} catch {
+		return rows.filter((r) => r.do === "allow").map((r) => r.id);
+	}
 }
 
 const outsideVerdict = (row: OutsideRow, outside: string[]): GateVerdict => {
@@ -5235,4 +5658,105 @@ export function runsCode(command: string): boolean {
 		const sub = RUNS_CODE_CLASS_X[name];
 		return RUNS_CODE_ALWAYS.has(name) || (RUNS_CODE_INTERPRETERS.has(name) && args.some((a) => !/^(--version|--help|-V|-h|-v)$/.test(a))) || sub === true || (Array.isArray(sub) && sub.includes(args.find((a) => !a.startsWith("-")) ?? ""));
 	});
+}
+
+
+// ---- ADR 0008 phase 3a: a compound command judged part by part (behind `list: 1`) ----
+
+/** The environment words a part may start with (decision 1), each with a plain unquoted value: they change no program that is read-only. */
+const HARMLESS_ASSIGNMENTS = /^\s*(?:(?:CI|NODE_ENV|FORCE_COLOR|NO_COLOR|TZ|LANG|LC_ALL)=(?![/:])(?![^ \t]*\.\.)[A-Za-z0-9._:+,/-]*[ \t]+)+/;
+
+/**
+ * Why part-by-part allowing is off, or undefined: `PATH` has an empty, relative or project-internal entry (a bare name would run a worker's file), or `CDPATH` is set
+ * (`cd x` may go elsewhere), or `BASH_ENV`, `SHELLOPTS`, `BASHOPTS` or an exported function is set (bash would run or read something else). Read from `env`, then the process. The gate marker reports it (`path`, decision 6 item 4).
+ */
+export function perPartBlocker(env: Readonly<Record<string, string | undefined>>, cwd: string, fsr: RealPaths): string | undefined {
+	if (env.CDPATH || process.env.CDPATH) return "CDPATH";
+	// bash runs BASH_ENV before a `-c` command, an exported function replaces a program name, and exported shell options change how the text is read
+	const shell = Object.keys({ ...process.env, ...env }).find((n) => /^(BASH_ENV|SHELLOPTS|BASHOPTS)$|^BASH_FUNC_/.test(n) && (env[n] ?? process.env[n]));
+	if (shell) return shell.slice(0, 80);
+	const path = env.PATH ?? process.env.PATH;
+	if (path === undefined) return undefined;
+	const real = fsr.real(resolve(cwd));
+	const projectInside = (dir: string) => isUnder(resolve(cwd, dir), resolve(cwd)) || isUnder(fsr.real(resolve(cwd, dir)), real);
+	for (const entry of path.split(delimiter)) {
+		if (!entry) return "PATH: empty entry";
+		if (!isAbsolute(entry) && !(process.platform === "win32" && entry.startsWith("/"))) return `PATH: relative entry ${entry.slice(0, 80)}`;
+		if (projectInside(entry)) return `PATH: project entry ${entry.slice(0, 80)}`;
+	}
+	return undefined;
+}
+
+/** The operators between the parts of `text` (`readOnlyParts` cuts it into contiguous pieces, so each operator follows its part): `;`, `&&`, `||` or `|`; `""` after the last. */
+function partSeparators(text: string, parts: string[]): string[] {
+	let at = 0;
+	return parts.map((p) => {
+		at += p.length;
+		const op = /^(;|&&|\|\||\|)/.exec(text.slice(at))?.[0] ?? "";
+		at += op.length;
+		return op;
+	});
+}
+
+/**
+ * The folder a `cd` part leads to, or undefined when it cannot be followed: exactly one operand and no option; absolute or `./` or `../` (bash looks a bare name up in `CDPATH`);
+ * an existing folder inside the project, reached through no link (a link a worker can write could be repointed). `dir`: where the part runs.
+ */
+function cdInside(words: string[], dir: string, cwd: string, fsr: RealPaths): string | undefined {
+	const to = words[1];
+	if (words.length !== 2 || !(isAbsolute(to) || /^\.{1,2}([\\/]|$)/.test(to)) || /[@$*?[\]{}~]|file:|[^\x20-\x7e]/.test(to)) return undefined;
+	// bash makes `a/../b` canonical and falls back to a physical chdir that may fail: only leading `.` and `..` segments (and the operand `.` or `..` itself) are followed.
+	const segments = to.split(/[\\/]+/).filter(Boolean);
+	let lead = 0;
+	while (!isAbsolute(to) && (segments[lead] === "." || segments[lead] === "..")) lead++;
+	if (segments.slice(lead).some((x) => x === "." || x === "..")) return undefined;
+	const next = resolve(dir, to);
+	const rel = relative(resolve(cwd), next);
+	if (rel.startsWith("..") || isAbsolute(rel) || !statSafe(next)?.isDirectory()) return undefined;
+	return relative(join(fsr.real(resolve(cwd)), rel), fsr.real(next)) === "" ? next : undefined;
+}
+const statSafe = (p: string) => {
+	try {
+		return statSync(p);
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * ADR 0008 step 9 for `list: 1` (phase 3a): the rule of each part when EVERY part is a `cd` into the project (decision 1), a part that is plainly read-only by `isReadOnly` (run in the folder
+ * the earlier `cd`s lead to, after a harmless `NAME=value` prefix), or an owner's exact allow row; undefined for anything else, which stays `judge`. Steps 1 to 3 and 6 ran on the whole text.
+ * A `#` outside quotes may hide the rest of the line from bash, so it is not read. A `cd` counts only where a failing `cd` stops everything after it: it follows `;`, `&&` or nothing, the joiner after it is `&&`, and every
+ * later joiner is `&&` or `|`, so no part can run in the folder before the `cd`. A git part runs only in the project root itself (a folder the worker made can
+ * pass for a git directory, and its config runs a program).
+ */
+export function allowedParts(command: string, cwd: string, rules: CommandRules, fsr: RealPaths, platform: NodeJS.Platform): string[] | undefined {
+	const text = command.replace(HARMLESS_REDIRECT, " ");
+	if (/(^|[\s;&|])#/.test(blankQuoted(text))) return undefined;
+	const parts = readOnlyParts(text);
+	if (!parts) return undefined;
+	const seps = partSeparators(text, parts);
+	const used: string[] = [];
+	let dir = cwd;
+	for (const [k, part] of parts.entries()) {
+		const words = shellWords(part);
+		if (words[0] === "cd") {
+			const placed = [";", "&&"].includes(seps[k - 1] ?? ";") && seps[k] === "&&" && seps.slice(k + 1).every((s) => s === "&&" || s === "|" || s === "");
+			const next = placed ? cdInside(words, dir, cwd, fsr) : undefined;
+			if (!next) return undefined;
+			[dir, used[k]] = [next, "cd"];
+			continue;
+		}
+		if (commandName(words[commandIndex(words)] ?? "") === "git" && fsr.real(dir) !== fsr.real(resolve(cwd))) return undefined;
+		const owned = ownerAllowHit(part, rules);
+		if (owned) {
+			used[k] = `row:${owned.id}`;
+			continue;
+		}
+		const bare = part.replace(HARMLESS_ASSIGNMENTS, "");
+		const walked = walkWrappers(shellWords(bare));
+		if (walked.index !== 0 || walked.unknown || walked.wrappers.length || !isReadOnly(bare, dir, true, platform, fsr, true)) return undefined;
+		used[k] = "readonly";
+	}
+	return used;
 }

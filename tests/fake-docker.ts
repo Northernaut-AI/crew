@@ -12,6 +12,7 @@ export function sandboxPi(entry: unknown = "git:github.com/Northernaut-AI/northe
 	const root = join(pi, "git", "github.com", "Northernaut-AI", "northernaut-pi", "extensions");
 	mkdirSync(root, { recursive: true });
 	for (const f of ["permission-gate.ts", "sandbox-bash.ts"]) writeFileSync(join(root, f), "");
+	writeFileSync(join(root, "..", "package.json"), JSON.stringify({ name: "northernaut-pi" })); // the gate's package by its name, as the real one has it (#309)
 	writeFileSync(join(pi, "settings.json"), JSON.stringify({ packages: [entry] }));
 	return pi;
 }

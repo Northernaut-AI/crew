@@ -14,7 +14,7 @@ export const GATE_LOG_SCHEMA = 3;
 /**
  * The variables crew sends whose silent loss would loosen a step: the gate must echo each with the count crew sent, else the step is
  * refused. Only a variable crew really sent counts, so a step that sends none of these needs no gate marker (an older gate stays usable).
- * CREW_COMMAND_RULES counts only when it holds block, ask, allow or outside rows: the gate echoes what it read in the marker's own fields (`rules`, `rows`, `outside`, `off`, `offIgnored`), not in `vars`.
+ * CREW_COMMAND_RULES counts only when it holds block, ask, allow or outside rows: the gate echoes what it read in the marker's own fields (`rules`, `rows`, `outside`, `off`, `offIgnored`, `rowsIgnored`), not in `vars`.
  * An `off` or `list`/`run` that a gate drops only asks more, so a value with just those needs no marker. crew never sends `exposes` or `runsCode` (northernaut-pi #101).
  */
 export const COMMAND_RULES_VAR = "CREW_COMMAND_RULES";
@@ -35,6 +35,8 @@ export interface RulesSent {
 	outside: number;
 	rows?: true;
 	off?: number;
+	/** The ids of the outside rows crew sent with `do: "allow"`: the only rows a gate may report as ignored (`rowsIgnored`). */
+	outsideAllow?: string[];
 	list?: number;
 	run?: number;
 }
@@ -42,9 +44,9 @@ export interface RulesSent {
 /** The counts in the value crew built for a step (a JSON object it made itself), or undefined when it sent none. */
 export function commandRulesSent(env: NodeJS.ProcessEnv): RulesSent | undefined {
 	if (env[COMMAND_RULES_VAR] === undefined) return undefined;
-	const v = JSON.parse(env[COMMAND_RULES_VAR]) as { rows?: { do: string }[]; outside?: unknown[]; off?: unknown[]; list?: number; run?: number };
+	const v = JSON.parse(env[COMMAND_RULES_VAR]) as { rows?: { do: string }[]; outside?: { id: string; do: string }[]; off?: unknown[]; list?: number; run?: number };
 	const count = (d: string) => (v.rows ?? []).filter((r) => r.do === d).length;
-	return { block: count("block"), ask: count("ask"), allow: count("allow"), outside: v.outside?.length ?? 0, ...(v.rows ? { rows: true as const } : {}), ...(v.off ? { off: v.off.length } : {}), ...(v.list !== undefined ? { list: v.list } : {}), ...(v.run !== undefined ? { run: v.run } : {}) };
+	return { block: count("block"), ask: count("ask"), allow: count("allow"), outside: v.outside?.length ?? 0, ...(v.rows ? { rows: true as const } : {}), ...(v.off ? { off: v.off.length } : {}), ...(v.outside?.some((r) => r.do === "allow") ? { outsideAllow: v.outside.filter((r) => r.do === "allow").map((r) => r.id) } : {}), ...(v.list !== undefined ? { list: v.list } : {}), ...(v.run !== undefined ? { run: v.run } : {}) };
 }
 
 /** What a step needs from the markers: a sandbox marker (the step runs in a container) and, for each restricting variable crew sent, how many entries it held. */
@@ -83,6 +85,14 @@ export class Markers {
 	/** The first event where a tool could follow has come (the first assistant message_start or tool call). The verdict is then taken (src/pi-json.ts) and kept: a marker that comes later is no evidence of the setup that tool ran in. */
 	checkpoint = false;
 
+	/** The markers so far, in a set of their own: later ones do not reach it. */
+	copy(): Markers {
+		const m = new Markers();
+		m.sandbox.push(...this.sandbox);
+		m.gate.push(...this.gate);
+		return m;
+	}
+
 	add(customType: unknown, details: unknown): void {
 		if (customType === SANDBOX_MARKER) this.sandbox.push(details);
 		else if (customType === GATE_MARKER) this.gate.push(details);
@@ -106,7 +116,7 @@ export class Markers {
 
 	private sandboxProblem(noBash: boolean): string | undefined {
 		const n = this.sandbox.length;
-		if (n === 0) return "crew refuses this step: Pi sent no sandbox marker before the first tool call, so crew cannot see that bash runs in the container (an older northernaut-pi, or the sandbox-bash extension did not load)";
+		if (n === 0) return "crew refuses this step: Pi sent no sandbox marker before the first assistant message, so crew cannot see that bash runs in the container (an older northernaut-pi, or the sandbox-bash extension did not load)";
 		if (n > 1) return `crew refuses this step: Pi sent ${n} sandbox markers and crew needs exactly one (another extension may be sending one)`;
 		const d = this.sandbox[0];
 		if (noBash) return isObject(d) && d.active !== true && d.reason === NO_BASH_REASON ? undefined : `crew refuses this step: it has no bash tool, so the sandbox marker must say ${NO_BASH_REASON}${isObject(d) && d.reason !== undefined ? ` (it says: ${said(d.reason)})` : ""}`;
@@ -122,7 +132,7 @@ export class Markers {
 		if (n > 1) return `crew refuses this step: Pi sent ${n} gate markers and crew reads exactly one`;
 		const d = this.gate[0];
 		const vars = isObject(d) && !("error" in d) && isObject(d.vars) ? d.vars : undefined;
-		const why = n === 0 ? "it sent no gate marker before the first tool call" : isObject(d) && "error" in d ? `its gate marker failed: ${said(d.error)}` : undefined;
+		const why = n === 0 ? "it sent no gate marker before the first assistant message" : isObject(d) && "error" in d ? `its gate marker failed: ${said(d.error)}` : undefined;
 		for (const name of names) {
 			if (name === COMMAND_RULES_VAR) {
 				const bad = why ?? (rules ? rulesProblem(d, rules) : "crew did not say what it sent");
@@ -139,17 +149,30 @@ export class Markers {
 
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
 
-/** Why the gate marker `d` does not show that the gate read what crew sent in CREW_COMMAND_RULES, or undefined: `rules` ok, schema 3 or later, and each count crew sent echoed (`off`: accepted plus ignored). */
+/** Why the gate marker `d` does not show that the gate read what crew sent in CREW_COMMAND_RULES, or undefined: `rules` ok, schema 3 or later, and each count crew sent echoed (`off`: accepted plus ignored; `outside`: live plus `rowsIgnored`). */
 function rulesProblem(d: unknown, sent: RulesSent): string | undefined {
 	if (!isObject(d) || "error" in d) return undefined; // the caller names a missing or failed marker
 	if (d.rules !== "ok") return `its marker says rules ${said(d.rules)}${d.why ? ` (${said(d.why)})` : ""}`;
 	if (typeof d.schema !== "number" || d.schema < COMMAND_RULES_SCHEMA) return `its marker has schema ${said(d.schema)}, below ${COMMAND_RULES_SCHEMA}`;
 	const rows = isObject(d.rows) ? d.rows : undefined;
 	if (sent.rows && (num(rows?.block) !== sent.block || num(rows?.ask) !== sent.ask || num(rows?.allow) !== sent.allow)) return `it echoed rows ${said(JSON.stringify(d.rows))}, crew sent block ${sent.block}, ask ${sent.ask}, allow ${sent.allow}`;
-	if (sent.outside && num(d.outside) !== sent.outside) return `it echoed ${said(d.outside)} outside rows, crew sent ${sent.outside}`;
+	const dead = ignoredRows(d, sent);
+	if (dead === undefined) return `its rowsIgnored ${said(JSON.stringify(d.rowsIgnored))} names a row that is no outside allow row crew sent`;
+	if (sent.outside && (num(d.outside) === undefined || num(d.outside)! + dead.length !== sent.outside)) return `it echoed ${said(d.outside)} outside rows (${dead.length} ignored), crew sent ${sent.outside}`;
 	const ignored = Array.isArray(d.offIgnored) ? d.offIgnored.length : NaN;
 	if (sent.off !== undefined && (num(d.off) === undefined || num(d.off)! + ignored !== sent.off)) return `it echoed ${said(d.off)} off ids (${said(ignored)} ignored), crew sent ${sent.off}`;
 	return undefined;
+}
+
+/**
+ * The marker's `rowsIgnored` (northernaut-pi 8db78da): the outside rows that are dead at the gate, which `outside` no longer counts. Only an allow row
+ * crew sent may be there, each once (a dead allow row only refuses more); anything else is undefined, and the step is refused. A gate without the field ignores none.
+ */
+export function ignoredRows(d: unknown, sent: Pick<RulesSent, "outsideAllow">): string[] | undefined {
+	const list = isObject(d) ? d.rowsIgnored : undefined;
+	if (list === undefined || list === null) return [];
+	const mine = new Set(sent.outsideAllow ?? []);
+	return Array.isArray(list) && new Set(list).size === list.length && list.every((id) => typeof id === "string" && mine.has(id)) ? (list as string[]) : undefined;
 }
 
 /** A `list` or `run` the gate did not echo as sent: it only asks more, so the step runs and this is said once. */
@@ -160,12 +183,12 @@ export function listRunNote(d: unknown, sent: RulesSent): string | undefined {
 }
 
 const warned = new Set<string>();
-/** One line on stderr, once per process for each text. */
-export function warnOnce(text: string): void {
-	if (warned.has(text)) return;
-	warned.add(text);
+/** One line on stderr, once per process for each `key` (by default the text). */
+export function warnOnce(text: string, key = text): void {
+	if (warned.has(key)) return;
+	warned.add(key);
 	console.error(text);
 }
 
-/** An older gate sends no gate marker: said once for the process; the step runs, as no variable crew sends can loosen it. */
-export const warnNoGateMarker = (): void => warnOnce("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.");
+/** An older gate sends no gate marker: said once for each job (`job`: its id; a long-lived panel or board runs many, #309); the step runs, as no variable crew sends can loosen it. */
+export const warnNoGateMarker = (job: string): void => warnOnce("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.", `no-gate-marker ${job}`);

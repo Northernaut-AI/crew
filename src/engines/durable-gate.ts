@@ -163,14 +163,39 @@ export interface GateInput {
 	crewHome?: string;
 }
 
-const ask = (title: string, detail: string) => ({ block: true as const, reason: `${title} (blocked: no UI to confirm): ${detail}` });
+const ask = (title: string, detail: string, rule = "unchecked") => ({ reason: `${title} (blocked: no UI to confirm): ${detail}`, rule });
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * The gate's decision on one tool call. Fails closed: an error in the rules blocks the call, never allows it. `fsr`: the tool call's
+ * Crew's own decision on one tool call, with the rule that made it (#311): the Pi gate's ids where crew's copy has the same rule (`crew-state`, `outbound`,
+ * `readonly`, `outside`, `tier2`, `environment`, `grant`, `allowed`, `credential`, `unchecked`, and `jev` for a command the rules leave to Jev), `danger` for a
+ * dangerous command (crew's copy does not know the row), `none` for a tool no rule names. `reason` is set for a refusal. The rule never comes from the refusal's
+ * text, which ends with the worker's command.
+ */
+export interface GateVerdict {
+	reason?: string;
+	rule: string;
+}
+
+/**
+ * `gateVerdict` as a block, or undefined to allow. Fails closed: an error in the rules blocks the call, never allows it. `fsr`: the tool call's
  * resolver, when the caller checks more of the same call with it (Claude Code's Grep glob walk).
  */
-export function gateDecision(input: GateInput, rules: GateRules, fsr?: unknown): { block: true; reason: string } | undefined {
+export function gateDecision(input: GateInput, rules: GateRules, fsr?: unknown): { block: true; reason: string; rule: string } | undefined {
+	const v = gateVerdict(input, rules, fsr);
+	return v.reason === undefined ? undefined : { block: true, reason: v.reason, rule: v.rule };
+}
+
+/**
+ * What the job's gate log says of a shell command on crew's own gate (#311), in the Pi gate's words: `asked`, Jev rated it and `reason` is the outcome
+ * (`judge-allow`, `judge-ask`, rule `jev`); else crew's verdict, where a command left for Jev that nobody asked (an environment reader, no Jev key) is a refusal of `unchecked`.
+ */
+export function loggedDecision(v: GateVerdict, asked: boolean, reason: string | undefined): { decision: "allow" | "refuse" | "judge-allow" | "judge-ask"; rule: string } {
+	if (asked) return { decision: reason === undefined ? "judge-allow" : "judge-ask", rule: "jev" };
+	return v.reason === undefined ? { decision: "allow", rule: v.rule } : { decision: "refuse", rule: v.rule === "jev" ? "unchecked" : v.rule };
+}
+
+export function gateVerdict(input: GateInput, rules: GateRules, fsr?: unknown): GateVerdict {
 	try {
 		// One resolver per tool call, with the gate's file-system budget: each folder is read once for all checks.
 		return decide(input, rules, fsr ?? new rules.RealPaths(rules.FS_BUDGET));
@@ -179,19 +204,19 @@ export function gateDecision(input: GateInput, rules: GateRules, fsr?: unknown):
 	}
 }
 
-function decide(input: GateInput, rules: GateRules, fsr: unknown): { block: true; reason: string } | undefined {
+function decide(input: GateInput, rules: GateRules, fsr: unknown): GateVerdict {
 	const { tool, cwd, role } = input;
 	// Any tool, not only bash: a read of the panel token is enough to approve or merge through the panel.
 	const state = rules.crewStateHit(cwd, tool, input.input ?? {}, input.crewHome, fsr);
-	if (state) return { block: true, reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job and run files): ${tool}: ${state}` };
+	if (state) return { rule: "crew-state", reason: `crew ${role} may not read or change crew's own state (the panel token, settings, job and run files): ${tool}: ${state}` };
 	// The gate parses CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_GRANTED_COMMANDS; the same parse here keeps its rules (trimmed; globs: at most 100, each at most 200 characters).
 	const add = rules.parseTier2Globs(JSON.stringify(input.tier2Globs ?? []));
 	const exclude = rules.parseTier2Globs(JSON.stringify(input.tier2Exclude ?? []));
 	const extraTier2: Tier2Extra = exclude.length && takesTier2Exclude(rules) ? { add, exclude } : add;
 	if (tool === "bash" || tool === "powershell") {
 		const command = input.command ?? "";
-		if (rules.isOutbound(command)) return { block: true, reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };
-		if (rules.isDangerous(command)) return ask("Dangerous command", command);
+		if (rules.isOutbound(command)) return { rule: "outbound", reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };
+		if (rules.isDangerous(command)) return ask("Dangerous command", command, "danger");
 		let outside: string[];
 		let readOnly: boolean;
 		let tier2: string[];
@@ -207,12 +232,12 @@ function decide(input: GateInput, rules: GateRules, fsr: unknown): { block: true
 		} catch (e) {
 			return ask(`Command could not be checked (${message(e)})`, command);
 		}
-		if (readOnly) return undefined;
-		if (tier2.length) return ask(`Command touches Tier 2 or unchecked path(s): ${tier2.join(", ")}`, command);
-		if (beforeGrants) return ask("Unchecked command", command); // northernaut-pi 59840fb's step 5: no grant lets an environment reader through
-		if (rules.parseAllowedCommands(JSON.stringify(input.grantedCommands ?? [])).includes(command.trim())) return undefined;
-		if (rules.isAllowedCommand(command, input.allowedCommands ?? [])) return undefined;
-		return ask("Unchecked command", command);
+		if (readOnly) return { rule: "readonly" };
+		if (tier2.length) return ask(`Command touches Tier 2 or unchecked path(s): ${tier2.join(", ")}`, command, outside.length ? "outside" : "tier2");
+		if (beforeGrants) return ask("Unchecked command", command, "environment"); // northernaut-pi 59840fb's step 5: no grant lets an environment reader through
+		if (rules.parseAllowedCommands(JSON.stringify(input.grantedCommands ?? [])).includes(command.trim())) return { rule: "grant" };
+		if (rules.isAllowedCommand(command, input.allowedCommands ?? [])) return { rule: "allowed" };
+		return ask("Unchecked command", command, "jev"); // the one refusal `needsJev` may send to Jev
 	}
 	// Pi's read, grep, find and ls (and Claude Code's Read, Grep, Glob): a home credential file, a git config file with a token URL, a grep
 	// that reaches a credential file in the project (3d637f0, #53). Rules with no such check refuse these tools (fails closed).
@@ -224,7 +249,7 @@ function decide(input: GateInput, rules: GateRules, fsr: unknown): { block: true
 		} catch (e) {
 			return ask(`Path could not be checked (${message(e)})`, tool);
 		}
-		if (hit) return ask("Credential file", hit);
+		if (hit) return ask("Credential file", hit, "credential");
 	}
 	if (tool === "edit" || tool === "write") {
 		if (!input.path) return ask("File change with no path", tool);
@@ -234,9 +259,9 @@ function decide(input: GateInput, rules: GateRules, fsr: unknown): { block: true
 		} catch (e) {
 			return ask(`File change could not be checked (${message(e)})`, input.path);
 		}
-		if (hit) return ask("Tier 2 file", hit);
+		if (hit) return ask("Tier 2 file", hit, "tier2");
 	}
-	return undefined;
+	return { rule: "none" };
 }
 
 /** northernaut-pi permission-gate.ts: Jev's rating at or above which a command is refused, and how much of a command Jev gets (#205). */

@@ -26,7 +26,9 @@ describe("#299 M1: the owner's exact entries are checked with the gate's environ
 		const home = settingsHome({ allowedCommands: ["docker context ls", "ls config"] });
 		const job = newJob("t", tempDir("crew-followups-repo-"), DEFAULTS, {}, home);
 		const reads = (c: string) => c === "ls config";
-		assert.deepEqual(ownerCommandsFor(job, home).exact, ["docker context ls", "ls config"], "no reader given: nothing is left out for it");
+		assert.deepEqual(ownerCommandsFor(job, home, undefined), { exact: [], prefix: [] }, "no reader: no exact entry is sent, since none was checked (fails closed, #309)");
+		assert.equal(stepRequest(job, step(), DEFAULTS, "p", false, home).grantedCommands, undefined, "a step request built with no reader sends none either");
+		assert.deepEqual(ownerCommandsFor(job, home, () => false).exact, ["docker context ls", "ls config"]);
 		assert.deepEqual(ownerCommandsFor(job, home, reads).exact, ["docker context ls"]);
 		assert.deepEqual(stepRequest(job, step(), DEFAULTS, "p", false, home, reads).grantedCommands, ["docker context ls"]);
 	});

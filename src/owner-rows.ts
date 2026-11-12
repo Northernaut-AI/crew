@@ -12,7 +12,7 @@ import type { CommandRow } from "./owner-row-keys.ts";
  * The owner's command rows for one step, as CREW_COMMAND_RULES v1 (northernaut-pi ADR 0008 decision 4, ADR 0029), built only from the new settings keys:
  *   `commandRows` (block, ask)  -> `rows` with the same `do`
  *   `outsideRows`               -> `outside`
- *   `turnedOff`                 -> `off`, only ids the installed gate marks `locked: false`, never a folder deleter (northernaut-pi #101)
+ *   `turnedOff`                 -> `off`, only ids the installed gate marks `locked: false`, never a folder deleter (`FOLDER_DELETERS`)
  * `allowedCommands` and `askOnly` are NOT mapped: they keep their behaviour on every engine (grants, CREW_ALLOWED_COMMANDS, crew's own list mode).
  * No new key set: no variable and no gate rules loaded, so a step behaves as before. `list` stays 0 (phase 3); `exposes` and `runsCode` are never sent (northernaut-pi #101).
  */
@@ -27,6 +27,12 @@ export interface BuiltRules {
 
 /** The id the gate's own parser would refuse, so the owner's row is named in the park text. */
 export const unreadable = (why: string): Error => new Error(`crew refuses this step: northernaut-pi's parser cannot read the command rules crew built (${why}). This is a crew bug or a bad row in settings.json: fix the row, then run the step again.`);
+
+/** A row command with a `\\`: the gate's parser reads none (northernaut-pi 8db78da), and its own reason names several causes at once, so crew says which row and what to write. */
+export const backslashProblem = (rows: readonly CommandRow[]): string | undefined => {
+	const row = rows.find((r) => r.cmd.includes("\\"));
+	return row && `row ${JSON.stringify(row.id.slice(0, 64))}: its command holds a \\, which the gate does not read in a row. Write the path with / (for example C:/tools/x.exe)`;
+};
 
 /**
  * The value for `job`'s next step, validated by the installed gate's own `parseCommandRules`; undefined when none of `commandRows`, `outsideRows` and `turnedOff` applies. A value the parser
@@ -47,6 +53,8 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 	const unlocked = new Set(gate.GATE_ROWS.filter((r) => !r.locked).map((r) => r.id));
 	const off = wantOff.filter((id) => unlocked.has(id) && !deleterProblem(id));
 	if (!rows.length && !outside.length && !off.length) return undefined;
+	const slash = backslashProblem(rows);
+	if (slash) throw unreadable(slash);
 	const json = JSON.stringify({ v: 1, list: 0, run: runsWorkerCode(job) ? 1 : 0, ...(rows.length ? { rows } : {}), ...(off.length ? { off } : {}), ...(outside.length ? { outside } : {}) });
 	const parsed = gate.parseCommandRules(json, env);
 	if (parsed.status !== "ok") throw unreadable(parsed.status === "unreadable" ? parsed.why : "the gate reads it as absent");
@@ -64,6 +72,8 @@ export async function rowsProblem(rows: { commandRows: CommandRow[]; outsideRows
 	const unlocked = new Set(gate.GATE_ROWS.filter((r) => !r.locked).map((r) => r.id));
 	const bad = rows.turnedOff.find((id) => !unlocked.has(id));
 	if (bad !== undefined) return `turnedOff: ${JSON.stringify(bad.slice(0, 64))} is not a built-in row the installed gate lets you turn off`;
+	const slash = backslashProblem(rows.commandRows);
+	if (slash) return slash;
 	const value = JSON.stringify({ v: 1, ...(rows.commandRows.length ? { rows: rows.commandRows } : {}), ...(rows.turnedOff.length ? { off: rows.turnedOff } : {}), ...(rows.outsideRows.length ? { outside: rows.outsideRows } : {}) });
 	const parsed = gate.parseCommandRules(value, env);
 	return parsed.status === "unreadable" ? parsed.why : undefined;

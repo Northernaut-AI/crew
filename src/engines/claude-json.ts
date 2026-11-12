@@ -1,9 +1,10 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { type StepError, withCost } from "../engine.ts";
 import type { StepResult } from "../types.ts";
 import { type GateLogLine, inputDigest, markedId } from "./claude-gate.ts";
 import { Refusals } from "./durable-gate.ts";
+import { appendGateLine, prepareGateLog } from "../gate-log.ts";
 
 /** A line over this is never kept, as in PiJsonCollector; here it fails the step, since it could hold a tool call the coverage check must see. */
 const MAX_LINE = 5_000_000;
@@ -235,7 +236,7 @@ export class ClaudeJsonCollector {
 		const text = end.result ?? "";
 		if (!text.trim()) throw withCost(new Error("Claude Code's final message has no text"), cost);
 		const refusals = new Refusals();
-		for (const l of log) if (l.decision === "deny") refusals.add(l.tool, l.reason ?? "", l.command, l.tooLong, l.jev);
+		for (const l of log) if (l.decision === "deny") refusals.add(l.tool, l.reason ?? "", l.command, l.tooLong, l.jev, { rule: l.rule }); // the hook's own rule, never the text's (#311)
 		return { text, cost, toolCalls: this.toolUses.size, ...refusals.result() };
 	}
 }
@@ -270,10 +271,32 @@ export function parseGateLog(text: string): GateLogLine[] {
 	for (const raw of text.split(/\r?\n/)) {
 		try {
 			const l = JSON.parse(raw) as Partial<GateLogLine>;
-			if (l && typeof l.tool_use_id === "string" && typeof l.tool === "string" && (l.decision === "allow" || l.decision === "deny")) out.push(l as GateLogLine);
+			if (!l || typeof l.tool_use_id !== "string" || typeof l.tool !== "string" || (l.decision !== "allow" && l.decision !== "deny")) continue;
+			const { rule, ...line } = l as GateLogLine & { rule?: unknown };
+			out.push(typeof rule === "string" && RULE.test(rule) ? { ...line, rule } : line); // a rule that is no rule id is dropped: its command then has no line in the job's gate log
 		} catch {
 			// an empty or cut line: its call has no line
 		}
 	}
 	return out;
+}
+
+const RULE = /^[A-Za-z0-9._:-]{1,64}$/;
+
+/**
+ * The step's shell commands, from the hook's log into the job's gate log (#311), each as the Pi gate writes it: with Jev's rating `judge-allow` or `judge-ask`,
+ * else `allow` or `refuse`, and the hook's own rule. `hookLog`: the attempt's CREW_CLAUDE_GATE_LOG. True when every Bash line is there: the step then has the gate log evidence (`Step.gateLog`).
+ */
+export function copyGateLines(jobLog: string | undefined, hookLog: string): boolean {
+	if (jobLog === undefined || !prepareGateLog(jobLog)) return false;
+	let log: GateLogLine[];
+	try {
+		log = parseGateLog(readFileSync(hookLog, "utf8"));
+	} catch {
+		return false; // no hook log to read: the counts are unknown, and the step's own error stands
+	}
+	return log.filter((l) => l.tool === "Bash").map((l) => {
+		const deny = l.decision === "deny";
+		return l.rule !== undefined && appendGateLine(jobLog, { tool: "bash", decision: l.jev !== undefined ? (deny ? "judge-ask" : "judge-allow") : deny ? "refuse" : "allow", rule: l.rule, command: l.command ?? "" });
+	}).every(Boolean);
 }

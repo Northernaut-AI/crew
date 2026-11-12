@@ -1,6 +1,7 @@
 import type { SandboxConfig } from "../config.ts";
 import { removeSandbox, trialSandbox, type DockerCli } from "../sandbox.ts";
-import type { Engine, StepRequest, StepResult } from "../types.ts";
+import { commandRulesFor } from "../owner-rows.ts";
+import type { Engine, Job, StepRequest, StepResult } from "../types.ts";
 
 /**
  * One trial step under a run's own cap, shared by `crew improve` and `crew bench` (#178, ADR 0025), moved out of src/improve/index.ts:
@@ -21,6 +22,15 @@ export interface TrialSpend {
 	costTotal: number;
 	costCap: number;
 	failedStepCost: number;
+}
+
+/**
+ * The owner's command rows for an improve or bench step (#313), built as a job step's are (`commandRulesFor`): `folder` is the checkout whose settings entry applies
+ * (the job's own, or northernaut-pi for the coach). Pi sends the value; another engine refuses the step when rows apply. A value the gate's parser cannot read throws.
+ */
+export async function trialRules(job: Job, home: string, folder: string): Promise<{ commandRules?: string }> {
+	const rules = await commandRulesFor({ ...job, repo: folder, baseRepo: undefined }, home);
+	return rules ? { commandRules: rules.json } : {};
 }
 
 export class BudgetExceeded extends Error {

@@ -14,12 +14,20 @@ export function splitRule(note: string): { note: string; rule?: string } {
  * The Tier 2 paths in the gate's refusal (#99): the path of a refused file change, or the plain paths a refused command
  * names. A path outside the project or built from a variable is refused too, but it is no Tier 2 file, so it is left out.
  */
-export function tier2Refused(refusal: string): string[] {
-	const reason = splitRule(refusal).note;
+export function tier2Refused(refusal: string, own = false): string[] {
+	const reason = own ? refusal : splitRule(refusal).note; // `own`: crew's own text has no suffix to strip (`OwnRule`)
 	const file = /^Tier 2 file \(blocked: no UI to confirm\): ([^\n]+)/.exec(reason);
 	if (file) return [file[1].trim().slice(0, 120)];
 	const command = /^Command touches Tier 2 or unchecked path\(s\): (.*?) \(blocked: no UI to confirm\): /.exec(reason);
 	return command ? command[1].split(/, (?![^(]*\))/).filter((p) => p && !/\((outside the project|built from a variable[^)]*)\)$/.test(p)).map((p) => p.slice(0, 120)) : [];
+}
+
+/**
+ * A refusal crew's own gate made (the durable and Claude Code engines, #311): its text ends with the worker's command, so no rule is read from it
+ * (a command that ends with ` [rule x]` names none); `rule` is the one of crew's own decision. Absent: the Pi gate's note, whose own suffix is the last thing in it.
+ */
+export interface OwnRule {
+	rule?: string;
 }
 
 /** A command the gate refused only because no one could check it (#101): no Jev answer, or Jev rated it possibly destructive. */
@@ -39,10 +47,10 @@ const HIDDEN = /[^\P{Cc}\n\t\r]|[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u;
  *   what the step ran, so only the cut is kept, to show;
  * - "hidden character": one the person cannot see (HIDDEN).
  * One word alone (`make`) and a command that ends with an option (`npm test --ci`) are grantable since #158: grants match exactly
- * (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), so no plain words can follow them.
+ * (CREW_GRANTED_COMMANDS, northernaut-pi ab2a368), so no plain words can follow them. `own`: see `OwnRule`.
  */
-export function jevAsk(command: string, refusal: string, tooLong = false, rating?: number | "unavailable"): CommandAsk | undefined {
-	const { note: reason, rule } = splitRule(refusal);
+export function jevAsk(command: string, refusal: string, tooLong = false, rating?: number | "unavailable", own?: OwnRule): CommandAsk | undefined {
+	const { note: reason, rule } = own ? { note: refusal, rule: own.rule } : splitRule(refusal);
 	const title = GRANTABLE.exec(reason)?.[1];
 	const raw = command.trim();
 	if (!title || !raw) return undefined;
@@ -87,13 +95,13 @@ export class Refusals {
 	/** Refusals that are no whole ask in `asks` (#221): another reason, no command, an ungrantable ask, or one past MAX_ASKS. */
 	private others = 0;
 
-	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut; `jev`: the gate log's rating. */
-	add(tool: string, refusal: string, command?: string, tooLong = false, jev?: number | "unavailable"): void {
-		const { note: reason, rule } = splitRule(refusal);
+	/** One refused tool call. `command`: a shell command, trimmed and cut to at most MAX_ASK_CHARS + 1; `tooLong`: measured before the cut; `jev`: the gate log's rating; `own`: see `OwnRule`. */
+	add(tool: string, refusal: string, command?: string, tooLong = false, jev?: number | "unavailable", own?: OwnRule): void {
+		const { note: reason, rule } = own ? { note: refusal, rule: own.rule } : splitRule(refusal);
 		const keep = (text: string) => {
 			if (rule && this.rules.size < 3 * MAX_BLOCKED) this.rules.set(text, rule);
 		};
-		for (const p of tier2Refused(refusal)) {
+		for (const p of tier2Refused(refusal, !!own)) {
 			if (this.tier2.size >= MAX_BLOCKED) continue;
 			this.tier2.add(p);
 			keep(p);
@@ -111,7 +119,7 @@ export class Refusals {
 			this.blocked.add(blockedLine(command));
 			keep(blockedLine(command));
 		}
-		const ask = jevAsk(command, refusal, tooLong, jev);
+		const ask = jevAsk(command, refusal, tooLong, jev, own);
 		const into = ask?.why ? this.ungrantable : this.asks;
 		if (ask && (into.has(ask.command) || into.size < MAX_ASKS)) into.set(ask.command, ask);
 		if (!ask || ask.why || into.get(ask.command) !== ask) this.others++;

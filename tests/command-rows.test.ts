@@ -42,13 +42,13 @@ describe("CREW_COMMAND_RULES from the settings", () => {
 		const settings = {
 			commandRows: [{ id: "no-tf", do: "block", cmd: "terraform apply", note: "ask the platform team" }, { id: "ask-make", do: "ask", cmd: "make deploy*" }],
 			outsideRows: [{ id: "apps", path: "/Applications", do: "allow" }, { id: "tmp", path: "/private/tmp/crewdiag*", do: "ask", note: "scratch" }],
-			turnedOff: ["danger:git-reset-hard", "danger:git-clean"],
+			turnedOff: ["danger:git-reset-hard", "danger:git-branch-d"],
 		};
 		const built = await build(settings);
 		assert.deepEqual(built?.value, {
 			v: 1, list: 0, run: 0,
 			rows: [{ id: "no-tf", do: "block", cmd: "terraform apply", note: "ask the platform team" }, { id: "ask-make", do: "ask", cmd: "make deploy*" }],
-			off: ["danger:git-reset-hard", "danger:git-clean"],
+			off: ["danger:git-reset-hard", "danger:git-branch-d"],
 			outside: [{ id: "apps", path: "/Applications", do: "allow" }, { id: "tmp", path: "/private/tmp/crewdiag*", do: "ask", note: "scratch" }],
 		});
 		assert.ok(!("exposes" in (built?.value ?? {})) && !("runsCode" in (built?.value ?? {})));
@@ -59,7 +59,7 @@ describe("CREW_COMMAND_RULES from the settings", () => {
 		const j = job();
 		const dir = home(exact);
 		assert.equal(await commandRulesFor(j, dir, api), undefined, "no new key: no value, and the gate's rules are not even loaded");
-		const req = stepRequest(j, step(), DEFAULTS, "p", false, dir);
+		const req = stepRequest(j, step(), DEFAULTS, "p", false, dir, () => false); // with a reader, as the flow gives one (#309)
 		assert.deepEqual(req.grantedCommands, ["docker context ls"], "an exact entry is a grant, as on origin/main");
 		assert.equal(req.commandRules, undefined);
 		const env = stepEnv(req, {}, []);
@@ -90,14 +90,14 @@ describe("CREW_COMMAND_RULES from the settings", () => {
 	test("an off id of a locked or unknown row, or a folder deleter, is never sent; the file refuses a deleter", async () => {
 		const built = await build({ commandRows: [{ id: "b", do: "block", cmd: "terraform" }], turnedOff: ["danger:sudo", "danger:nope", "danger:git-branch-d"] });
 		assert.deepEqual(built?.value.off, ["danger:git-branch-d"]);
-		for (const id of ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item"]) {
-			assert.throws(() => checkSettings({ turnedOff: [id] }), /waits for northernaut-pi #101/, id);
-			assert.throws(() => checkSettings({ repos: { "/r": { turnedOff: [id] } } }), /waits for northernaut-pi #101/, id);
+		for (const id of ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"]) { // git clean removes untracked files, a Tier 2 one too (#313)
+			assert.throws(() => checkSettings({ turnedOff: [id] }), /deletes folders or untracked files: crew keeps it on, it cannot be turned off/, id);
+			assert.throws(() => checkSettings({ repos: { "/r": { turnedOff: [id] } } }), /deletes folders or untracked files: crew keeps it on, it cannot be turned off/, id);
 		}
 	});
 
 	test("a CI, fix or plain job gets block and ask rows only: no off, no outside allow", async () => {
-		const settings = { commandRows: [{ id: "b", do: "block", cmd: "terraform" }], outsideRows: [{ id: "a", path: "/Applications", do: "allow" }, { id: "k", path: "/opt/x", do: "block" }], turnedOff: ["danger:git-clean"] };
+		const settings = { commandRows: [{ id: "b", do: "block", cmd: "terraform" }], outsideRows: [{ id: "a", path: "/Applications", do: "allow" }, { id: "k", path: "/opt/x", do: "block" }], turnedOff: ["danger:git-branch-d"] };
 		for (const over of [{ pushTo: "x" }, { plain: true }, { ci: { allowedCommands: [] } }] as unknown as Partial<Job>[]) {
 			const built = await build(settings, over);
 			assert.deepEqual(built?.value, { v: 1, list: 0, run: 0, rows: [{ id: "b", do: "block", cmd: "terraform" }], outside: [{ id: "k", path: "/opt/x", do: "block" }] }, JSON.stringify(over));

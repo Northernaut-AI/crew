@@ -92,8 +92,8 @@ describe("the sandbox load marker (ADR 0008, #250)", () => {
 
 	test("a marker after the first tool is too late: refused, also when it says active: true, and it stays refused", () => {
 		const c = run(SANDBOXED, tool, sandbox());
-		assert.match(c.refused ?? "", /no sandbox marker before the first tool call/);
-		assert.throws(() => c.result(), /no sandbox marker before the first tool call/);
+		assert.match(c.refused ?? "", /no sandbox marker before the first assistant message/);
+		assert.throws(() => c.result(), /no sandbox marker before the first assistant message/);
 	});
 
 	test("a second marker after the first tool: refused at once, the step is stopped", () => {
@@ -124,7 +124,7 @@ describe("the gate marker (ADR 0008 decision 6, I6)", () => {
 	});
 
 	test("no gate marker while crew sent CREW_TIER2_EXCLUDE: refused, the installed gate does not report it", () => {
-		assert.match(run(EXCLUDING, tool).refused ?? "", /the installed gate does not report CREW_TIER2_EXCLUDE \(crew sent 2 entries; it sent no gate marker before the first tool call\)/);
+		assert.match(run(EXCLUDING, tool).refused ?? "", /the installed gate does not report CREW_TIER2_EXCLUDE \(crew sent 2 entries; it sent no gate marker before the first assistant message\)/);
 		assert.throws(() => run(EXCLUDING, done).result(), /does not report CREW_TIER2_EXCLUDE/);
 	});
 
@@ -143,7 +143,7 @@ describe("the gate marker (ADR 0008 decision 6, I6)", () => {
 
 	test("two gate markers: refused (crew reads exactly one); a gate marker after the first tool is too late", () => {
 		assert.match(run(EXCLUDING, gate(), gate(), tool).refused ?? "", /2 gate markers/);
-		assert.match(run(EXCLUDING, tool, gate()).refused ?? "", /does not report CREW_TIER2_EXCLUDE.*before the first tool call/);
+		assert.match(run(EXCLUDING, tool, gate()).refused ?? "", /does not report CREW_TIER2_EXCLUDE.*before the first assistant message/);
 	});
 
 	test("no restricting field sent: a missing gate marker does not park the step, and the collector says it was missing", () => {
@@ -224,7 +224,7 @@ describe("a sandboxed step's launch", () => {
 	test("a Pi that starts a tool with no marker is stopped at once, its process group killed, not waited for", { skip }, async () => {
 		const pidFile = join(tempDir("crew-pid-"), "pid");
 		const started = Date.now();
-		await assert.rejects(play(fakePi(`echo $$ > ${pidFile}\n${echo(tool)}\nsleep 30`)), /sent no sandbox marker/);
+		await assert.rejects(play(fakePi(`echo $$ > ${pidFile}\n${echo(tool)}\nsleep 30`)), (e: Error & { markerRefused?: true }) => /sent no sandbox marker/.test(e.message) && e.markerRefused === true, "marked as a marker refusal (#309)");
 		assert.ok(Date.now() - started < 10_000);
 		const pid = Number(readFileSync(pidFile, "utf8"));
 		const alive = () => {
