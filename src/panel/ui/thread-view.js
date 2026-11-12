@@ -157,7 +157,7 @@ function allActions(j) {
 function drawer(j) {
 	const models = [...new Map((j.steps ?? []).map((s) => [s.role, s.model])).entries()];
 	const command = nextHint(j, state.prBase).command ?? `crew status ${j.id}`;
-	const notes = [j.note, ...fallbackNotes(j)].filter(Boolean).map((n) => `<p class="job-note">${esc(n)}</p>`).join("");
+	const notes = [j.note, ...fallbackNotes(j), ...new Set((j.steps ?? []).map((s) => s.gateNote))].filter(Boolean).map((n) => `<p class="job-note">${esc(n)}</p>`).join("");
 	return `<aside class="drawer" id="details-${esc(j.id)}" aria-labelledby="details-title" data-results ${state.detailsOpen ? "" : "hidden"}>
 		<div class="drawer-head"><h2 id="details-title" tabindex="-1">Details</h2><button type="button" class="icon-btn" data-details aria-expanded="true" aria-label="Close details">${icon(ICON.close)}</button></div>
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${approvalsText(j) ? `<dt>Approvals</dt><dd>${esc(approvalsText(j))}</dd>` : ""}${sandboxText(j) ? `<dt>Sandbox</dt><dd>${esc(sandboxText(j))}</dd>` : ""}${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>

@@ -26,7 +26,7 @@ const home = (settings: object) => {
 const job = (over: Partial<Job> = {}): Job => ({ ...newJob("t", tempDir("crew-rows-repo-"), DEFAULTS, {}, home({})), ...over });
 const build = async (settings: object, over: Partial<Job> = {}) => {
 	const built = await commandRulesFor(job(over), home(settings), api);
-	return built && { ...built, value: JSON.parse(built.json) as Record<string, unknown> };
+	return built && { ...built, value: JSON.parse(built.json ?? "null") as Record<string, unknown> };
 };
 const step = (): Step => ({ role: "worker", round: 1, sessionId: "s", model: "m", cost: 0, startedAt: "", status: "running" } as unknown as Step);
 

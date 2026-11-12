@@ -7,6 +7,7 @@ import { ARC_TOOLS, piRepoDir, SAFE_ARG, SAFE_PATH, sandboxSetBy, validModelName
 import { isClosedPipe, killTree, stepEnv, withCost } from "../engine.ts";
 import { gateRulesRepo } from "../gate-proof.ts";
 import { type ClaudeSettings, readSettings } from "../settings.ts";
+import { LIST_PI_ONLY } from "../engine-types.ts";
 import type { Engine, StepRequest, StepResult } from "../types.ts";
 import { ClaudeJsonCollector, copyGateLines, parseGateLog } from "./claude-json.ts";
 import { type AllowedSkill, allowedSkills, checkSkills, copyAllowedSkills, describeSkill, skillNames, unreadYaml } from "./claude-skills.ts";
@@ -386,6 +387,6 @@ export class RouterEngine implements Engine {
 	}
 	readonly holdsBudget = (model: string): boolean => model.startsWith("anthropic/"); // Claude Code holds a step to --max-budget-usd; Pi does not (#200)
 	runStep(req: StepRequest): Promise<StepResult> {
-		return (this.holdsBudget(req.model) ? this.claude : this.pi).runStep(req);
+		return this.holdsBudget(req.model) ? this.claude.runStep(req).then((r) => (req.listRules ? { ...r, gateNote: LIST_PI_ONLY } : r)) : this.pi.runStep(req);
 	}
 }

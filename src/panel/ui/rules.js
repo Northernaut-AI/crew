@@ -16,6 +16,12 @@ export const ASK_NAMES = {
 
 /** The risk the owner reads next to the allowed commands: the same words in the confirm and the page, and a test keeps them. */
 export const ALLOWED_RISK = "Allowed commands run on this machine without asking.";
+/** The risk the owner reads at the compound-commands switch (`gateList`, ADR 0008 phase 3); a test keeps the words. */
+export const GATE_LIST_RISK = "Compound commands whose every part is read-only run without asking.";
+/** With it: what a part may also be, and where it then runs. */
+export const GATE_LIST_ALSO = "A part may also be one of your exact allowed commands, which then runs in each project folder a cd leads to (cd ./sub && make test).";
+/** Shown at the switch when the installed gate does not read crew's command rules: with allowed commands a step would stop. */
+export const GATE_LIST_OLD = "The installed gate does not read crew's command rules (they need northernaut-pi c189c06 or later, and part-by-part judgement 8db78da): with gateList on, a step that has allowed commands stops, and any other step runs as with it off.";
 export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change. With merge not listed, crew merges your own local jobs when its checks pass.";
 
 const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
@@ -23,6 +29,9 @@ const ACTION = { ask: "Asks you", refuse: "Refused", allow: "Allowed" };
 
 /** Said when saved turned-off rows have no checkbox because the gate's rules did not load: Save sends them back unchanged. */
 export const OFF_KEPT = "the installed gate's rules could not be read; turned-off rows kept as they are";
+
+/** The risk of turning a built-in gate row off (#278, ADR 0008 decision 4.4), shown where a row has the checkbox; a test keeps the words. */
+export const OFF_RISK = "A built-in row you turn off no longer stops its command (for example git reset --hard): the command then runs when it is one of your allowed commands or Jev rates it safe.";
 
 /** The line under an owner's block row, in the words of ADR 0008 decision 4. */
 export const BLOCK_NOTE = "stops the command when it is typed; it does not stop code the worker writes and then runs";
@@ -82,7 +91,14 @@ export function rulesSection(rules, scope) {
 		<p class="note warn" id="s-allowed-risk">${esc(ALLOWED_RISK)}</p>
 		<label for="s-allowed">${scope ? "For this folder (the entries for all folders apply here too)" : "For all folders"}</label>
 		<textarea id="s-allowed" class="field mono" rows="4" data-initial="${esc(JSON.stringify(rules.allowedCommands))}" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-allowed-help">${esc(rules.allowedCommands.join("\n"))}</textarea>
-		<p id="s-allowed-help" class="muted">One per line: an exact command (<code>docker context ls</code>), which runs as a grant does, or a start with <code>*</code> at the end (<code>flutter test *</code>), which also takes plain words after it, in a sandbox with no network only. A start on <code>npx</code>, <code>node</code>, <code>python</code>, <code>bash</code>, <code>env</code>, <code>xargs</code>, <code>docker</code>, <code>make</code> or a path is refused. Crew refuses, when you save, a variable, <code>$(</code> or a backtick, <code>-c</code> or <code>eval</code>, <code>sudo</code>, a pipe, <code>;</code> or <code>&amp;&amp;</code>, a command that sends work outside, reads a secret or acts for a person. A command in the list of "ask me" above is never allowed here.</p>
+		<p id="s-allowed-help" class="muted">One per line: an exact command (<code>docker context ls</code>), which runs as a grant does, or a start with <code>*</code> at the end (<code>flutter test *</code>), which also takes plain words after it, in a sandbox with no network only. A start on a program that runs repo code or other programs is refused: a package manager or runner (<code>npm</code>, <code>npx</code>, <code>yarn</code>, <code>uv</code>, <code>go</code>, <code>cargo</code>, <code>make</code>, <code>gradle</code>), an interpreter or a shell (<code>node</code>, <code>python</code>, <code>java</code>, <code>bash</code>, <code>pwsh</code>), <code>env</code>, <code>xargs</code>, <code>docker</code>, <code>git</code> before its subcommand, or a path; write such a command out in full. Crew refuses, when you save, a variable, <code>$(</code> or a backtick, <code>-c</code> or <code>eval</code>, <code>sudo</code>, a pipe, <code>;</code> or <code>&amp;&amp;</code>, a command that sends work outside, reads a secret or acts for a person. A command in the list of "ask me" above is never allowed here.</p>
+		<h3>Compound commands</h3>
+		<p class="note warn" id="s-gate-list-risk">${esc(GATE_LIST_RISK)} ${esc(GATE_LIST_ALSO)}</p>
+		<p class="note warn" id="s-gate-list-old" role="status" ${rules.gate?.reads === false ? "" : "hidden"}>${esc(GATE_LIST_OLD)}</p>
+		<div class="setting"><div class="grow"><label for="s-gate-list">Judge a compound command part by part (<code>gateList</code>)</label>
+			<p class="when-off" id="s-gate-list-off">Off: a command joined with <code>&amp;&amp;</code>, <code>;</code> or <code>|</code> is rated as a whole by Jev, or asked about.</p>
+			<p class="when-on" id="s-gate-list-on">On${scope ? " in this folder (its own value, or the one for all folders)" : " for all folders"}: such a command runs when every part is plainly read-only, a <code>cd</code> into a folder of the project, or one of your exact allowed commands. Pi steps only; hard refusals never change.</p></div>
+			<input type="checkbox" role="switch" id="s-gate-list" class="switch" aria-describedby="s-gate-list-risk s-gate-list-off s-gate-list-on" data-initial="${rules.gateList ? "1" : "0"}" ${rules.gateList ? "checked" : ""}></div>
 		<h3>Command rows</h3>
 		<p class="note warn" id="s-rows-risk" role="status" ${rules.gate?.reads === false ? "" : "hidden"}>${esc(rules.gate?.problem ? `The installed gate's rules could not be read (${rules.gate.problem}): these rows are saved but not in force.` : "The installed gate does not read command rows (it needs northernaut-pi c189c06 or later): these rows are saved but not in force, and a step that has them stops.")}</p>
 		<label for="s-command-rows">Block or ask for a command</label>
@@ -95,6 +111,7 @@ export function rulesSection(rules, scope) {
 		<p class="note warn" id="s-off-kept" role="status" ${(rules.turnedOff ?? []).length && !rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_KEPT)}</p>
 		<h3>The rules in force</h3>
 		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above and under Tier 2 files.</p>
+		<p class="note warn" id="s-off-risk" ${rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_RISK)}</p>
 		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}`;
 }
 
@@ -102,7 +119,7 @@ export function rulesSection(rules, scope) {
 export const approvalsWarning = (value) => ({ hidden: value !== "list" });
 
 /** What Save sends for this section: only what changed, as the other per-folder values are. `read`: the page's controls as plain values. */
-export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed, commandRows = /** @type {string | undefined} */ (undefined), initialCommandRows = /** @type {unknown[]} */ ([]), outsideRows = /** @type {string | undefined} */ (undefined), initialOutsideRows = /** @type {unknown[]} */ ([]), turnedOff = /** @type {string[] | undefined} */ (undefined), initialOff = /** @type {string[]} */ ([]), offBoxes = /** @type {string[] | undefined} */ (undefined) }) {
+export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, initialAsk, allowed, initialAllowed, commandRows = /** @type {string | undefined} */ (undefined), initialCommandRows = /** @type {unknown[]} */ ([]), outsideRows = /** @type {string | undefined} */ (undefined), initialOutsideRows = /** @type {unknown[]} */ ([]), turnedOff = /** @type {string[] | undefined} */ (undefined), gateList = /** @type {boolean | undefined} */ (undefined), initialGateList = false, initialOff = /** @type {string[]} */ ([]), offBoxes = /** @type {string[] | undefined} */ (undefined) }) {
 	const ask = [...ticked, ...linesOf(patterns)];
 	// A saved id with no checkbox (the gate's rules did not load) is never dropped: it goes back as it was.
 	const kept = turnedOff === undefined ? initialOff : [...new Set([...turnedOff, ...initialOff.filter((id) => offBoxes && !offBoxes.includes(id))])];
@@ -113,5 +130,6 @@ export function rulesUpdate({ approvals, approvalsInitial, ticked, patterns, ini
 		...(commandRows !== undefined && JSON.stringify(rowsOfLines(commandRows, false)) !== JSON.stringify(initialCommandRows) ? { commandRows: rowsOfLines(commandRows, false) } : {}),
 		...(outsideRows !== undefined && JSON.stringify(rowsOfLines(outsideRows, true)) !== JSON.stringify(initialOutsideRows) ? { outsideRows: rowsOfLines(outsideRows, true) } : {}),
 		...(kept.length !== initialOff.length || kept.some((id) => !initialOff.includes(id)) ? { turnedOff: kept } : {}),
+		...(gateList !== undefined && gateList !== initialGateList ? { gateList } : {}),
 	};
 }

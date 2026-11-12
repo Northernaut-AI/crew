@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { APPROVALS_IGNORED, newJob, prepareTree } from "../src/flow-new-job.ts";
-import { ownerCommandProblems } from "../src/owner-check.ts";
+import { ownerCommandProblems, programWord, runsRepoCode } from "../src/owner-check.ts";
 import { ownerCommandsFor } from "../src/owner-job.ts";
 import { askedFor } from "../src/owner-rules.ts";
 import { stepRequest } from "../src/step-request.ts";
@@ -79,6 +79,22 @@ describe("#299 M4: a prefix is checked with the space after it", () => {
 
 	test("a prefix that is fine either way is still saved", async () => {
 		assert.deepEqual(await problems(["flutter test *", "docker context ls"]), []);
+	});
+
+	test("#299, the last Minor of the #294 review: a start on a program that runs repo code or other programs is refused, whatever follows the program word; the exact command is saved", async () => {
+		const old = ["npm run *", "pnpm run *", "yarn run *", "npm test *", "uv run *", "go run *", "cargo run *", "java *", "busybox sh *", "pwsh *", "git *"];
+		const review = ["npm *", "pnpm *", "yarn *", "uv *", "go *", "cargo *", "npm t *", "npm run-script *", "npm -s test *", "npm --silent run *", "NPM run *", "npm.cmd run *", "pwsh.exe *", "powershell *", "javaw *", "git -C sub *", "git --no-pager *", "pnpm build *", "yarn build *", "npm start *"];
+		const more = ["npm  run build *", "java -jar x.jar *", "cargo test *", "python3.12 x.py *", "pip3 install *", "Bun.EXE x *", "gradlew.bat build *", "build.ps1 *", "deno task *", "cmd /k *", "fish *", "mvnw verify *", "dotnet test *", "poetry run *"];
+		for (const e of [...old, ...review, ...more.filter((m) => m !== "build.ps1 *")]) assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* on a program that runs/, e);
+		assert.deepEqual(await problems(["npm test", "npm run build", "go run ./cmd/x", "java -version", "cargo test", "git -C sub status", "git log *", "git status", "gitk *", "javac *", "build.ps1 *", "flutter test *", "golangci-lint run *"]), [], "exact commands, and starts on a program that is not in the set (a longer word is another program)");
+		for (const e of ["corepack *", "volta run *", "nix run *", "py -m x *", "nodejs *", "pypy3 *", "ts-node *", "tsx *", "pytest *", "just *", "rake *", "bundle exec *", "mise exec *", "asdf exec *", "nvm exec *", "fnm exec *"]) assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* on a program that runs/, e);
+		for (const e of ['"npm" *', "'npm' *", 'n"p"m *', "'make' build *"]) assert.match((await problems([e]))[0] ?? "saved", /refused, a start with \* holds a quote/, e);
+		assert.deepEqual(await problems(['echo "hi"']), [], "an exact command may hold quotes");
+	});
+
+	test("the program word is the basename in lower case, without .exe, .cmd, .bat or .ps1 and without a version suffix; git only before its subcommand", () => {
+		assert.deepEqual(["NPM.CMD", "python3.12", "pip3", "C:/tools/Node.exe", "bin\\go1.22", "gradlew.bat", "pwsh.ps1", "javac", "git"].map(programWord), ["npm", "python", "pip", "node", "go", "gradlew", "pwsh", "javac", "git"]);
+		assert.deepEqual(["git", "git -C sub", "git --no-pager log", "git log", "git  status -s", "npm", "yarn build", "flutter test"].map(runsRepoCode), [true, true, true, false, false, true, true, false]);
 	});
 });
 

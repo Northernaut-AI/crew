@@ -136,7 +136,8 @@ export class Markers {
 		for (const name of names) {
 			if (name === COMMAND_RULES_VAR) {
 				const bad = why ?? (rules ? rulesProblem(d, rules) : "crew did not say what it sent");
-				if (bad) return `crew refuses this step: the installed gate does not report ${name} (crew sent ${restricting[name]} ${restricting[name] === 1 ? "row" : "rows"}; ${bad}). Update northernaut-pi.`;
+				const listed = rules?.allow ? ` ${rules.allow} of them ${rules.allow === 1 ? "is" : "are"} your allowed commands, sent as rows because gateList is on: turn gateList off in Settings, Rules to run with this gate.` : "";
+				if (bad) return `crew refuses this step: the installed gate does not report ${name} (crew sent ${restricting[name]} ${restricting[name] === 1 ? "row" : "rows"}; ${bad}). Update northernaut-pi.${listed}`;
 				continue;
 			}
 			const got = vars?.[name];
@@ -175,11 +176,16 @@ export function ignoredRows(d: unknown, sent: Pick<RulesSent, "outsideAllow">): 
 	return Array.isArray(list) && new Set(list).size === list.length && list.every((id) => typeof id === "string" && mine.has(id)) ? (list as string[]) : undefined;
 }
 
-/** A `list` or `run` the gate did not echo as sent: it only asks more, so the step runs and this is said once. */
+/**
+ * A `list` or `run` the gate did not echo as sent, or a `list: 1` it read and does not act on: `listLive` is not true (northernaut-pi 8db78da), with the marker's `path` as the reason
+ * (a `PATH` entry in the project, `CDPATH`, `BASH_ENV`...); a gate before 8db78da has no `listLive`, and one that sent no marker read nothing. It only asks more, so the step runs and this is said.
+ */
 export function listRunNote(d: unknown, sent: RulesSent): string | undefined {
-	if (!isObject(d) || "error" in d || d.rules !== "ok") return undefined;
+	const whole = (why: string) => `crew: gateList is on, but the gate judges a compound command as a whole in this step (${why}); the step ran: it only asks more.`;
+	if (!isObject(d) || "error" in d || d.rules !== "ok") return sent.list === 1 ? whole("the installed gate sent no marker that read it: update northernaut-pi") : undefined;
 	const off = (["list", "run"] as const).filter((k) => sent[k] !== undefined && d[k] !== sent[k]);
-	return off.length ? `crew: the gate did not echo ${off.join(" and ")} as sent (${off.map((k) => `${k} ${said(d[k])}, sent ${sent[k]}`).join("; ")}); the step ran: it only asks more.` : undefined;
+	if (off.length) return `crew: the gate did not echo ${off.join(" and ")} as sent (${off.map((k) => `${k} ${said(d[k])}, sent ${sent[k]}`).join("; ")}); the step ran: it only asks more.`;
+	return sent.list === 1 && d.listLive !== true ? whole(typeof d.path === "string" && d.path ? said(d.path) : "the installed gate has no part-by-part judgement: update northernaut-pi") : undefined;
 }
 
 const warned = new Set<string>();

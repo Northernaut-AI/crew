@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
@@ -36,6 +36,21 @@ function setup(t: TestContext, script: FauxScript) {
 const step = (cwd: string, over: Partial<StepRequest> = {}): StepRequest => ({
 	role: "planner", sessionId: "j1-planner-r1", model: "fauxa/m1", tools: ["read"], prompt: "go", cwd, resume: false, ...over,
 });
+
+/**
+ * For this test, takes away what turns the gate's part-by-part judgement off on a person's machine (`perPartBlocker`): CDPATH, BASH_ENV, SHELLOPTS, BASHOPTS,
+ * and an empty or relative PATH entry (a trailing `;` on Windows is an empty one). Returns what it cleared, for a failure text.
+ */
+function withoutShellVars(t: TestContext): string {
+	const names = ["CDPATH", "BASH_ENV", "SHELLOPTS", "BASHOPTS"];
+	const saved = [...names, "PATH"].map((k) => [k, process.env[k]] as const);
+	for (const k of names) delete process.env[k];
+	process.env.PATH = (process.env.PATH ?? "").split(delimiter).filter((e) => isAbsolute(e)).join(delimiter);
+	t.after(() => {
+		for (const [k, v] of saved) v === undefined ? delete process.env[k] : (process.env[k] = v);
+	});
+	return `${names.join(", ")}, PATH entries that are not absolute`;
+}
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -223,6 +238,77 @@ describe("crew against real Pi", () => {
 		assert.ok(existsSync(join(repo, "fine.txt")), "the owner's exact allowed command still runs as a grant, as before phase 2b");
 		const lines = readFileSync(gateLogPath(home, job.id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { command: string; decision: string; rule: string });
 		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule]), [["touch blocked.txt", "refuse", "row:no-blocked"], ["touch fine.txt", "allow", "grant"]]);
+	});
+
+	// The autonomy test of #278 (item 6) and #299 item 3: a settings list and `gateList`, on the real gate.
+	test("autonomy: with allowed commands in the settings and gateList on, the real gate runs a listed command and a compound of allowed parts, asks about an unlisted one, and refuses a hard refusal whatever the list says (ADR 0008 phase 3)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const commands = ["touch listed.txt", "cd ./src && cat a.ts | grep export", "cat src/a.ts && touch listed.txt", "touch other.txt", "cat src/a.ts && touch other.txt", "git push --force"];
+		const { dir, agentDir } = setup(t, { worker: [...commands.map((command) => ({ tool: "bash", args: { command } })), { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		const shell = withoutShellVars(t);
+		const [home, repo] = [join(dir, "home"), join(dir, "repo")];
+		mkdirSync(home);
+		mkdirSync(join(repo, "src"), { recursive: true });
+		writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+		// By hand in the file, as an owner could write it: the panel's save refuses `git push --force`, and the gate refuses it whatever the list says.
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ gateList: true, allowedCommands: ["touch listed.txt", "git push --force"] }));
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const s: Step = { role: "worker", round: 1, sessionId: `${job.id}-worker-r1`, model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
+		const rules = await commandRulesFor(job, home, undefined, process.env, () => false);
+		assert.deepEqual(JSON.parse(rules?.list ?? "null"), { v: 1, list: 1, run: 0, rows: [{ id: "crew.allow.0", do: "allow", cmd: "touch listed.txt" }, { id: "crew.allow.1", do: "allow", cmd: "git push --force" }] });
+		const req = stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home, () => false, rules);
+		assert.equal(req.commandRules, undefined, "no owner rows: nothing for another engine");
+		const result = await new PiEngine(pi).runStep(req);
+		assert.equal(result.text, "done", "the gate echoed the allow rows, so the step ran");
+		assert.equal(result.gateNote, undefined, `the marker says listLive (shell variables cleared: ${shell})`);
+		assert.ok(existsSync(join(repo, "listed.txt")), "the listed command ran");
+		assert.ok(!existsSync(join(repo, "other.txt")), "the unlisted command did not run, alone or as a part");
+		assert.deepEqual(result.asks?.map((a) => a.command), ["touch other.txt", "cat src/a.ts && touch other.txt"], "the unlisted command is asked about (no Jev key here), never the listed one");
+		assert.ok(result.blocked?.includes("git push --force"), "the hard refusal is refused, and is no ask");
+		const lines = readFileSync(gateLogPath(home, job.id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { command: string; decision: string; rule: string; parts: string[] | null });
+		assert.deepEqual(lines.map((l) => [l.command, l.decision, l.rule, l.parts]), [
+			["touch listed.txt", "allow", "grant", null],
+			["cd ./src && cat a.ts | grep export", "allow", "parts", ["cd", "readonly", "readonly"]],
+			["cat src/a.ts && touch listed.txt", "allow", "parts", ["readonly", "row:crew.allow.0"]],
+			["touch other.txt", "judge-ask", "jev", null],
+			["cat src/a.ts && touch other.txt", "judge-ask", "jev", null],
+			["git push --force", "refuse", "outbound", null],
+		]);
+		recordStep(job, s, result);
+		s.status = "done";
+		job.status = "done";
+		const store = new Store(join(home, "jobs"));
+		store.save(job);
+		assert.deepEqual(outcomeMetrics(store.list(), home, { now: new Date(Date.now() + 60_000) }).all.gate?.byRule.parts, { allow: 2, judgeAllow: 0, judgeAsk: 0, refuse: 0 }, "crew stats counts the log's parts lines as rule parts");
+	});
+
+	test("gateList with CDPATH set: the real gate's marker says listLive false and why, crew warns with that reason and the step runs; the compound command is judged as a whole", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const gate = join(piRepoDir(), "extensions", "permission-gate.ts");
+		if (!existsSync(gate)) return skipOrFail(t, `no northernaut-pi checkout at ${piRepoDir()} (set CREW_PI_REPO)`);
+		const { dir, agentDir } = setup(t, { worker: [{ tool: "bash", args: { command: "cd ./src && cat a.ts" } }, { text: "done" }] });
+		writeFileSync(join(agentDir, "extensions", "gate.ts"), `export { default } from ${JSON.stringify(gate)};\n`);
+		withoutShellVars(t);
+		process.env.CDPATH = dir;
+		const [home, repo] = [join(dir, "home"), join(dir, "repo")];
+		mkdirSync(home);
+		mkdirSync(join(repo, "src"), { recursive: true });
+		writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ gateList: true }));
+		const job = newJob("t", repo, DEFAULTS, {}, home);
+		const s: Step = { role: "worker", round: 1, sessionId: `${job.id}-worker-r1`, model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
+		const rules = await commandRulesFor(job, home, undefined, process.env, () => false);
+		assert.deepEqual(rules, { list: '{"v":1,"list":1,"run":0}' });
+		const result = await new PiEngine(pi).runStep(stepRequest(job, s, { ...DEFAULTS, tools: { ...DEFAULTS.tools, worker: ["bash"] } }, "go", false, home, () => false, rules));
+		assert.equal(result.text, "done");
+		assert.equal(result.gateNote, "crew: gateList is on, but the gate judges a compound command as a whole in this step (CDPATH); the step ran: it only asks more.");
+		const lines = readFileSync(gateLogPath(home, job.id), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { decision: string; rule: string; parts: string[] | null });
+		assert.deepEqual(lines.map((l) => [l.decision, l.rule, l.parts]), [["judge-ask", "jev", null]]);
 	});
 
 	// Windows: the temp folder lies inside the home folder there, where the gate's parser refuses every allow row before a step starts.

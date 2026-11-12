@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { GateView } from "../src/gate-view.ts";
 import { rulesView, saveChecked } from "../src/panel/rules-save.ts";
-import { ruleRow, rulesSection, rulesUpdate, rowLines, rowsOfLines } from "../src/panel/ui/rules.js";
+import { OFF_RISK, ruleRow, rulesSection, rulesUpdate, rowLines, rowsOfLines } from "../src/panel/ui/rules.js";
 import { checkSettings, readSettings } from "../src/settings.ts";
 import * as gate from "./fixtures/gate-rules.ts";
 import { fakePiRepo } from "./fake-job.ts";
@@ -113,6 +113,10 @@ describe("the Rules view and its save, from the installed gate (ADR 0008 phase 2
 		assert.deepEqual(rulesUpdate({ ...base, turnedOff: ["danger:git-reset-hard"], initialOff: ["danger:git-branch-d"], offBoxes: ["danger:git-reset-hard"] }).turnedOff?.sort(), ["danger:git-branch-d", "danger:git-reset-hard"], "one with no box is kept beside a new one");
 		const live = view({ turnedOff: ["danger:git-branch-d"] });
 		assert.match(rulesSection(live as never, ""), /id="s-off-kept" role="status" hidden/);
+		// #278 proposal item 5: the risk of turning a row off is on the page wherever a row can be turned off, and nowhere else.
+		assert.equal(OFF_RISK, "A built-in row you turn off no longer stops its command (for example git reset --hard): the command then runs when it is one of your allowed commands or Jev rates it safe.");
+		assert.ok(rulesSection(live as never, "").includes(`<p class="note warn" id="s-off-risk" >${OFF_RISK}</p>`));
+		assert.match(rulesSection(lost as never, ""), /id="s-off-risk" hidden>/);
 	});
 
 	test("a save is read by the gate's own parser first: an unreadable row, a locked or unknown off id saves nothing", async (t) => {

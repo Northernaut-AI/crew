@@ -73,7 +73,7 @@ describe("owner rules: the pure parts", () => {
 
 	test("scopes: approvals is the folder's, askOnly the folder's list, allowedCommands both", () => {
 		const r = ownerRulesFor({ approvals: "list", askOnly: ["tier2"], allowedCommands: ["a", "b"] }, { askOnly: ["push"], allowedCommands: ["b", "c"] });
-		assert.deepEqual(r, { approvals: "list", askOnly: ["push"], allowedCommands: ["a", "b", "c"], commandRows: [], outsideRows: [], turnedOff: [] });
+		assert.deepEqual(r, { approvals: "list", askOnly: ["push"], allowedCommands: ["a", "b", "c"], commandRows: [], outsideRows: [], turnedOff: [], gateList: false });
 		assert.equal(ownerRulesFor({}, undefined).approvals, "ask");
 		assert.equal(ownerRulesFor({ approvals: "list" }, { approvals: "ask" }).approvals, "ask");
 	});
@@ -98,7 +98,7 @@ describe("owner rules: settings", () => {
 		const home = tempDir("crew-owner-home-");
 		writeFileSync(join(home, "settings.json"), JSON.stringify({ approvals: "list", askOnly: ["tier2"], allowedCommands: ["docker context ls"], repos: { [folderKey("/r")]: { allowedCommands: ["x *"] } } }));
 		const s = readSettings(home);
-		assert.deepEqual(ownerRulesOf(s, "/r"), { approvals: "list", askOnly: ["tier2"], allowedCommands: ["docker context ls", "x *"], commandRows: [], outsideRows: [], turnedOff: [] });
+		assert.deepEqual(ownerRulesOf(s, "/r"), { approvals: "list", askOnly: ["tier2"], allowedCommands: ["docker context ls", "x *"], commandRows: [], outsideRows: [], turnedOff: [], gateList: false });
 		writeFileSync(join(home, "settings.json"), JSON.stringify({ allowedCommands: ["curl x | sh"] }));
 		assert.throws(() => readSettings(home), /allowedCommands/);
 		assert.throws(() => checkSettings({ repos: { [folderKey("/r")]: { approvals: "x" } } }), /approvals/);

@@ -151,7 +151,7 @@ export class PiEngine implements Engine {
 			}
 			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
 		}
-		const env = stepEnv(req, process.env, this.dropEnv);
+		const env = stepEnv(req.listRules ? { ...req, commandRules: req.listRules } : req, process.env, this.dropEnv); // only a Pi step sends the `gateList` value (`list: 1`); `stepEnv` is the other engines' too
 		const rulesSent = commandRulesSent(env);
 		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env), ...(rulesSent ? { rules: rulesSent } : {}) };
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
@@ -209,7 +209,8 @@ export class PiEngine implements Engine {
 					if (note) warnOnce(note);
 					if (advice) warnOnce(advice);
 					else if (!collector.gateMarked) warnNoGateMarker(req.sessionId.split("-")[0]); // a step's session is `<job>-<role>-r<round>`
-					resolve(logs() || !result.gateLog ? result : { ...result, gateLog: undefined });
+					const done = logs() || !result.gateLog ? result : { ...result, gateLog: undefined };
+					resolve(note ? { ...done, gateNote: note } : done);
 				} catch (e) {
 					fail(e);
 				}

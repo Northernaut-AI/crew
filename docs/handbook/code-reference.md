@@ -526,7 +526,7 @@ The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). 
 | `COMMAND_RULES_VAR`, `COMMAND_RULES_SCHEMA` | `CREW_COMMAND_RULES` is in `RESTRICTING_VARS`: it counts only when it holds block, ask, allow or outside rows (an `off` or `list`/`run` that an older gate drops only asks more). Schema 3 is the first gate that reads it (northernaut-pi c189c06). |
 | `RulesSent`, `commandRulesSent` | What crew sent in `CREW_COMMAND_RULES`, counted from its own value (rows by `do`, outside, `off`, `list`, `run`). `Markers.problem` parks the step when the marker is missing or failed, says `rules` other than `ok`, has a schema below 3, or does not echo each count crew sent (`off`: accepted plus `offIgnored`); the text is "the installed gate does not report CREW_COMMAND_RULES". `outsideAllow`: the ids of the outside allow rows crew sent; `outside` is echoed when the marker's count plus its `rowsIgnored` is the count crew sent (northernaut-pi 8db78da). |
 | `ignoredRows` | The marker's `rowsIgnored` (northernaut-pi 8db78da): the outside rows that are dead at the gate (an allow row that leads into a protected folder). Only an allow row crew sent may be there, each once; anything else is undefined and the step is refused, since ignoring an ask or block row would loosen it. A gate without the field ignores none. |
-| `listRunNote` | A `list` or `run` the gate did not echo as sent: a warning (`PiJsonCollector.rulesNote`), the step runs, since that only asks more. |
+| `listRunNote` | A `list` or `run` the gate did not echo as sent: a warning (`PiJsonCollector.rulesNote`), the step runs, since that only asks more. With `list: 1` sent it also warns when the marker's `listLive` is not true, with the marker's `path` as the reason (a gate before 8db78da has no `listLive`; no marker read nothing). The Pi engine puts the text in `StepResult.gateNote`. |
 | `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text). `warnNoGateMarker(job)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. |
 
 ## src/engines/select.ts
@@ -1034,14 +1034,14 @@ The owner's rules (#273, #278, `docs/adr/0029-owner-rules.md`): `allowedCommands
 | `APPROVALS`, `Approvals` | `ask` (the default) and `list`. |
 | `ASK_ONLY_NAMES` | The names an `askOnly` list may hold besides command patterns: `tier2`, `crew-always`, `deleted`, `secrets`, `plan`, `push`, `merge`. |
 | `MAX_OWNER_ENTRIES`, `MAX_OWNER_ENTRY_CHARS` | 40 entries of at most 160 characters per list. |
-| `OwnerRules`, `OWNER_KEYS` | The keys in the file and in a folder's entry: `allowedCommands`, `approvals`, `askOnly`, and the rows `commandRows`, `outsideRows`, `turnedOff` (`src/owner-row-keys.ts`). |
+| `OwnerRules`, `OWNER_KEYS` | The keys in the file and in a folder's entry: `allowedCommands`, `approvals`, `askOnly`, and the rows `commandRows`, `outsideRows`, `turnedOff` (`src/owner-row-keys.ts`). And `gateList` (true or false; a folder's own value wins; ADR 0008 phase 3). |
 | `matchesEntry` | An entry is an exact command, or a prefix with one trailing `*`, matched against the whole trimmed command. |
 | `askedFor` | Whether a command-list entry (an exact command, or for the gate's allowed list a start) is one a list job's `askOnly` patterns name, so the job's allowed list and the repo's script commands leave it out: a listed command always asks (#299). |
 | `isAskName`, `askPatterns`, `asked`, `listedBy` | Which entries are names and which patterns; whether a job's mode still asks for a row; the pattern that makes a command park. |
 | `entryProblem` | Why one entry cannot be saved (a variable, a backtick, `-c`, `eval`, `sudo`, a pipe, `;`, `&`, a redirect, a bracket, a hidden character, a wildcard that is not the last character, a length over the cap). |
 | `checkOwnerRules` | The file's own check: a bad shape stops the command. |
 | `applyOwnerRules` | A panel save onto the global settings or one folder's entry. |
-| `ownerRulesFor` | What applies to a folder: its `approvals`, its `askOnly` list in place of the global one, and both scopes' `allowedCommands`. |
+| `ownerRulesFor` | What applies to a folder: its `approvals`, its `askOnly` list in place of the global one, and both scopes' `allowedCommands`. `gateList`: the folder's, else the global one, else false. |
 | `splitAllowed` | The owner's entries for a step: exact ones (they go with the grants) and prefixes (the allowed list), less any that overlap an `askOnly` pattern. |
 
 ## src/owner-row-keys.ts
@@ -1063,7 +1063,7 @@ The owner's command rows in `settings.json` (ADR 0008 decision 4 of northernaut-
 | Name | Purpose |
 | --- | --- |
 | `commandRulesFor` | The value for a job's next step, or undefined when none of the three new keys applies (no variable, and the gate's rules are not even loaded: the step is main's). `commandRows` become `rows`; `outsideRows` become `outside`; `turnedOff` becomes `off`, only ids the gate marks `locked: false` and never a folder deleter. `allowedCommands` (exact and prefix) and `askOnly` are not mapped: they keep the grants, `CREW_ALLOWED_COMMANDS` and crew's own list mode on every engine. `list` is 0 (phase 3); `exposes` and `runsCode` are never sent (northernaut-pi #101). A CI, fix or plain job gets block and ask rows only. A value the parser calls unreadable, or gate rules that do not load, throw: the step does not start. |
-| `runsWorkerCode`, `BuiltRules`, `unreadable` | `run: 1` only where crew already accepts running worker code with no person (a sandbox with no network, or `testsLocally`): the rule `allowedFor` uses. The value; the park text. |
+| `runsWorkerCode`, `BuiltRules`, `unreadable` | `run: 1` only where crew already accepts running worker code with no person (a sandbox with no network, or `testsLocally`): the rule `allowedFor` uses. The value; the park text. `BuiltRules.json` is the owner's rows for every engine (absent with none); `BuiltRules.list` is the Pi value with `gateList` on: `list: 1`, and the owner's exact allowed commands (`ownerCommandsFor`, so only with a reader) as `allow` rows `crew.allow.<n>` after the owner's rows, as many as the gate's parser reads and its 60 rows hold (a dropped one is said on stderr; the command still runs alone, as a grant). Never for a crew-plain job. |
 | `rowsProblem` | The save-time check: the gate's parser reads the scope's rows, and a `turnedOff` id must be a row the installed gate lets an owner turn off. A row command with a `\` is named first, in crew's own words (`backslashProblem`). |
 | `backslashProblem` | A row command that holds a `\`: the gate's parser reads none (northernaut-pi 8db78da) and names several causes at once, so crew says which row and to write the path with `/`. `rowsProblem` returns it at save; `commandRulesFor` throws it before a step. |
 
@@ -1079,7 +1079,8 @@ What the Rules view reads from the installed gate. `GateView` (its `schema`, its
 
 | Name | Purpose |
 | --- | --- |
-| `ownerCommandProblems` | The save-time refusals of the allowed commands: the grant checks of #180 and the gate's own `isOutbound` and `isDangerous`. Gate rules that do not load refuse every entry. | A prefix entry is also checked with the space after it, so `find . -exec *` meets the `-exec` rule (#299).
+| `ownerCommandProblems` | The save-time refusals of the allowed commands: the grant checks of #180 and the gate's own `isOutbound` and `isDangerous`. Gate rules that do not load refuse every entry. | A prefix entry is also checked with the space after it, so `find . -exec *` meets the `-exec` rule (#299). A prefix on a program that runs repo code or other programs is refused too, whatever follows the program word (#299): `runsRepoCode` reads the program with `programWord` (basename, lower case, no `.exe`/`.cmd`/`.bat`/`.ps1`, no version suffix) and looks it up in the closed set `RUNS_CODE` (package managers and runners, interpreters and shells); `git` alone or with an option before its subcommand counts too. The exact command is saved.
+| `programWord`, `runsRepoCode` | A command's program word as the closed set names it (basename, lower case, no `.exe`, `.cmd`, `.bat` or `.ps1`, no version suffix), and whether a start runs repo code or another program: the program is in the set, or it is `git` alone or with an option before its subcommand (#299). |
 
 ## src/owner-job.ts
 
@@ -1189,7 +1190,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
-| `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). `Engine.holdsBudget(model)`: the engine holds that step to `budgetUsd`, so crew reserves it against the spending cap (#200). `StepError.gateLog` (a failed step's evidence, kept by `runCounted`). `StepRequest.gateLog`: the job's gate log path (`CREW_GATE_LOG`; `stepEnv` sets it). `StepResult.refusalRules` and `gateLog`: the rule id of each refusal by its text, and the gate marker's schema 3 or later; `recordStep` keeps them on the step (`Step.refusalRules`, `Step.gateLog`), and a `CommandAsk` has its own `rule`. |
+| `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). `Engine.holdsBudget(model)`: the engine holds that step to `budgetUsd`, so crew reserves it against the spending cap (#200). `StepError.gateLog` (a failed step's evidence, kept by `runCounted`). `StepRequest.gateLog`: the job's gate log path (`CREW_GATE_LOG`; `stepEnv` sets it). `StepResult.refusalRules` and `gateLog`: the rule id of each refusal by its text, and the gate marker's schema 3 or later; `recordStep` keeps them on the step (`Step.refusalRules`, `Step.gateLog`), and a `CommandAsk` has its own `rule`. `StepRequest.listRules`: the `gateList` value a Pi step sends in place of `commandRules` (`PiEngine.runStep` alone swaps it in; `stepEnv`, which the other engines use too, never carries it); `StepResult.gateNote`: a warning about the gate setup that changed no decision, kept on the step (`Step.gateNote`, `recordStep`; an attempt with no warning removes it) and shown in the job's details. `LIST_PI_ONLY`: the note of a durable or Claude Code step that had `listRules` (`RouterEngine`, `DurableEngine`). |
 | `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
@@ -1526,7 +1527,7 @@ One trial step under a run's own cap, shared by `crew improve` and `crew bench` 
 | `TrialSpend` | What a run spent and may spend. |
 | `BudgetExceeded` | The next step would go over the cap. |
 | `TrialRunner` | Methods: `step` (the reserve first, the time limit, what is left of the cap, and at most what the spending cap for all jobs has left (`spendingLeftUsd`), as the step's budget for Claude Code; below the reserve there it throws `BudgetExceeded` too, a fresh sandbox container, the estimate for a failed step), `removeContainers`. |
-| `trialRules` | The owner's command rows for an improve or bench step (#313), built as a job step's are (`commandRulesFor`), for the checkout whose settings entry applies (the job's own, or northernaut-pi for the coach). Pi sends the value; another engine refuses the step when rows apply. |
+| `trialRules` | The owner's command rows for an improve or bench step (#313), built as a job step's are (`commandRulesFor`), for the checkout whose settings entry applies (the job's own, or northernaut-pi for the coach). Pi sends the value; another engine refuses the step when rows apply. With `gateList` on it also gives `listRules` (`list: 1`, no allow rows: an improve or bench step has no reader). |
 
 ## src/improve/coach.ts
 
@@ -1994,12 +1995,13 @@ The Rules page of Settings (#278): every rule with its source, the commands you 
 | Name | Purpose |
 | --- | --- |
 | `ASK_NAMES` | The label and one line for each `askOnly` name. |
-| `ALLOWED_RISK`, `LIST_RISK` | The warnings beside the allowed commands and the approvals choice. |
+| `ALLOWED_RISK`, `LIST_RISK` | The warnings beside the allowed commands and the approvals choice. `GATE_LIST_RISK`: the line at the compound-commands switch. `OFF_RISK`: the line shown where a built-in gate row can be turned off (#278). |
+| `GATE_LIST_RISK`, `GATE_LIST_ALSO`, `GATE_LIST_OLD` | The lines at the compound-commands switch: the risk, what a part may also be (an exact allowed command, also after a `cd`), and the warning shown when the installed gate does not read crew's command rules. |
 | `ruleRow`, `rulesSection` | One row, and the page: locked gate rows, your rows, the allowed commands, the approvals choice and the `askOnly` list. |
 | `askParts`, `linesOf` | The ticked names and the typed patterns of an `askOnly` list; a textarea's lines, once each. |
 | `approvalsWarning` | Whether the list-mode warning shows. |
 | `OFF_KEPT`, `BLOCK_NOTE`, `rowLines`, `rowsOfLines` | The words under every block row (it does not stop code the worker writes and then runs); command rows or outside rows as the form's `id \| do \| command-or-path \| note` lines, and the lines back as rows (a short line keeps what it has and the server names the problem).  `OFF_KEPT` is the note shown when saved turned-off rows have no switch. |
-| `rulesUpdate` | What **Save changes** sends for the rules: only what changed, now also `commandRows`, `outsideRows` and `turnedOff`. A turned-off id with no checkbox (the gate's rules did not load) is sent back as it was, never dropped (`offBoxes` names the ids that have one). |
+| `rulesUpdate` | What **Save changes** sends for the rules: only what changed, now also `commandRows`, `outsideRows` and `turnedOff`. A turned-off id with no checkbox (the gate's rules did not load) is sent back as it was, never dropped (`offBoxes` names the ids that have one). `gateList` is sent only when the switch changed. |
 
 ## src/panel/ui/house-rules.js
 
