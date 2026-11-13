@@ -3,7 +3,6 @@
  * written, a reason and what happens (`ask`, `refuse`, `allow`). Nothing here decides anything: the lists it reads decide, and the owner's
  * own rows come from `settings.json`. In phase A every gate row is locked; crew cannot change what the gate enforces.
  */
-import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "./tier2-lists.ts";
 import { GATE_DANGEROUS, GATE_OTHER, GATE_OUTBOUND } from "./gate-rows.ts";
 import { localStops } from "./list-stops.ts";
 import { ASK_ONLY_NAMES, isAskName, ownerRulesFor } from "./owner-rules.ts";
@@ -48,7 +47,6 @@ const REPLACED = "a row of this folder has the same id and replaces it here";
 /** The gate's marker names such a row in `rowsIgnored` (northernaut-pi 8db78da). */
 export const DEAD_ROW = "the gate ignores this row: its path leads into your home folder, crew's home or Pi's agent folder, so it allows nothing";
 const GATE_LOCK = "the permission gate enforces this whatever crew sends (northernaut-pi): crew cannot lift it. Changing it is phase B of ADR 0029";
-const CREW_LOCK = "crew keeps this for every job and engine, whatever the settings say";
 const APPROVAL_NAMES: Record<string, string> = { plan: "the plan, before any work", push: "the review, before the push", merge: "the PR, before crew merges it" };
 
 /** The rows for one scope: `folder` undefined is All folders. `allowedCommands` is the scope's own list (the form edits it); `approvals`, `askOnly` and `gateList` are what applies there. */
@@ -56,10 +54,6 @@ export function rulesView(settings: CrewSettings, folder?: string, gate?: GateVi
 	const own = folder ? repoEntry(settings, folder) : undefined;
 	const scoped = ownerRulesFor(settings, own);
 	const stops = localStops([]).map((r): RuleRow => ({ id: r.id, source: "built-in", action: "ask", pattern: r.id, reason: r.rule }));
-	const tier2 = DEFAULT_TIER2.map((g): RuleRow => (ALWAYS_TIER2.includes(g)
-		? { id: `tier2:${g}`, source: "gate", action: "ask", pattern: g, reason: "", locked: GATE_LOCK }
-		: { id: `tier2:${g}`, source: "built-in", action: "ask", pattern: g, reason: "" }));
-	const crew = CREW_ALWAYS_TIER2.map((g): RuleRow => ({ id: `tier2:${g}`, source: "built-in", action: "ask", pattern: g, reason: "Claude Code's own config, agents, skills and memory file", locked: CREW_LOCK }));
 	const live = gate && !gate.problem && gate.rows.length > 0;
 	const reads = readsRows(gate);
 	const off = (own ? own.turnedOff : settings.turnedOff) ?? []; // the scope the form edits
@@ -90,5 +84,5 @@ export function rulesView(settings: CrewSettings, folder?: string, gate?: GateVi
 		...outsideRows(settings.outsideRows, "all folders", own?.outsideRows), ...outsideRows(own?.outsideRows, "this folder"),
 	];
 	const scope = own ?? settings;
-	return { rows: [...stops, ...tier2, ...crew, ...gateRows, ...yours], approvals: scoped.approvals, askOnly: scoped.askOnly, allowedCommands: (own ? own.allowedCommands : settings.allowedCommands) ?? [], commandRows: scope.commandRows ?? [], outsideRows: scope.outsideRows ?? [], turnedOff: scope.turnedOff ?? [], gateList: scoped.gateList, gate: { schema: gate?.schema ?? 0, ...(gate?.problem ? { problem: gate.problem } : {}), reads }, names: ASK_ONLY_NAMES };
+	return { rows: [...stops, ...gateRows, ...yours], approvals: scoped.approvals, askOnly: scoped.askOnly, allowedCommands: (own ? own.allowedCommands : settings.allowedCommands) ?? [], commandRows: scope.commandRows ?? [], outsideRows: scope.outsideRows ?? [], turnedOff: scope.turnedOff ?? [], gateList: scoped.gateList, gate: { schema: gate?.schema ?? 0, ...(gate?.problem ? { problem: gate.problem } : {}), reads }, names: ASK_ONLY_NAMES };
 }

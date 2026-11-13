@@ -563,14 +563,15 @@ try {
 			try {
 				await redrawn("settings-keep-on-remove-and-put-back", async () => {
 					await go("settings/approvals");
-					await page.locator("#rm-builtin summary").click(); // the built-in list is folded (ADR 0034)
+					await page.locator("#rm-apply summary").click(); // the list of paths is folded (ADR 0034)
 					await page.locator("[data-rm-exclude]").first().click();
 					await page.locator("dialog[open] [data-rm-exclude-confirm]").click();
 					await page.locator("li.removed").first().waitFor({ state: "attached", timeout: 10_000 });
+					if (!(await page.evaluate(() => document.querySelector("#rm-apply")?.open))) throw new Error("the list of paths closed after Remove");
 					await page.evaluate(() => (window.__old = document.querySelector("#s-summary"))); // Remove drew the page again; Put back draws it again
-					await page.locator("#rm-builtin summary").click(); // the redraw folded it again
 					await page.locator("[data-rm-putback]").first().click();
 					await page.waitForFunction(() => !document.querySelector("li.removed"), null, { timeout: 10_000 });
+					if (!(await page.evaluate(() => document.querySelector("#rm-apply")?.open))) throw new Error("the list of paths closed after Put back");
 				});
 				writeFileSync(join(home, "decisions.jsonl"), `${JSON.stringify({ repo, command: "npm test", decision: "granted", by: "person", job: JOBS.park[0], time: ago(30) })}\n`);
 				await redrawn("settings-keep-on-remove-answer", async () => {

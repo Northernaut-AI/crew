@@ -28,7 +28,10 @@
 .risk-list .muted { margin-left: 0.25rem; }
 pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .risk-list li.removed code { text-decoration: line-through; color: var(--muted); }
-.risk-list .btn.small { margin-left: 0.5rem; vertical-align: baseline; }
+.risk-list .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: var(--tap); }
+.risk-list .check-row input { flex: none; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+.risk-list .check-row label { margin: 0; cursor: pointer; }
+.risk-list .check-row input:disabled + label { cursor: default; }
 .legend { padding: 0; }
 .legend dd { color: var(--muted); }
 .more { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }

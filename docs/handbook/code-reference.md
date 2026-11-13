@@ -2017,18 +2017,18 @@ Pure helpers and markup for **Tier 2 files** on the Approvals and merge page of 
 
 | Name | Purpose |
 | --- | --- |
-| `tier2Section`, `effectiveList` | The block under Who is asked: **Skip Tier 2 rules**, the text box of your own files and folders, then, folded, the list of paths that apply (a source on each and a reason on a built-in one), the built-in list and the Board choice. |
+| `tier2Section`, `pathsList` | The block under Who is asked: **Skip Tier 2 rules**, the text box of your own files and folders, then, folded, one checkbox list of all paths that apply (a source on each and a reason on a built-in one) and the Board choice. |
 | `tier2Lines`, `tier2PathsChange` | A box's lines as globs (a line that ends in `/` is the folder and everything in it), and what Save changes sends for it (`tier2Paths`, or `skipTier2Except` for the exceptions box): only a changed list. |
 | `TIER2_OPTIONS` | The choices of `tier2` for Board jobs, with what a job does on each. |
 | `ownGlobs` | The paths set at a scope. |
-| `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` and `.npmrc` with `**/.npmrc` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
+| `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in rows of that list (#143), each a checkbox: an Always entry alone, checked and locked, with the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` and `.npmrc` with `**/.npmrc` as one row; any other entry alone, checked (uncheck it to remove it), or unchecked and **Removed** (check it to put it back), or unchecked, locked and **Removed for all folders** in a folder's scope. |
 | `excludeSheet`, `nextExclude`, `dropNote` | The confirm sheet before a removal is saved, with the focus on Cancel, the scope's `tier2Exclude` after Remove or Put back, and the sentence for the orphan halves a save dropped (#167). |
 | `SOURCE_LABELS` | The words for each source. |
 | `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
 
 ## src/panel/ui/riskmap-edit.js
 
-The built-in list's **Remove** (after the confirm sheet) and **Put back**: each saves at once, for the scope Applies to names. It exports nothing.
+Unchecking a built-in path (after the confirm sheet) and checking it again: each saves at once, for the scope Applies to names. It exports nothing.
 
 ## src/panel/ui/rules.js
 

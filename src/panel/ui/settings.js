@@ -75,7 +75,7 @@ export async function settingsScreen() {
 		${stopListNote()}`)}
 		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
-		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}${tier2Section(settings, riskMap, scope)}`)}
+		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}${tier2Section(settings, riskMap, scope, !!state.riskOpen)}`)}
 		${part("answers", layersSection(settings, scope, modelsEntry, rules.approvals === "list"))}
 		${part("issues", `<div class="group">
 			${switchRow("s-issues", "File issues automatically", "Crew lists what its steps found. You file them.", "When a job stops, crew files what its steps found, with your login.", settings.fileIssues !== false)}
