@@ -388,6 +388,32 @@ describe("round 2 minors", () => {
 	});
 });
 
+describe("a refused command that names a Tier 2 path is no refused change (job j2026111311561hws)", () => {
+	const refusal = (path: string) => `Command touches Tier 2 or unchecked path(s): ${path} (blocked: no UI to confirm): ls ${path}`;
+
+	test("Refusals keeps the paths of refused file changes apart from the paths a refused command names", () => {
+		const r = new Refusals();
+		r.add("bash", refusal(".env.example"), "ls .env*");
+		assert.deepEqual(r.result().tier2Blocked, [".env.example"]);
+		assert.deepEqual(r.result().tier2Files, [], "a command may only list or read the file: an empty list says so, absent means a step from before");
+		r.add("write", "Tier 2 file (blocked: no UI to confirm): package.json");
+		assert.deepEqual(r.result().tier2Files, ["package.json"]);
+		assert.deepEqual(r.result().tier2Blocked, [".env.example", "package.json"]);
+	});
+
+	test("tier2BlockNote stops for a refused file change, and for a step from before the field", () => {
+		const base: Step = { ...(job(ID).steps[0]), tier2Blocked: [".env.example"] };
+		const [j, home] = [job(ID, { riskMap: {} }), tempDir("crew-t2cmd-")];
+		assert.match(tier2BlockNote(base, j, home) ?? "", /\.env\.example/);
+		assert.match(tier2BlockNote({ ...base, tier2Files: [".env.example"] }, j, home) ?? "", /\.env\.example/);
+	});
+
+	test("tier2BlockNote lets the job go on when only commands named the path", () => {
+		const step: Step = { ...(job(ID).steps[0]), tier2Blocked: [".env.example"], tier2Files: [] };
+		assert.equal(tier2BlockNote(step, job(ID, { riskMap: {} }), tempDir("crew-t2cmd-")), undefined);
+	});
+});
+
 describe("a compound command allowed part by part (northernaut-pi 8db78da, ADR 0008 phase 3a): the log's `parts` is a list", () => {
 	test("the line counts as one command of rule `parts`, in crew stats and in the panel's Outcomes card", () => {
 		const home = tempDir("crew-gl-parts-");

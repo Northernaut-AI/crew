@@ -80,6 +80,10 @@ describe("the reviewer prompt (#183)", () => {
 		assert.match(reviewerPrompt(ci, PLAN6), /PR summary:/);
 	});
 
+	test("forbids a git repository in the job's folder (job j202611131134gs4i)", () => {
+		assert.match(reviewerPrompt(job, PLAN6), /Create no git worktree, clone or copy of the repo in the working folder: crew stops the job when a repository appears there/);
+	});
+
 	test("leaves the [must] rule and the plan-scope rule to the reviewer skill", () => {
 		const p = reviewerPrompt(job, PLAN6);
 		assert.doesNotMatch(p, /A \[must\] item is only one of these/);

@@ -443,6 +443,15 @@ describe("auto-approve", () => {
 		assert.deepEqual(job.steps.at(-1)?.tier2Blocked, ["src/auth/login.ts"]);
 	});
 
+	test("a worker round whose refused commands only named a Tier 2 path goes on to the review (job j2026111311561hws)", async () => {
+		const m = make({ planner: [PLAN6], worker: ["done"], reviewer: ["Verdict: APPROVE"] });
+		const runStep = m.engine.runStep.bind(m.engine);
+		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: [".env.example"], tier2Files: [] } : {}) });
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.notEqual(job.status, "needs_human", job.note);
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+	});
+
 	test("a yes at a worker's Tier 2 stop frees those files for this job: the next worker round runs, and the gate gets them as excludes (ADR 0034)", async () => {
 		const m = make({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["Verdict: APPROVE"] });
 		m.engine.commits = false; // the refused round left nothing: without the yes, #293 would start no round

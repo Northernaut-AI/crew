@@ -10,13 +10,16 @@ export function splitRule(note: string): { note: string; rule?: string } {
 
 /** The gate's refusals as data, for both engines: the Tier 2 paths, the Jev asks and what touched crew's own state. Moved from durable-gate.ts, which re-exports it. */
 
+/** The gate's refusal of a file tool's change to a Tier 2 file; group 1 is the path. */
+const TIER2_FILE = /^Tier 2 file \(blocked: no UI to confirm\): ([^\n]+)/;
+
 /**
  * The Tier 2 paths in the gate's refusal (#99): the path of a refused file change, or the plain paths a refused command
  * names. A path outside the project or built from a variable is refused too, but it is no Tier 2 file, so it is left out.
  */
 export function tier2Refused(refusal: string, own = false): string[] {
 	const reason = own ? refusal : splitRule(refusal).note; // `own`: crew's own text has no suffix to strip (`OwnRule`)
-	const file = /^Tier 2 file \(blocked: no UI to confirm\): ([^\n]+)/.exec(reason);
+	const file = TIER2_FILE.exec(reason);
 	if (file) return [file[1].trim().slice(0, 120)];
 	const command = /^Command touches Tier 2 or unchecked path\(s\): (.*?) \(blocked: no UI to confirm\): /.exec(reason);
 	return command ? command[1].split(/, (?![^(]*\))/).filter((p) => p && !/\((outside the project|built from a variable[^)]*)\)$/.test(p)).map((p) => p.slice(0, 120)) : [];
@@ -87,6 +90,8 @@ const blockedLine = (command: string) => command.replace(/[\x00-\x1f\x7f]+/g, " 
 export class Refusals {
 	private blocked = new Set<string>();
 	private tier2 = new Set<string>();
+	/** The paths of `tier2` that a file tool (Edit, Write) was refused. A refused command names a Tier 2 path too, but may only list or read it. */
+	private tier2Files = new Set<string>();
 	private asks = new Map<string, CommandAsk>();
 	private ungrantable = new Map<string, CommandAsk>();
 	private crewState = new Set<string>();
@@ -101,9 +106,11 @@ export class Refusals {
 		const keep = (text: string) => {
 			if (rule && this.rules.size < 3 * MAX_BLOCKED) this.rules.set(text, rule);
 		};
+		const fileChange = TIER2_FILE.test(reason);
 		for (const p of tier2Refused(refusal, !!own)) {
 			if (this.tier2.size >= MAX_BLOCKED) continue;
 			this.tier2.add(p);
+			if (fileChange) this.tier2Files.add(p);
 			keep(p);
 		}
 		if (CREW_STATE.test(reason) && this.crewState.size < MAX_BLOCKED) {
@@ -125,11 +132,11 @@ export class Refusals {
 		if (!ask || ask.why || into.get(ask.command) !== ask) this.others++;
 	}
 
-	result(): { blocked: string[]; tier2Blocked?: string[]; asks?: CommandAsk[]; ungrantable?: CommandAsk[]; crewStateBlocked?: string[]; otherRefusals?: number; refusalRules?: Record<string, string> } {
+	result(): { blocked: string[]; tier2Blocked?: string[]; tier2Files?: string[]; asks?: CommandAsk[]; ungrantable?: CommandAsk[]; crewStateBlocked?: string[]; otherRefusals?: number; refusalRules?: Record<string, string> } {
 		const list = <T>(name: string, xs: Iterable<T>) => {
 			const all = [...xs];
 			return all.length ? { [name]: all } : {};
 		};
-		return { blocked: [...this.blocked], ...list("tier2Blocked", this.tier2), ...list("asks", this.asks.values()), ...list("ungrantable", this.ungrantable.values()), ...list("crewStateBlocked", this.crewState), ...(this.others ? { otherRefusals: this.others } : {}), ...(this.rules.size ? { refusalRules: Object.fromEntries(this.rules) } : {}) };
+		return { blocked: [...this.blocked], ...list("tier2Blocked", this.tier2), ...(this.tier2.size ? { tier2Files: [...this.tier2Files] } : {}), ...list("asks", this.asks.values()), ...list("ungrantable", this.ungrantable.values()), ...list("crewStateBlocked", this.crewState), ...(this.others ? { otherRefusals: this.others } : {}), ...(this.rules.size ? { refusalRules: Object.fromEntries(this.rules) } : {}) };
 	}
 }

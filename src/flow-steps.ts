@@ -344,6 +344,7 @@ export function recordStep(job: Job, step: Step, result: StepResult): void {
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	for (const k of ["blocked", "tier2Blocked", "crewStateBlocked"] as const) if (result[k]?.length) step[k] = [...new Set([...(step[k] ?? []), ...result[k]])];
+	if (result.tier2Files) step.tier2Files = [...new Set([...(step.tier2Files ?? []), ...result.tier2Files])]; // an empty list is an answer: only commands named the Tier 2 paths
 	if (result.otherRefusals) step.otherRefusals = (step.otherRefusals ?? 0) + result.otherRefusals;
 	if (result.refusalRules) step.refusalRules = { ...step.refusalRules, ...result.refusalRules };
 	if (result.gateLog) step.gateLog = true;
