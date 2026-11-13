@@ -58,6 +58,7 @@ export interface StepResult {
 	toolCalls?: number;
 	blocked?: string[];
 	tier2Blocked?: string[];
+	tier2Files?: string[];
 	/** Refused commands a person may grant (#101): at most MAX_ASKS, each full and at most MAX_ASK_CHARS. */
 	asks?: CommandAsk[];
 	ungrantable?: CommandAsk[];

@@ -57,9 +57,13 @@ export function tier2StopNote(free: string[], kept: string[], what: string): str
 	return parts.join("; ") || undefined;
 }
 
-/** A worker round the gate stopped from changing Tier 2 files (#99): stop now, and say what a yes does. */
+/**
+ * A worker round the gate stopped from changing Tier 2 files (#99): stop now, and say what a yes does. A refused command that only names
+ * a Tier 2 path (`ls .env*`, a `grep` over `.env.example`) is no refused change: the worker goes on, and the gate still refuses every write.
+ * What the worker did change is checked at the push (`stopListPush`), whatever it was refused.
+ */
 export function tier2BlockNote(step: Step, job: Job, home: string): string | undefined {
-	const paths = step.tier2Blocked ?? [];
+	const paths = step.tier2Files ?? step.tier2Blocked ?? [];
 	if (!paths.length) return undefined;
 	const named = (p: string) => (step.refusalRules && Object.hasOwn(step.refusalRules, p) ? `${p} (rule: ${step.refusalRules[p]})` : p);
 	const { free, kept } = tier2Split(paths, jobTier2Sources(job, home));
