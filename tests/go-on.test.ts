@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
-import { goesOnBy, goOnWhileOff, stopCause } from "../src/flow-go-on.ts";
+import { goesOnBy, goOnWhileOff, MAX_GO_ONS, waitRow } from "../src/flow-go-on.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
@@ -24,7 +24,7 @@ const NO = "Verdict: REQUEST CHANGES\n- [must] a.ts:1 - fix x";
 const OK = "Verdict: APPROVE";
 
 /** A local machine where each worker round leaves one change for crew to commit. */
-function make(home: string, replies: Record<string, string[]>) {
+function make(home: string, replies: Record<string, string[]>, files = ["a.ts"]) {
 	const calls: StepRequest[] = [];
 	const a = {
 		branch: "", sha: "base", dirty: false, commits: 0, history: ["base"], pushed: [] as string[],
@@ -40,7 +40,7 @@ function make(home: string, replies: Record<string, string[]>) {
 			return true;
 		},
 		async changedFiles() { return []; },
-		async diffChanges() { return [{ path: "a.ts", status: "modified" as const, removed: 0 }]; },
+		async diffChanges() { return files.map((path) => ({ path, status: "added" as const, removed: 0 })); },
 		async remoteSha() { return a.pushed.at(-1); },
 		async push(_r: string, _b: string, sha: string) { a.pushed.push(sha); },
 		async findPr() { return undefined; },
@@ -88,6 +88,34 @@ describe("waits go on when their row is off (ADR 0036)", () => {
 		assert.ok(m.calls.length <= 12, `${m.calls.length} steps`);
 	});
 
+	test("NEEDS HUMAN with its row off pushes only past the checks of an unattended APPROVE: a secret file still waits", async () => {
+		const skip = { skipPlanApproval: true, skipPushApproval: true };
+		const ok = make(homeWith({ askFor: { reviewerNeedsHuman: false } }), { planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: NEEDS HUMAN"] });
+		const pushed = await ok.crew.start("t", "/repo", skip);
+		assert.equal(pushed.status, "done", pushed.note ?? "");
+		assert.deepEqual(ok.a.pushed, ["c1"]);
+		const secret = make(homeWith({ askFor: { reviewerNeedsHuman: false } }), { planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: NEEDS HUMAN"] }, ["deploy/server.pem"]);
+		const held = await secret.crew.start("t", "/repo", skip);
+		assert.equal(held.status, "awaiting_push_approval");
+		assert.match(held.note ?? "", /secret.*server\.pem/);
+		assert.deepEqual(secret.a.pushed, [], "the secrets row is on: nothing pushed");
+	});
+
+	test(`a wait that comes back after each step ends the job after ${MAX_GO_ONS} go-ons (a model that costs nothing)`, async () => {
+		const job = { id: "j202611130000abcd", task: "t", repo: "/r", branch: "b", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", note: "plan" } as unknown as Job;
+		let failed = "";
+		const out = await goOnWhileOff(job, {
+			actions: {} as Actions, home: homeWith({ headless: true }), save: () => undefined,
+			loop: async (j) => (j.steps.push({ role: "planner" } as Job["steps"][number]), Object.assign(j, { status: "awaiting_plan_approval", note: "plan" })),
+			triaged: async (j) => j,
+			fail: (j, note) => ((failed = note), Object.assign(j, { status: "failed" })),
+			stopAsked: () => false,
+		});
+		assert.equal(out.status, "failed");
+		assert.equal(out.steps.length, MAX_GO_ONS);
+		assert.match(failed, new RegExp(`went on by itself ${MAX_GO_ONS} times`));
+	});
+
 	test("the same wait again with no new step ends the job failed", async () => {
 		const job = { id: "j202611130000abcd", task: "t", repo: "/r", branch: "b", status: "awaiting_push_approval", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "", note: "push held" } as Job;
 		let failed = "";
@@ -96,6 +124,7 @@ describe("waits go on when their row is off (ADR 0036)", () => {
 			loop: async (j) => Object.assign(j, { status: "awaiting_push_approval", note: "push held" }),
 			triaged: async (j) => j,
 			fail: (j, note) => ((failed = note), Object.assign(j, { status: "failed" })),
+			stopAsked: () => false,
 		});
 		assert.equal(out.status, "failed");
 		assert.match(failed, /came back with no new step: push held/);
@@ -103,9 +132,9 @@ describe("waits go on when their row is off (ADR 0036)", () => {
 
 	test("which row a wait is for; a CI job or a revert never goes on by itself", () => {
 		const base = { id: "j", task: "t", repo: "/r", branch: "b", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "" };
-		assert.equal(stopCause({ ...base, status: "needs_human", pendingCommands: [{ role: "worker", round: 1, command: "x", reason: "r" }] } as Job), "refusedCommands");
-		assert.equal(stopCause({ ...base, status: "needs_human" } as Job), "other");
-		assert.equal(stopCause({ ...base, status: "awaiting_push_approval" } as Job), undefined, "you asked for this push");
+		assert.equal(waitRow({ ...base, status: "needs_human", pendingCommands: [{ role: "worker", round: 1, command: "x", reason: "r" }] } as Job), "refusedCommands");
+		assert.equal(waitRow({ ...base, status: "needs_human" } as Job), "other");
+		assert.equal(waitRow({ ...base, status: "awaiting_push_approval" } as Job), undefined, "you asked for this push");
 		const h = homeWith({ askFor: { other: false } });
 		assert.equal(goesOnBy(h, { ...base, status: "needs_human" } as Job), "other");
 		assert.equal(goesOnBy(h, { ...base, status: "awaiting_push_approval" } as Job), undefined);

@@ -32,10 +32,11 @@ export const STOPS = [
 	{ id: "refusedCommands", group: "Job", title: "Commands the permission gate refused", off: "Crew allows them once and runs the step again, as your approve does." },
 	{ id: "reviewRounds", group: "Job", title: "No verdict, or changes still asked after the last review round", off: "Crew runs one more round, as your approve does." },
 	{ id: "tests", group: "Job", title: "Tests still fail after the fix rounds", off: "Crew runs one more worker round, as your approve does." },
-	{ id: "branch", group: "Job", title: "A step left or moved the branch, left files uncommitted or made a nested git repository", off: "Crew goes on as your approve does." },
+	{ id: "branch", group: "Job", title: "A step left or moved the branch, or left files uncommitted", off: "Crew goes on as your approve does." },
+	{ id: "nestedRepo", group: "Job", title: "A step made a git repository inside the checkout (its config could run commands on this machine)", off: "Crew goes on as your approve does: it commits the folder as it is." },
 	{ id: "baseConflict", group: "Job", title: "The base branch conflicts or kept moving", off: "Crew starts the resolve round, as your approve does." },
 	{ id: "triage", group: "Job", title: "The duplicate check could not decide", off: "Crew files the issue and starts the job." },
-	{ id: "planCheck", group: "Job", title: "A plan crew cannot pass while plan approval is skipped (its shape, a Tier 2 mark, the stop list)", off: "Crew goes on with the plan." },
+	{ id: "planCheck", group: "Job", title: "A plan crew cannot read as the planner template while plan approval is skipped", off: "Crew goes on with the plan." },
 	{ id: "listRun", group: "Job", title: "A list run pause (the PR base changed, no check passed, too many fix jobs)", off: "The list run goes on to its next issue." },
 	{ id: "other", group: "Job", title: "Any other stop", off: "Crew goes on as your approve does." },
 ] as const satisfies readonly StopRow[];

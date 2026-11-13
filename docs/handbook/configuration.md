@@ -186,10 +186,10 @@ The rows (`src/stops.ts`):
 | Push | `reviewerNeedsHuman` | A NEEDS HUMAN verdict pushes as APPROVE does, when the job skips its push. |
 | Merge | `mergeAfterPerson`, `mergeOthers`, `mergeCi`, `mergeNoCi`, `revertHold` | Merge my PRs also merges after your approve, issue and fix jobs, a PR that changes CI, a PR with no CI, and while a revert waits. |
 | Job | `retries` | Crew answers each kind of stop again each time, not once. |
-| Job | `refusedCommands`, `reviewRounds`, `tests`, `branch`, `baseConflict`, `triage`, `planCheck`, `other` | The job goes on from that wait as your approve would: refused commands are allowed once, one more review or test round, the branch put right, the resolve round, the issue filed, the plan taken as it is. |
-| Job | `listRun` | A list run does not pause for its own checks. |
+| Job | `refusedCommands`, `reviewRounds`, `tests`, `branch`, `nestedRepo`, `baseConflict`, `triage`, `planCheck`, `other` | The job goes on from that wait as your approve would: refused commands are allowed once, one more review or test round, the branch put right, a nested git repository committed as it is, the resolve round, the issue filed, a plan crew cannot read taken as it is. |
+| Job | `listRun` | A list run pause (the PR base changed, no check passed, too many fix jobs, a job that stopped) skips its issue, as your Skip would, and the run goes on. The spending cap and repeated errors still pause the run. |
 
-When crew goes on by itself it logs it in the job's answers and the summary of calls; it never counts as your approve, so Merge my PRs still treats the job as unattended. When the same wait comes back with no new step, the job ends `failed` with the stop's note: it never loops. A plan or push wait you asked for (the skip off) goes on only in headless mode. A CI job, and a job that waits on the revert of its merge, always wait.
+When crew goes on by itself it logs it in the job's answers and the summary of calls; it never counts as your approve, so Merge my PRs still treats the job as unattended. When the same wait comes back with no new step, or after 25 go-ons in one job (`MAX_GO_ONS`, for a model that reports no cost), the job ends `failed` with the stop's note: it never loops. A NEEDS HUMAN verdict that goes on passes the checks of an unattended APPROVE first. A crew version from before ADR 0036 refuses a settings file with `headless` or `askFor` ("unknown setting"). A plan or push wait you asked for (the skip off) goes on only in headless mode. A CI job, and a job that waits on the revert of its merge, always wait.
 
 ### Run without approval
 

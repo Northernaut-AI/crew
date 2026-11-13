@@ -35,8 +35,7 @@ const mergeMessage = (job: Job, base: string) => `Merge origin/${base} into ${jo
 
 /** Stops the job at needs_human with `note`; true, so the dispatcher goes on from the new status. */
 function hold(job: Job, note: string, save: () => void): true {
-	job.status = "needs_human";
-	job.note = note;
+	Object.assign(job, { status: "needs_human", note, stopCause: "baseConflict" }); // its row in the list of stops (ADR 0036)
 	delete job.resumeFrom;
 	stopEvent(job); // a hold waits for a person as a stop does: its own cause for the answer (#177)
 	save();

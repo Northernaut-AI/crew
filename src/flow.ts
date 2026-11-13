@@ -23,7 +23,7 @@ import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-loc
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
-import { goOnWhileOff, type StopId } from "./flow-go-on.ts";
+import { goesOnBy, goOnWhileOff, type StopId } from "./flow-go-on.ts";
 
 const MAX_TEST_FIXES = 2; // how many worker rounds in a row may go to a failing test before a person decides
 /**
@@ -93,7 +93,7 @@ export class Crew {
 		const job = newJob(task, repo, withJobModels(this.configFor(repo, repo), opts.models), opts, dirname(this.store.dir));
 		this.store.save(job);
 		// From the first save, before any await (#55): a reject during setup waits. With triage (#114) the triager runs first, before any branch exists.
-		return withJobLock(this.store.dir, job.id, async () => (opts.triage && (await this.triage(job))) || this.setUp(job, repo, opts));
+		return withJobLock(this.store.dir, job.id, async () => { const at = (opts.triage && (await this.triage(job))) || (await this.setUp(job, repo, opts)); return goesOnBy(dirname(this.store.dir), at) ? this.advance(at) : at; }); // a triage or setup stop whose row is off goes on too (ADR 0036)
 	}
 
 	/** The branch or worktree, then the loop. Also once a person approved a triage stop (#114), from what the job saved. */
@@ -107,8 +107,8 @@ export class Crew {
 	}
 
 	/** A person approved a triage stop (#114): crew files and assigns the issue, then sets the job up as `start` would have. */
-	private async triaged(job: Job): Promise<Job> {
-		personEvent(job, "approve");
+	private async triaged(job: Job, person = true): Promise<Job> {
+		if (person) personEvent(job, "approve"); // crew going on by itself is no person touch (ADR 0036)
 		const held = await fileTaskIssue(this.actions, job, () => this.store.save(job));
 		return held ? this.stop(job, held.status, held.note) : this.setUp(Object.assign(job, { status: "planning", note: undefined }), job.baseRepo ?? job.repo, job.startOptions ?? {});
 	}
@@ -151,7 +151,7 @@ export class Crew {
 				to = from;
 			}
 			if (to === "pushing") delete job.autoPushed; // a person approved this push: the PR is no draft for lack of one
-			job.status = to;
+			Object.assign(job, { status: to, stopCause: undefined, goneOn: undefined }); // a person answered: the stop's row and crew's own go-ons start again (ADR 0036)
 			this.store.save(job);
 			return this.advance(job);
 		});
@@ -195,14 +195,14 @@ export class Crew {
 			if (costCap !== undefined) setCostCap(job, costCap, this.store);
 			personEvent(job, "resume"); // a failed or over_budget job that runs again (#177)
 			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
-			return this.advance(isRunning(job) ? { ...job, note: undefined } : job); // the old stop reason is not true while it runs (#74)
+			return this.advance(isRunning(job) ? { ...job, note: undefined, stopCause: undefined, goneOn: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
 	}
 
 	private async advance(job: Job): Promise<Job> {
 		return withJobLock(this.store.dir, job.id, async () => {
 			try { // a stop whose row is off goes on with no person (ADR 0036)
-				return await goOnWhileOff(await this.loop(job), { actions: this.actions, home: dirname(this.store.dir), save: (j) => this.store.save(j), loop: (j) => this.loop(j), triaged: (j) => this.triaged(j), fail: (j, note) => this.stop(j, "failed", note) });
+				return await goOnWhileOff(await this.loop(job), { actions: this.actions, home: dirname(this.store.dir), save: (j) => this.store.save(j), loop: (j) => this.loop(j), triaged: (j) => this.triaged(j, false), fail: (j, note) => this.stop(j, "failed", note), stopAsked: (j) => cancelRequested(this.store.dir, j.id) });
 			} finally {
 				await this.settle(job); // also when loop throws (a step made .crew.json invalid): the container still goes
 			}
@@ -278,7 +278,7 @@ export class Crew {
 						let head = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // left it: back once (#179)
 						if (head.branch !== job.branch) return this.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`, "branch");
 						const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
-						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`, "branch");
+						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`, "nestedRepo");
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await commitStep(this.actions, job, message)) head = await this.actions.head(job.repo);
 						const undone = (await checkJudged(ctx(engine), job, step)) ?? tier2BlockNote(step, job, home); // a judge's grant broke the tests: tree restored (#208)

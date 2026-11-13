@@ -97,7 +97,7 @@ export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; gateOff: b
 /** `pushNeedsPerson`, then the stop list on the reviewed commit's diff since the worker started (since the merged base, #131), against the job's Tier 2 globs (the main checkout's risk-map.yml at the start, #159). */
 export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean, home: string): Promise<string | undefined> {
 	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
-	return pushNeedsPerson(job, { rewritten, gateOff: extensionArgs().length > 0, settings: readSettings(home) }) ??(await stopListPush(actions, job, base, headSha, home, lastOutput(job, "planner") ?? ""));
+	return pushNeedsPerson(job, { rewritten, gateOff: extensionArgs().length > 0, settings: readSettings(home) }) ?? (await stopListPush(actions, job, base, headSha, home, lastOutput(job, "planner") ?? ""));
 }
 
 /**

@@ -32,10 +32,8 @@ export interface CrewSettings extends OwnerRules {
 	fileEnhancements?: boolean;
 	/** New local jobs (no sandbox) run the repo's tests on this machine, outside the gate, with your login (agent-written code). Absent: off. The panel sets it too (ADR 0036). */
 	runTests?: boolean;
-	/** Headless mode (ADR 0036, src/stops.ts): every row of the list of stops is off, and new jobs skip the plan and the push. Absent: off. */
-	headless?: boolean;
-	/** The rows of the list of stops you turned off (`false`, ADR 0036). Absent row: crew asks you, as before. */
-	askFor?: AskFor;
+	headless?: boolean; // headless mode (ADR 0036, src/stops.ts): every row of the list of stops is off; new jobs skip the plan and the push
+	askFor?: AskFor; // the rows of the list of stops you turned off (`false`); an absent row asks, as before
 	/** The Docker sandbox for local jobs (#186, ADR 0002): `on`, `off`, absent: on when Docker answers. Set by hand: the panel cannot. A `.crew.json` `sandbox` beats `off`. */
 	sandbox?: "on" | "off";
 	/**
@@ -310,9 +308,12 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (update.autoApprove === undefined) delete next.autoApprove;
 	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
-	if (update.headless !== undefined) void (update.headless ? (next.headless = true) : delete next.headless); // off is the default: dropped
+	if (update.headless === true) next.headless = true;
+	if (update.headless === false) delete next.headless; // off is the default: dropped
 	if (update.runTests !== undefined) next.runTests = update.runTests;
-	if (update.askFor !== undefined) void ((next.askFor = mergeAskFor(next.askFor, update.askFor)) ?? delete next.askFor);
+	const askFor = update.askFor === undefined ? next.askFor : mergeAskFor(next.askFor, update.askFor);
+	if (askFor) next.askFor = askFor;
+	else delete next.askFor;
 	if (update.skipTier2Except !== undefined) next.skipTier2Except = cleanGlobs(update.skipTier2Except, "skipTier2Except"); // only adds asks
 	if (next.skipTier2Except?.length === 0) delete next.skipTier2Except;
 	if (update.skipTier2 !== undefined) next.skipTier2 = update.skipTier2; // lowers a guard (ADR 0034), as tier2Exclude: the panel asks first, and the gate keeps secrets, its Always files and risk-map.yml

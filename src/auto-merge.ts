@@ -23,7 +23,8 @@ import { ciGlobsAt } from "./ci-refs.ts";
 import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, HOLD_LABEL, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
-import { autoMergeFor, type CrewSettings, folderKey, readSettings } from "./settings.ts"; import { asks } from "./stops.ts";
+import { autoMergeFor, type CrewSettings, folderKey, readSettings } from "./settings.ts";
+import { asks } from "./stops.ts";
 import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, AutoMergeState, Job } from "./types.ts";
 

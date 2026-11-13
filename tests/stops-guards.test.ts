@@ -37,7 +37,7 @@ describe("the guards read their rows (ADR 0036)", () => {
 		assert.equal(pushNeedsPerson(j, { ...opts, settings: { headless: true } }), undefined);
 	});
 
-	test("the stop list: crew files, deletes and secrets each follow their row; a list run follows listRun", () => {
+	test("the stop list: crew files, deletes and secrets each follow their row; a list job keeps its checks", () => {
 		const files = [f("AGENTS.md"), f("src/gone.ts", { status: "deleted", removed: 3 }), f("deploy/server.pem", { status: "added" })]; // .pem: a secret, not Tier 2
 		assert.match(needsPerson(job(), files, home()) ?? "", /AGENTS\.md.*src\/gone\.ts.*server\.pem/);
 		const some = needsPerson(job(), files, home({ askFor: { crewFiles: false, secrets: false } })) ?? "";
@@ -46,7 +46,7 @@ describe("the guards read their rows (ADR 0036)", () => {
 		assert.equal(needsPerson(job(), files, home({ askFor: { crewFiles: false, deletes: false, secrets: false } })), undefined);
 		assert.equal(needsPerson(job(), files, home({ headless: true })), undefined);
 		assert.ok(needsPerson(job({ listRun: "l202611130000abcd" }), [f(".github/workflows/ci.yml")], home()));
-		assert.equal(needsPerson(job({ listRun: "l202611130000abcd" }), [f(".github/workflows/ci.yml")], home({ askFor: { listRun: false } })), undefined);
+		assert.ok(needsPerson(job({ listRun: "l202611130000abcd" }), [f(".github/workflows/ci.yml")], home({ askFor: { listRun: false } })), "listRun is for the run's pauses only: the file checks stay");
 	});
 
 	test("a tier2Off job has no Tier 2 glob and no exclude; its steps get CREW_TIER2_OFF=1 and nothing else can set it", () => {

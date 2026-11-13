@@ -216,8 +216,8 @@ export interface Job {
 	tier2Off?: true;
 	/** The row of the list of stops (src/stops.ts) the job's last wait was for (ADR 0036), when the stop named one. */
 	stopCause?: StopId;
-	/** Crew went on from a wait by itself (ADR 0036): the status and the step count then. The same wait again with no new step ends the job. */
-	goneOn?: { status: Job["status"]; steps: number };
+	/** Crew went on from a wait by itself (ADR 0036): the status and the step count then. The same wait again with no new step, or MAX_GO_ONS of them, ends the job. */
+	goneOn?: { status: Job["status"]; steps: number; count?: number };
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */

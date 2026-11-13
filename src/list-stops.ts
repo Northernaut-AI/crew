@@ -147,7 +147,7 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIS
  */
 export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = [], hooks: string[] = []): string | undefined {
 	const s = readSettings(home);
-	if (job.listRun) return asks(s, "listRun") ? listStopNote(files, jobTier2Sources(job, home)) : undefined;
+	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home)); // the listRun row is for the run's pauses only (`listPauseGoesOn`)
 	// a list mode job (ADR 0029) stops only for the rows `askOnly` names; a row the owner turned off never stops (ADR 0036)
 	const rows = localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks).filter((r) => asked(job, r.id) && (!(r.id in STOP_ROW) || asks(s, STOP_ROW[r.id])));
 	return listStopNote(files, jobTier2Sources(job, home), rows, "stop list");

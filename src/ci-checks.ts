@@ -198,7 +198,7 @@ const liftedFor = (job: Pick<Job, "ci" | "tier2Lifted" | "skipTier2" | "tier2Off
  */
 export function jobTier2Exclude(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci" | "tier2Lifted" | "skipTier2" | "tier2Off">, home: string): string[] {
 	if (job.ci) return job.ci.tier2Exclude ?? [];
-	if (!job.riskMap || job.riskMap.globs) return [];
+	if (!job.riskMap || job.riskMap.globs || job.tier2Off) return []; // tier2Off: CREW_TIER2_OFF says it all (ADR 0036)
 	// The built-in entries this job may change (ADR 0034) go to the gate as excludes too, so it refuses no more than crew checks.
 	const { exclude, except } = settingsTier2(readSettings(home), job.baseRepo ?? job.repo);
 	const freed = builtinTier2().filter((glob) => liftedFor(job, { glob, source: "defaults" }, job.skipTier2 ? except : []));
