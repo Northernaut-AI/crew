@@ -17,6 +17,7 @@ import { approvalsArgs } from "../src/panel/run-args.ts";
 import { rulesView, saveChecked } from "../src/panel/rules-save.ts";
 import { approvalsWarning, ALLOWED_RISK, askSection, ruleRow, rulesSection, rulesUpdate } from "../src/panel/ui/rules.js";
 import { checkSettings, folderKey, ownerRulesOf, readSettings, updateSettings } from "../src/settings.ts";
+import { CREW_ALWAYS_TIER2, DEFAULT_TIER2 } from "../src/tier2-lists.ts";
 import type { Job, Step } from "../src/types.ts";
 import { withSandboxPi } from "./fake-docker.ts";
 import { CHECK, fakePiRepo, makeJob, UNCHECKED } from "./fake-job.ts";
@@ -431,6 +432,16 @@ describe("the Rules view and its save", () => {
 		assert.match(ask, /<textarea id="s-ask-patterns"[^>]*>git push --force\*<\/textarea>/);
 		assert.match(ask, /id="s-approvals-warn"[^>]*role="status" >/, "the warning shows with list on");
 		assert.deepEqual([approvalsWarning("list"), approvalsWarning("ask")], [{ hidden: false }, { hidden: true }]);
+	});
+
+	test("Tier 2 paths are listed once, under All Tier 2 paths: the Rules page holds no Tier 2 path row and points there (#344)", () => {
+		const v = rulesView({ tier2Paths: ["src/payments/**"] });
+		const paths = [...DEFAULT_TIER2, ...CREW_ALWAYS_TIER2];
+		assert.deepEqual(v.rows.filter((r) => r.id.startsWith("tier2:") || paths.includes(r.pattern)), [], "no Tier 2 path row, built-in or yours");
+		assert.ok(v.rows.some((r) => r.id === "tier2" && r.source === "built-in"), "the Tier 2 stop-list row stays: it is a stop, not a path");
+		const html = rulesSection(v, "");
+		assert.match(html, /Tier 2 paths are not listed here: see All Tier 2 paths under Approvals and merge/);
+		assert.doesNotMatch(html, /under Tier 2 files/, "what you set under Tier 2 files is not in this list");
 	});
 
 	test("a rule written as text is escaped", () => {

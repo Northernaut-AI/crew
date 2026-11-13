@@ -1,7 +1,6 @@
 // The "Rules" section of Settings (#273, #278, ADR 0029): the rules crew and the permission gate use, each with its source, the pattern as
 // written and a reason, and the owner's own: allowed commands and the list mode. Pure markup and reads: no DOM access, the tests import it.
 import { esc } from "./render.js";
-import { BUILTIN_REASONS } from "./riskmap.js";
 
 /** What each `askOnly` name stands for, in the words a person reads. */
 export const ASK_NAMES = {
@@ -46,7 +45,7 @@ const chips = (row) => [
 
 /** One row: its source, the pattern as written, the reason, what happens, and, when locked, why it cannot change here. */
 export function ruleRow(row) {
-	const reason = row.reason || (Object.hasOwn(BUILTIN_REASONS, row.pattern) ? BUILTIN_REASONS[row.pattern] : "");
+	const reason = row.reason;
 	const lock = row.locked ? ` <span class="chip" title="${esc(row.locked)}">Locked</span> <span class="muted">${esc(row.locked)}</span>` : "";
 	const scope = row.scope ? ` <span class="chip">${esc(row.scope)}</span>` : "";
 	return `<li data-rule="${esc(row.id)}"><span class="chip">${esc(SOURCE[row.source] ?? row.source)}</span>${scope} <code>${esc(row.pattern)}</code> <span class="chip${row.action === "refuse" ? " attention" : ""}">${esc(ACTION[row.action] ?? row.action)}</span>${reason ? ` <span class="muted">${esc(reason)}</span>` : ""}${chips(row) ? ` ${chips(row)}` : ""}${lock}</li>`;
@@ -114,7 +113,7 @@ export function rulesSection(rules, scope) {
 		<span id="s-off-initial" hidden data-initial="${esc(JSON.stringify(rules.turnedOff ?? []))}"></span>
 		<p class="note warn" id="s-off-kept" role="status" ${(rules.turnedOff ?? []).length && !rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_KEPT)}</p>
 		<h3>The rules in force</h3>
-		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above and under Tier 2 files.</p>
+		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above. Tier 2 paths are not listed here: see All Tier 2 paths under Approvals and merge.</p>
 		<p class="note warn" id="s-off-risk" ${rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_RISK)}</p>
 		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}`;
 }
