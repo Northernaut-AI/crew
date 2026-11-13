@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { redact } from "./ci-pr-body.ts";
-import { NOT_FILED } from "./issues.ts";
+import { NOT_BLOCKED, NOT_FILED } from "./issues.ts";
 import type { Job } from "./types.ts";
 
 /**
@@ -137,7 +137,7 @@ function hitsOf(job: Job): Hit[] {
 		if (s.status === "failed") out.push(hit("failure", normalise(s.error, job)));
 		if (s.fallbackFrom) out.push(hit("fallback", `fallback ${normalise(field(s.fallbackFrom, "model"))} -> ${normalise(s.model)}: ${normalise(field(s.fallbackFrom, "reason"), job)}`));
 	}
-	if (job.status === "failed" || job.status === "needs_human") out.push(hit("failure", normalise(text(job.note).split(NOT_FILED)[0], job)));
+	if (job.status === "failed" || job.status === "needs_human") out.push(hit("failure", normalise(text(job.note).split(NOT_FILED)[0].split(NOT_BLOCKED)[0], job)));
 	for (const role of new Set(job.steps.map((s) => normalise(s.role)))) {
 		if (role && job.steps.filter((s) => normalise(s.role) === role).length >= MANY_ROUNDS) out.push(hit("rounds", `${role} needed ${MANY_ROUNDS} or more rounds`));
 	}
