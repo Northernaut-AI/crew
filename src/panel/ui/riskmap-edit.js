@@ -31,8 +31,12 @@ async function saveExclude(globs, add) {
 let saving = false;
 const SAVING = "A save is still running; try again in a moment";
 
+// `toggle` does not bubble: capture it. The list of paths stays open through the redraw that a check or uncheck causes.
+document.addEventListener("toggle", (ev) => { if (ev.target.id === "rm-apply") state.riskOpen = ev.target.open; }, true);
+
 document.addEventListener("click", (ev) => {
-	const t = ev.target.closest("button");
+	const t = ev.target.closest("button, input[data-rm-exclude], input[data-rm-putback]");
+	if (t?.type === "checkbox") ev.preventDefault(); // the box does not flip here: the page is drawn again from the saved list, and Cancel leaves it checked
 	if (t?.getAttribute("aria-disabled") === "true" && (t.dataset.rmExclude || t.dataset.rmPutback)) return notify(SAVING); // a Remove or Put back is saving
 	if (t?.dataset.rmExclude) sheet(excludeSheet(JSON.parse(t.dataset.rmExclude), state.settingsScope ?? ""));
 	else if (t?.dataset.rmExcludeConfirm) {

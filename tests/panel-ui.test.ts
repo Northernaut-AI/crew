@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { stopText, actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
-import { BUILTIN_REASONS, builtinRow, builtinRows, dropNote, effectiveList, excludeSheet, nextExclude, ownGlobs, tier2Lines, tier2PathsChange, tier2Section } from "../src/panel/ui/riskmap.js";
+import { BUILTIN_REASONS, builtinRow, builtinRows, dropNote, excludeSheet, nextExclude, ownGlobs, pathsList, tier2Lines, tier2PathsChange, tier2Section } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
 import { headingId } from "../src/panel/ui/markdown.js";
@@ -1063,15 +1063,17 @@ describe("panel Tier 2 files, on Approvals and merge (ADR 0034)", () => {
 	const map = { defaults: ["risk-map.yml", ".env*", "package.json"], always: ["risk-map.yml", ".pi/**"], sources: [{ glob: "risk-map.yml", source: "always" }, { glob: "src/<x>/**", source: "global" }, { glob: "**/auth/**", source: "defaults" }] };
 	const section = (settings: object = {}, m: object = map, scope = "") => tier2Section(settings, m, scope);
 
-	test("each glob shows its source, a reason when crew has one, and a glob cannot break the markup", () => {
-		const html = effectiveList(map);
-		assert.match(html, /<code>risk-map\.yml<\/code> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
-		assert.match(html, /<code>src\/&lt;x&gt;\/\*\*<\/code> <span class="chip">All folders<\/span><\/li>/, "a path you set has no made-up reason");
-		assert.match(html, /<code>\*\*\/auth\/\*\*<\/code> <span class="chip">Built-in<\/span> <span class="muted">sign-in and access<\/span>/);
+	test("all Tier 2 paths are one checkbox list: each path has a box, its source and a reason when crew has one; a glob cannot break the markup", () => {
+		const html = pathsList({ ...map, defaults: [...map.defaults, "**/auth/**"] }, "");
+		assert.match(html, /<li class="check-row"><input type="checkbox" id="rm-builtin-0" checked disabled> <label for="rm-builtin-0"><code>risk-map\.yml<\/code><\/label> <span class="chip">Always<\/span> <span class="muted">crew&#39;s own rules/);
+		assert.match(html, /<label for="rm-other-0"><code>src\/&lt;x&gt;\/\*\*<\/code><\/label> <span class="chip">All folders<\/span><\/li>/, "a path you set is checked and locked, with no made-up reason");
+		assert.match(html, /<input type="checkbox" id="rm-other-0" checked disabled>/);
+		assert.match(html, /<label for="rm-builtin-\d+"><code>\*\*\/auth\/\*\*<\/code><\/label> <span class="chip">Built-in<\/span> <span class="muted">sign-in and access<\/span>/);
+		assert.doesNotMatch(html, /<button/, "no Remove or Put back buttons: the box does it");
 	});
 
 	test("a path named like an object key gets no reason (#149)", () => {
-		for (const glob of ["constructor", "__proto__", "toString", "hasOwnProperty"]) assert.match(effectiveList({ sources: [{ glob, source: "global" }] }), new RegExp(`<code>${glob}</code> <span class="chip">All folders</span></li>`), glob);
+		for (const glob of ["constructor", "__proto__", "toString", "hasOwnProperty"]) assert.match(pathsList({ always: [], defaults: [], sources: [{ glob, source: "global" }] }, ""), new RegExp(`<code>${glob}</code></label> <span class="chip">All folders</span></li>`), glob);
 	});
 
 	test("the box's lines: one per line, a folder ending in / is everything in it, blanks and repeats go; sent only when changed", () => {
@@ -1104,13 +1106,21 @@ describe("panel Tier 2 files, on Approvals and merge (ADR 0034)", () => {
 		assert.match(section({}, map, "/r"), /aria-describedby="s-tier2-except-help" disabled>/, "for all folders too");
 		assert.match(html, /<label for="s-tier2-paths">Your Tier 2 files and folders<\/label>\s*<textarea id="s-tier2-paths" class="field mono" rows="4" data-initial="\[\]"[^>]*aria-describedby="s-tier2-paths-help"><\/textarea>/);
 		assert.match(html, /End a folder with <code>\/<\/code> \(<code>src\/payments\/<\/code>\)\. Write a file as its path \(<code>config\/prod\.yml<\/code>\)\./);
-		assert.deepEqual([...html.matchAll(/<details class="more" id="([\w-]+)"><summary>([^<]+)<\/summary>/g)].map((m) => [m[1], m[2]]), [["rm-apply", "All Tier 2 paths (3)"], ["rm-builtin", "The built-in list"], ["rm-board", "Board jobs"]], "the long lists fold");
+		assert.deepEqual([...html.matchAll(/<details class="more" id="([\w-]+)"><summary>([^<]+)<\/summary>/g)].map((m) => [m[1], m[2]]), [["rm-apply", "All Tier 2 paths (3)"], ["rm-board", "Board jobs"]], "one folded list of paths, no second built-in list");
+		assert.doesNotMatch(html, /The built-in list/);
 		assert.match(html, /<p class="muted" id="rm-legend">Always: every folder, and only you change them\./);
-		assert.match(html, /<p class="muted">In use in every folder with no risk-map\.yml\.<\/p>/);
-		assert.match(section({}, map, "/r"), /<p class="muted">In use here: this folder has no risk-map\.yml\.<\/p>/);
-		assert.match(section({}, { ...map, sources: map.sources.filter((s) => s.source !== "defaults") }), /Not in use here: the folder's risk-map\.yml takes its place\./);
+		assert.match(html, /<p class="muted">The built-in paths are in use in every folder with no risk-map\.yml\.<\/p>/);
+		assert.match(section({}, map, "/r"), /<p class="muted">The built-in paths are in use here: this folder has no risk-map\.yml\.<\/p>/);
+		assert.match(section({}, { ...map, sources: map.sources.filter((s) => s.source !== "defaults") }), /The built-in paths are not in use here: the folder's risk-map\.yml takes their place\./);
 		const panel = readFileSync(new URL("../docs/handbook/panel.md", import.meta.url), "utf8");
 		for (const t of ["Tier 0", "Tier 1", "Tier 2"]) assert.match(panel, new RegExp(`\\*\\*${t}\\*\\*[^\\n]*for example`), `${t}: the tiers are in the handbook (Learn more)`);
+	});
+
+	test("the list of paths stays open through the redraw a check or uncheck causes", () => {
+		assert.match(section(), /<details class="more" id="rm-apply"><summary>/);
+		assert.match(tier2Section({}, map, "", true), /<details class="more" id="rm-apply" open><summary>/);
+		assert.match(ui("riskmap-edit.js"), /addEventListener\("toggle", \(ev\) => \{ if \(ev\.target\.id === "rm-apply"\) state\.riskOpen = ev\.target\.open; \}, true\);/, "toggle does not bubble: captured");
+		assert.match(ui("settings.js"), /tier2Section\(settings, riskMap, scope, !!state\.riskOpen\)/);
 	});
 
 	test("the box holds the scope's own paths, from the entry the server matched, escaped (#82, #167)", () => {
@@ -1129,23 +1139,25 @@ describe("panel Tier 2 files, on Approvals and merge (ADR 0034)", () => {
 		assert.deepEqual(ownGlobs(win, "/posix/app", riskMap({ repos: { "/posix/App": { tier2Paths: ["f/**"] } } }, "/posix/app", "linux").own), [], "letter case counts off Windows");
 	});
 
-	test("built-in rows: Remove on each removable one, the pairs as one row, Always rows with a reason and no button (#143)", () => {
+	test("built-in rows: a box on each removable one, the pairs as one row, Always rows checked and locked with a reason (#143)", () => {
 		const { defaults, always } = tier2Builtins();
 		const rows = builtinRows(always, defaults);
 		assert.deepEqual(rows.map((r) => r.globs.join(" ")), ["risk-map.yml", ".pi/**", "**/product-pack.yml", ".env* **/.env*", ".github/**", "package.json **/package.json", ".npmrc **/.npmrc", "**/.gitattributes", "migrations/**", "supabase/migrations/**", "**/auth/**", "**/payments/**", "**/billing/**"]);
 		const html = section({}, { defaults, always, sources: [], excluded: { global: [], folder: [] } });
-		for (const g of always) assert.match(html, new RegExp(`<li><code>${g.replace(/[.*]/g, "\\$&")}</code> <span class="chip">Always</span> <span class="muted">[^<]+</span> <span class="muted">Cannot be removed: the permission gate keeps it for every job\\.</span></li>`), g);
-		assert.match(html, /<li><code>package\.json<\/code> <code>\*\*\/package\.json<\/code> <span class="muted">dependencies and scripts<\/span> <button id="rm-builtin-5" class="btn small" type="button" data-rm-exclude="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" aria-label="Remove package\.json and \*\*\/package\.json from the built-in list">Remove<\/button><\/li>/);
-		assert.equal((html.match(/data-rm-exclude=/g) ?? []).length, rows.length - always.length, "one Remove for each removable row");
+		for (const [n, g] of always.entries()) assert.match(html, new RegExp(`<li class="check-row"><input type="checkbox" id="rm-builtin-${n}" checked disabled> <label for="rm-builtin-${n}"><code>${g.replace(/[.*]/g, "\\$&")}</code></label> <span class="chip">Always</span> <span class="muted">[^<]+</span> <span class="muted">Cannot be removed: the permission gate keeps it for every job\\.</span></li>`), g);
+		assert.match(html, /<li class="check-row"><input type="checkbox" id="rm-builtin-5" data-rm-exclude="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" checked> <label for="rm-builtin-5"><code>package\.json<\/code> <code>\*\*\/package\.json<\/code><\/label> <span class="chip">Built-in<\/span> <span class="muted">dependencies and scripts<\/span><\/li>/);
+		assert.equal((html.match(/data-rm-exclude=/g) ?? []).length, rows.length - always.length, "one box to uncheck for each removable row");
+		assert.doesNotMatch(html, /<button/, "no Remove or Put back buttons");
 		const removed = builtinRow(rows[5], ["package.json", "**/package.json"], [], "", 5);
-		assert.match(removed, /^<li class="removed">.*<span class="chip attention">Removed<\/span>.*<button id="rm-builtin-5" [^>]*data-rm-putback="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]" aria-label="Put back package\.json and \*\*\/package\.json">Put back<\/button><\/li>$/);
-		assert.match(builtinRow(rows[5], ["**/package.json"], [], "", 5), /class="removed".*data-rm-putback=/, "half a pair in force (a file from before the pair rule) shows as removed, with Put back");
+		assert.match(removed, /^<li class="check-row removed"><input type="checkbox" id="rm-builtin-5" data-rm-putback="\[&quot;package\.json&quot;,&quot;\*\*\/package\.json&quot;\]"> .*<span class="chip attention">Removed<\/span>/);
+		assert.doesNotMatch(removed, /checked/, "unchecked: check it to put it back");
+		assert.match(builtinRow(rows[5], ["**/package.json"], [], "", 5), /class="check-row removed".*data-rm-putback=/, "half a pair in force (a file from before the pair rule) shows as removed, unchecked");
 		assert.match(builtinRow(rows[5], [], ["package.json"], "/r", 5), /Removed for all folders/, "also when the half is in the global list");
 		const inherited = builtinRow(rows[4], [], [".github/**"], "/r", 4);
 		assert.match(inherited, /Removed for all folders<\/span>.*Put it back under All folders\./);
-		assert.doesNotMatch(inherited, /<button/, "a folder cannot put back what all folders removed");
+		assert.match(inherited, /<input type="checkbox" id="rm-builtin-4" disabled>/, "a folder cannot put back what all folders removed");
 		assert.match(builtinRow(rows[4], [".github/**"], [".github/**"], "", 4), /data-rm-putback=/, "under All folders it can");
-		assert.match(html, /<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving in all folders with no risk-map\.yml\. Crew asks you first\.<\/p>/);
+		assert.match(html, /<p class="note warn" id="rm-exclude-note">Uncheck a built-in path to let a job change those files with no person approving in all folders with no risk-map\.yml\. Crew asks you first\. Check it again to put it back\.<\/p>/);
 		assert.match(section({}, map, "/r"), /approving in this folder with no risk-map\.yml/);
 	});
 
@@ -1175,6 +1187,7 @@ describe("panel Tier 2 files, on Approvals and merge (ADR 0034)", () => {
 		assert.match(edit, /notify\([^\n]*\+ dropNote\(answer\.dropped\)\);/, "a put back says what else it took out (#167)");
 		assert.match(edit, /finally \{\r?\n\t\tsaving = false;\r?\n\t\tbuttons\.forEach\(\(b\) => b\.removeAttribute\("aria-disabled"\)\);/);
 		assert.match(edit, /if \(t\?\.getAttribute\("aria-disabled"\) === "true" && \(t\.dataset\.rmExclude \|\| t\.dataset\.rmPutback\)\) return notify\(SAVING\);/, "a disabled button says why too (#167)");
+		assert.match(edit, /closest\("button, input\[data-rm-exclude\], input\[data-rm-putback\]"\);\r?\n\tif \(t\?\.type === "checkbox"\) ev\.preventDefault\(\);/, "the box never flips by itself: a Cancel on the sheet leaves it checked");
 	});
 
 	test("a put back that dropped a folder's orphan half says so (#167)", () => {

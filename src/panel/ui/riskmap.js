@@ -60,21 +60,22 @@ export function builtinRows(always, defaults) {
 /** A row's names, for labels and the sheet, joined with "and". */
 const names = (globs) => globs.join(" and ");
 
+/** One checkbox row: the box, the paths as its label, then a chip and a reason. `id`: the box's, for the label and for the focus after a redraw. */
+const checkRow = (id, box, globs, chip, tail = "", cls = "") => `<li class="check-row${cls}"><input type="checkbox" id="${id}"${box}> <label for="${id}">${globs.map((g) => `<code>${esc(g)}</code>`).join(" ")}</label> ${chip}${reason(globs[0])}${tail}</li>`;
+
 /**
- * One built-in row (#143). `own`: the entries this scope leaves out, `global`: the ones all folders leave out (shown in a folder's
- * scope, put back only there). Always rows say why they stay, with no button. `n`: the row's place, for the button's id, so the
- * focus stays on it when Remove turns into Put back after a save.
+ * One built-in row (#143) as a checkbox: checked = a person must approve a change; unchecked = removed. `own`: the entries this
+ * scope leaves out, `global`: the ones all folders leave out (shown in a folder's scope, put back only there). Always rows stay
+ * checked and locked, and say why. `n`: the row's place, for the box's id.
  */
 export function builtinRow(row, own, global, scope, n) {
-	const code = row.globs.map((g) => `<code>${esc(g)}</code>`).join(" ");
-	const label = esc(names(row.globs));
-	if (row.always) return `<li>${code} <span class="chip">Always</span>${reason(row.globs[0])} <span class="muted">Cannot be removed: the permission gate keeps it for every job.</span></li>`;
-	const why = reason(row.globs[0]);
+	const id = `rm-builtin-${n}`;
+	if (row.always) return checkRow(id, " checked disabled", row.globs, `<span class="chip">Always</span>`, ` <span class="muted">Cannot be removed: the permission gate keeps it for every job.</span>`);
 	// `some`: one entry of a pair in force already frees files (a hand-edited file from before #143's pair rule), so it shows as removed.
-	if (scope && row.globs.some((g) => global.includes(g))) return `<li class="removed">${code} <span class="chip attention">Removed for all folders</span>${why} <span class="muted">Put it back under All folders.</span></li>`;
+	if (scope && row.globs.some((g) => global.includes(g))) return checkRow(id, " disabled", row.globs, `<span class="chip attention">Removed for all folders</span>`, ` <span class="muted">Put it back under All folders.</span>`, " removed");
 	const data = esc(JSON.stringify(row.globs));
-	if (row.globs.some((g) => own.includes(g))) return `<li class="removed">${code} <span class="chip attention">Removed</span>${why} <button id="rm-builtin-${n}" class="btn small" type="button" data-rm-putback="${data}" aria-label="Put back ${label}">Put back</button></li>`;
-	return `<li>${code}${why} <button id="rm-builtin-${n}" class="btn small" type="button" data-rm-exclude="${data}" aria-label="Remove ${label} from the built-in list">Remove</button></li>`;
+	if (row.globs.some((g) => own.includes(g))) return checkRow(id, ` data-rm-putback="${data}"`, row.globs, `<span class="chip attention">Removed</span>`, "", " removed");
+	return checkRow(id, ` data-rm-exclude="${data}" checked`, row.globs, `<span class="chip">${SOURCE_LABELS.defaults}</span>`);
 }
 
 /** The confirm sheet before a removal is saved (#143). The focus starts on Cancel. */
@@ -99,9 +100,15 @@ export const ownGlobs = (settings, scope, own) => (scope ? own?.tier2Paths : set
 // Own keys only: a path named `constructor` or `__proto__` is not a built-in one.
 const reason = (glob) => (Object.hasOwn(BUILTIN_REASONS, glob) ? ` <span class="muted">${esc(BUILTIN_REASONS[glob])}</span>` : "");
 
-/** The effective list: each glob with a badge for its source, and why it needs a person when crew knows. */
-export function effectiveList(riskMap) {
-	return `<ul class="risk-list" aria-label="Paths that need a person here">${riskMap.sources.map((s) => `<li><code>${esc(s.glob)}</code> <span class="chip">${esc(SOURCE_LABELS[s.source] ?? s.source)}</span>${reason(s.glob)}</li>`).join("")}</ul>`;
+/**
+ * All Tier 2 paths as one checkbox list: the built-in rows first (Always locked, the rest can be unchecked), then the paths that
+ * come from elsewhere (risk-map.yml, your own), checked and locked: you change those in the box above or in the file.
+ */
+export function pathsList(riskMap, scope) {
+	const excluded = riskMap.excluded ?? { global: [], folder: [] };
+	const builtin = builtinRows(riskMap.always, riskMap.defaults).map((r, n) => builtinRow(r, scope ? excluded.folder : excluded.global, excluded.global, scope, n));
+	const others = riskMap.sources.filter((s) => s.source !== "always" && s.source !== "defaults").map((s, n) => checkRow(`rm-other-${n}`, " checked disabled", [s.glob], `<span class="chip">${esc(SOURCE_LABELS[s.source] ?? s.source)}</span>`));
+	return `<ul class="risk-list" aria-label="Paths that need a person here">${[...builtin, ...others].join("")}</ul>`;
 }
 
 /** The choices of `tier2` for Board jobs (#100, #136): value, label, what a job does. */
@@ -120,11 +127,11 @@ export const tier2PathsChange = (text, initial, key = "tier2Paths") => (JSON.str
 /**
  * Tier 2 files, on the Approvals and merge page under Who is asked (ADR 0034): Skip Tier 2 rules (for all folders), your own files
  * and folders for the scope Applies to names (Save changes saves both), then the lists that apply, the built-in list and the Board
- * choice, each folded. `riskMap`: what GET /api/settings answers for that scope.
+ * choice, each folded. `riskMap`: what GET /api/settings answers for that scope. `open`: the list of paths was open when the page was
+ * drawn again (a check or uncheck saves and redraws), so it stays open.
  */
-export function tier2Section(settings, riskMap, scope) {
+export function tier2Section(settings, riskMap, scope, open = false) {
 	const own = ownGlobs(settings, scope, riskMap.own);
-	const excluded = riskMap.excluded ?? { global: [], folder: [] };
 	const builtinUsed = riskMap.sources.some((s) => s.source === "defaults");
 	const skip = !!settings.skipTier2;
 	const except = settings.skipTier2Except ?? [];
@@ -140,12 +147,11 @@ export function tier2Section(settings, riskMap, scope) {
 		<label for="s-tier2-paths">${scope ? "Your Tier 2 files and folders for this folder" : "Your Tier 2 files and folders"}</label>
 		<textarea id="s-tier2-paths" class="field mono" rows="4" data-initial="${esc(JSON.stringify(own))}" placeholder="src/payments/&#10;config/prod.yml" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-tier2-paths-help">${esc(own.join("\n"))}</textarea>
 		<p id="s-tier2-paths-help" class="muted">One on each line. End a folder with <code>/</code> (<code>src/payments/</code>). Write a file as its path (<code>config/prod.yml</code>). <code>*</code> and <code>**</code> work too. ${scope ? "The ones for all folders apply here too." : "A folder can add its own: choose it under Applies to."}</p>
-		<details class="more" id="rm-apply"><summary>All Tier 2 paths${scope ? " in this folder" : ""} (${riskMap.sources.length})</summary>${effectiveList(riskMap)}
-			<p class="muted" id="rm-legend">Always: every folder, and only you change them. Built-in: only where the folder has no risk-map.yml. All folders and This folder: your own. ${scope ? "A risk-map.yml in the folder adds its paths, and only you change them." : "A folder's risk-map.yml adds its paths, and only you change them."}</p></details>
-		<details class="more" id="rm-builtin"><summary>The built-in list</summary>
-			<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."}</p>
-			<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first.</p>
-			<ul class="risk-list" aria-label="The built-in list">${builtinRows(riskMap.always, riskMap.defaults).map((r, n) => builtinRow(r, scope ? excluded.folder : excluded.global, excluded.global, scope, n)).join("")}</ul></details>
+		<details class="more" id="rm-apply"${open ? " open" : ""}><summary>All Tier 2 paths${scope ? " in this folder" : ""} (${riskMap.sources.length})</summary>
+			<p class="muted">${builtinUsed ? (scope ? "The built-in paths are in use here: this folder has no risk-map.yml." : "The built-in paths are in use in every folder with no risk-map.yml.") : "The built-in paths are not in use here: the folder's risk-map.yml takes their place."}</p>
+			<p class="note warn" id="rm-exclude-note">Uncheck a built-in path to let a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first. Check it again to put it back.</p>
+			${pathsList(riskMap, scope)}
+			<p class="muted" id="rm-legend">Always: every folder, and only you change them. Built-in: only where the folder has no risk-map.yml. All folders and This folder: your own, set in the box above. ${scope ? "A risk-map.yml in the folder adds its paths, and only you change them." : "A folder's risk-map.yml adds its paths, and only you change them."}</p></details>
 		<details class="more" id="rm-board"><summary>Board jobs</summary>
 			<div class="setting col"><label for="s-tier2">When a Board plan touches Tier 2</label>
 				<select id="s-tier2" class="field" aria-describedby="s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
