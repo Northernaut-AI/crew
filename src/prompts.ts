@@ -200,6 +200,7 @@ export function reviewerPrompt(job: Job, plan = ""): string {
 		`You are the REVIEWER in crew job ${job.id}, round ${job.round}. You did not write this change.`,
 		`Use the reviewer skill: read its SKILL.md and follow it. Review git diff ${reviewBase(job)}...${job.branch} in ${job.repo}.`,
 		"Do not edit files. You may rerun tests. If the permission gate blocks a command, do not try variants of it: write \"not run\" and go on.",
+		"Create no git worktree, clone or copy of the repo in the working folder: crew stops the job when a repository appears there, and no step may remove it. A check that needs one: write \"not run\".",
 		...commandsNote(job, "reviewer"),
 		...testsNote(job),
 		`Task it should satisfy: ${job.task}`,
