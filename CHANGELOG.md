@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- CODEOWNERS: `@oecer` is a code owner of every file, beside `@furkanemirsefa`. `Tier 2: .github/CODEOWNERS`.
 - Settings, Rules: **The rules in force** no longer lists Tier 2 paths (#344). **All Tier 2 paths** under Approvals and merge is the one list of them: it shows the globs in force for the scope, so it no longer disagrees with a folder that has a `risk-map.yml`, and it holds your own paths. The Rules page says where they are. The Tier 2 stop row stays. Service worker cache `crew-panel-v47`.
 - Settings, Tier 2 files: **All Tier 2 paths** is now one plain checkbox list, and **The built-in list** section is gone. Each built-in path is a box: uncheck it to remove it (same confirm sheet), check it to put it back. Always, `risk-map.yml` and your own paths are checked and locked. Panel only; the saved `tier2Exclude` is the same.
 ### Added
