@@ -136,8 +136,8 @@ Where a job stops, and the note it leaves.
 
 | Name | Purpose |
 | --- | --- |
-| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A Tier 2 plan always stops for a person, or ends as a proposal with `tier2: proposal`. |
-| `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once. |
+| `localPlanStop` | Where a local job stops after its plan, with a review fix's `reviewNote`. A plan whose files are Tier 2 always stops for a person, and the note says what a yes frees (ADR 0034); it ends as a proposal with `tier2: proposal`. A Tier cell of 2 with no Tier 2 file behind it stops no job that skips the plan. |
+| `tier2BlockNote`, `liftTier2` | Re-exported from `src/tier2-lift.ts`. |
 | `withPushUrlNote` | The push approval note names a changed push URL, and the line a review fix will post on each thread after the push. |
 | `shapedPlanStop` | `localPlanStop` after the plan-shape check (#231): a plan `planShapeErrors` cannot read gets one automatic first answer (cause `plan`, `planFixPrompt` in the planner's session), then waits at `awaiting_plan_approval`. Before the answer it checks the caps (`over_budget`, `resumeFrom: planning`, the answer kept) and saves `planFix` (the message and the first plan's stop) on the planner step, set running, so a resume goes on with both. What the first plan stops for still stops the job; each part of the note once. |
 | `measureTestsBefore` | The tests before the planner step (`testsBefore`, which the planner prompt states, #184); for a job saved before, before the first worker step. In a job crew moved into a worktree (#115, review I4) a failure there does not turn the gate off (`testsFail`), and the next note says the tests could not run before and why. |
@@ -146,6 +146,29 @@ Where a job stops, and the note it leaves.
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
 | `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a changed push URL, a verdict crew rewrote, over the cap; then the stop list on the diff (`stopListPush`, #188). Moved here from `src/flow-steps.ts` for its file limit. |
+
+## src/tier2-lift.ts
+
+A person's yes at a Tier 2 stop lets the job go on (ADR 0034).
+
+| Name | Purpose |
+| --- | --- |
+| `planPaths` | The files in the Files cell of each numbered plan row, read by position. |
+| `tier2Split` | The Tier 2 paths of a list: `free` (every glob that matches can be freed) and `kept` (an Always or `risk-map.yml` glob matches: a person changes it). |
+| `liftTier2` | At a person's approve: adds the freeable globs of the paths the stop named to `job.tier2Lifted`. Never a CI job. |
+| `freedPaths` | The refused paths this job now frees: a freed glob matches, and no glob still in force does. `fromHuman`'s #293 hold lets these through. |
+| `tier2StopNote` | The note of a Tier 2 stop: what a yes frees, and what stays with a person. |
+| `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once, with the same two parts. |
+
+## src/skip-mode.ts
+
+Skip mode (ADR 0034): a job that skips both approvals asks no person about a command.
+
+| Name | Purpose |
+| --- | --- |
+| `asksNoOne` | Both approvals are skipped, and the job is no CI or list mode job. |
+| `skipModeGoOn` | After the judge: the step's pending commands are denied with no one asked and logged; a worker round with a commit goes to the review, one with none gets `workerAgain`; a reviewer's verdict stands. |
+| `skipModeNote` | The stop note of a worker round after skip mode denied its commands: the no-commit reason and the refused commands, not a question. |
 
 ## src/flow.ts
 
@@ -279,6 +302,7 @@ The parts of the layers before a person that need no model (#208, #179, ADR 0023
 | `usePrecedents` | At each worker or reviewer step start: the repo's precedents, read fresh (with `inSandboxNoNetwork` for the sandbox-only grants), on the job (`precedents`) and the step (the granted ones, which `stepRequest` passes as exact grants). |
 | `tryAuto`, `personAnswered` | Whether crew answers a cause itself now: once per cause until a person approves from `needs_human`. A second stop for the same cause goes to the person, and the first answer is marked `failed`. |
 | `answersWorked` | At a push approval or a job's end: the open automatic answers worked, and go into the summary; a deny without you is there already, once (#221). |
+| `toReview` | The worker round goes to the review at its head, saved (`denyAndGo`, `workerAgain`, skip mode). |
 | `workerAgain`, `reviewAgain`, `onJobBranch`, `baseAgain` | The automatic first answers: one more worker round for no commit (or the review, when the worker says `Task: done` and the branch has the job's work not yet reviewed at this commit, outside a test-fix round, #221), the reviewer again for no verdict (a new round, so a fresh session), the job branch checked out again, and for a base-branch hold what a person's approve would do (the resolve round, or one more merge). A conflict in a stop-list file stops at once. |
 | `workerSaysDone` | The worker's own word (#221): the last non-empty line of its report (without its crew-issues block) when it is `Task: done` or `Task: not done` (markdown around it is fine), or nothing. A `Task:` line anywhere else is no word. |
 | `denyAndGo` | Deny and continue (#221, layer 2): a worker round parked only on commands refused as unchecked (no `otherRefusals`: every refusal is an ask by its whole command; no Tier 2, crew-state or ungrantable refusal, fewer than `MAX_ASKS` asks, no Jev rating, no environment reader, no person-only command, not denied without you before), the worker not saying not done, a commit in the round (or done and work on the branch), and the stop list quiet on the diff. Only where `judgeApplies`. The commands join `deniedCommands` (no precedent), each gets an `auto` answer `denied without you` with its `command` and a summary call, and the review is next. |
@@ -1466,7 +1490,8 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `tier2Globs`, `tier2Sources`, `mergeTier2`, `Tier2Source`, `Tier2Origin` | The Tier 2 globs of a folder, each once with its source: always, built-in (with no `risk-map.yml`), `risk-map.yml`, folder or global. The settings only add (#153). `mergeTier2` leaves the settings' excludes out of the built-in list (never the always list), before the settings' globs, as the gate does (#143). They need the crew home, to read the settings. |
 | `settingsTier2Globs` | The globs the settings add for a folder (its own, then the global ones, once each) (#145). |
 | `settingsTier2Exclude`, `jobTier2Exclude` | The built-in entries the settings leave out for a folder (`tier2Exclude`, both scopes, #143), and for a job's checks and steps (`CREW_TIER2_EXCLUDE`): only a job that saw no `risk-map.yml` on any side at its start; a CI job, those it saved then (`ci.tier2Exclude`). |
-| `jobTier2Sources`, `jobTier2Globs` | A job's Tier 2 globs (#159): the `risk-map.yml` it read from the main checkout at its start (`job.riskMap`), for the whole job, then the settings, read fresh. A job saved before reads the main checkout's file now. Crew's plan, push and list run checks use these. |
+| `jobTier2Sources`, `jobTier2Globs` | A job's Tier 2 globs (#159): the `risk-map.yml` it read from the main checkout at its start (`job.riskMap`), for the whole job, then the settings, read fresh. A job saved before reads the main checkout's file now. Crew's plan, push and list run checks use these. Less what the job frees (`tier2Lifted`, `skipTier2`, ADR 0034). |
+| `liftable`, `SECRET_TIER2` | Which Tier 2 sources a person may free for one job: the built-in list, your paths and your exceptions (source `exception`), never Always or a `risk-map.yml` entry (ADR 0034). Skip Tier 2 rules never frees `SECRET_TIER2` (`.env*`, `.npmrc`) or a glob in `skipTier2Except`, which a job that skips gets as the source `exception`. |
 | `GateLimitError` | What `gateTier2Globs` throws for a list the gate would cut, so `addWorktreeMap` names the branch only for that error (#163). |
 | `gateTier2Globs` | The gate's `CREW_TIER2_GLOBS` for a job's step (#159): every glob crew's own checks use (a CI job: its saved list and the settings). Throws when the list has more than 100 globs or one over 200 characters, the gate's limits; `newJob` calls it, so such a job does not start. |
 | `riskMapGlobs`, `riskMapAt`, `tier2Builtins` | The globs in a repo's `risk-map.yml` (`riskMapAt`: in a commit, read with `git show` before a worktree of it exists, #163; a file over 64 KB, or one that is not a blob, throws, as does a git error), the built-in lists (the gate's defaults and its always list, `risk-map.yml`, `.pi/**`, `**/product-pack.yml`; a test keeps them equal to `tests/fixtures/gate-rules.ts`, #144). |
@@ -1981,25 +2006,22 @@ Pure helpers for the rows of model and reasoning.
 
 ## src/panel/ui/riskmap.js
 
-Pure helpers and markup for the **Files that need a person** section of Settings (the Risk map, Tier 2, #149).
+Pure helpers and markup for **Tier 2 files** on the Approvals and merge page of Settings (#149, ADR 0034).
 
 | Name | Purpose |
 | --- | --- |
-| `riskMapSection`, `effectiveList` | The section, and the list of paths that apply, with a source on each and a reason on a built-in one. |
-| `ownGlobs`, `pathRow` | The paths set at a scope, and one row for a path: its input, its problem line and its Remove button. |
+| `tier2Section`, `effectiveList` | The block under Who is asked: **Skip Tier 2 rules**, the text box of your own files and folders, then, folded, the list of paths that apply (a source on each and a reason on a built-in one), the built-in list and the Board choice. |
+| `tier2Lines`, `tier2PathsChange` | A box's lines as globs (a line that ends in `/` is the folder and everything in it), and what Save changes sends for it (`tier2Paths`, or `skipTier2Except` for the exceptions box): only a changed list. |
+| `TIER2_OPTIONS` | The choices of `tier2` for Board jobs, with what a job does on each. |
+| `ownGlobs` | The paths set at a scope. |
 | `BUILTIN_PAIRS`, `builtinRows`, `builtinRow` | The built-in list as rows (#143): an Always entry alone, with no button and the reason it stays; `.env*` with `**/.env*` and `package.json` with `**/package.json` and `.npmrc` with `**/.npmrc` as one row; any other entry alone, with **Remove**, or **Removed** and **Put back**, or **Removed for all folders** in a folder's scope. |
 | `excludeSheet`, `nextExclude`, `dropNote` | The confirm sheet before a removal is saved, with the focus on Cancel, the scope's `tier2Exclude` after Remove or Put back, and the sentence for the orphan halves a save dropped (#167). |
 | `SOURCE_LABELS` | The words for each source. |
 | `BUILTIN_REASONS` | Why each built-in path needs a person (secrets, dependencies ...), in one table. A test fails when a built-in path has none. Read with `Object.hasOwn`. |
-| `pathsToSave`, `addProblem`, `scopeChoice` | The editor's decisions, pure: what Save paths sends or why it waits, why Add path refuses a path, and the scope after a tap on All folders or This folder. |
 
 ## src/panel/ui/riskmap-edit.js
 
-The rows of that section: **Add path** (the button or Enter), **Remove**, the **All folders** / **This folder** choice, and a check of each path as you type, with `POST /api/globs`. The rule is not copied here.
-
-| Name | Purpose |
-| --- | --- |
-| `riskPathsToSave` | The paths to save, blank rows left out, after a check of every row. Says what to fix when a row is refused, or when the Add box still has text. When the check cannot run, the paths go to the server, which checks them again. |
+The built-in list's **Remove** (after the confirm sheet) and **Put back**: each saves at once, for the scope Applies to names. It exports nothing.
 
 ## src/panel/ui/rules.js
 
@@ -2035,7 +2057,7 @@ The buttons of that section: the count as you type, **Import** (a tap only; it p
 
 | Name | Purpose |
 | --- | --- |
-| `settingsScreen`, `saveSettingsForm`, `saveRiskMapForm` | The Settings tab: the list of sections and every section page, as one form (`part` puts each control in the sections it shows on; `#view[data-sec]` and `settings.css` show one section). Its Save button reads every field, as before the split, and **Save paths** of Files that need a person. |
+| `settingsScreen`, `saveSettingsForm` | The Settings tab: the list of sections and every section page, as one form (`part` puts each control in the sections it shows on; `#view[data-sec]` and `settings.css` show one section). Its Save button reads every field, your Tier 2 files too (ADR 0034). |
 | `unsavedSections`, `routeFocus`, `recaptureUnsaved`, `restoreUnsaved`, `askBeforeLeaving`, `leaveChoice` | The sections whose Save changes fields, or whose Tier 2 path rows (`#rm-rows[data-initial]`, and the add box), you changed and did not save (the landing marks them **Not saved**, and **Also saves** next to Save changes names the others); while there is one, a refresh or a move between sections keeps the page on screen (`state.settingsShown`). A redraw that needs fresh data (Save paths, Remove and Put back, removing an answer, Applies to) marks `settingsShown` stale (`redrawKeepingChanges` in `core.js`): `restoreUnsaved` puts the unsaved fields back after the paint, except the values of the folder you left (the engine, the models, Merge my PRs, Answer before asking), which the toast names, and the Tier 2 paths of the folder you left; `recaptureUnsaved` reads the fields again just before the paint, so what you typed while Settings was read is kept (#264). `askBeforeLeaving`, `leaveChoice`: leaving Settings with a change not saved (every way out is a hash change) puts the address back and opens a sheet to Save, Discard or Stay (#238); Save also saves the paths, and a move puts the target in the history entry the move made, so Back is one press (#264). A reload or a closed tab asks while a change is not saved (`beforeunload`). `routeFocus`: what gets the focus after a route change: the field a failed save named (on its own section), else the section's title, else Tools' title. |
 | `jobDefaults` | What the New job boxes start from (`engine` too, #195). |
 | `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and the proof text under **What proof crew needs** follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |

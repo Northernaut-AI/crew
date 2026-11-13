@@ -213,23 +213,9 @@ describe("panel server", () => {
 		assert.doesNotMatch(ui + readFileSync(new URL("../src/panel/ui/models.js", import.meta.url), "utf8"), /settings\.repos\?\.\[/, "no lookup of a folder in repos on the page");
 	});
 
-	test("globs: each path is checked by the save's rule, needs the token, and changes nothing (#149)", async () => {
-		const { home, base, auth } = await boot();
-		const check = (globs: unknown, headers: Record<string, string> = auth) => fetch(`${base}/api/globs`, { method: "POST", headers, body: JSON.stringify({ globs }) });
-		const r = await check(["src/**", "/abs", "a/../b", ""]);
-		assert.equal(r.status, 200);
-		const { problems } = (await r.json()) as { problems: (string | null)[] };
-		assert.equal(problems[0], null);
-		assert.match(problems[1] ?? "", /must not start with \/ or !/);
-		assert.match(problems[2] ?? "", /\.\. segment/);
-		assert.match(problems[3] ?? "", /cannot be empty/);
-		assert.deepEqual(((await (await check([])).json()) as { problems: unknown[] }).problems, []);
-		assert.equal((await check(["a"], {})).status, 401);
-		assert.equal((await check(Array.from({ length: 101 }, (_, i) => `d${i}`))).status, 400);
-		for (const bad of ["a", [3], null]) assert.equal((await check(bad)).status, 400, JSON.stringify(bad));
-		assert.equal((await check(Array.from({ length: 100 }, () => "x".repeat(200)))).status, 200, "100 long rows fit in one body");
-		assert.equal((await fetch(`${base}/api/globs?glob=a`, { headers: auth })).status, 404, "no GET: a long query would not fit (431)");
-		assert.deepEqual(readSettings(home), {}, "a check saves nothing");
+	test("globs: the panel no longer checks paths one by one: Save changes does, with the same rule (ADR 0034)", async () => {
+		const { base, auth } = await boot();
+		assert.equal((await fetch(`${base}/api/globs`, { method: "POST", headers: auth, body: JSON.stringify({ globs: ["a"] }) })).status, 404);
 	});
 
 	test("settings: a Pi that cannot list models is reported, and the form still works", async () => {

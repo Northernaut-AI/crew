@@ -143,8 +143,13 @@ export async function checkedPrBase(job: Job, base: string, actions: Actions): P
 	return base;
 }
 
+/** The first line of the task, cut at a word with "..." when it is long: a subject cut mid-word sent reviewers after a message no step can change. */
 export function prTitle(job: Job): string {
-	return `crew: ${job.ci ? job.task.split("\n")[0].slice(0, 70) : job.task.slice(0, 60)}`;
+	const line = job.task.split("\n")[0].trim();
+	const max = job.ci ? 70 : 66;
+	if (line.length <= max) return `crew: ${line}`;
+	const cut = line.slice(0, max - 3);
+	return `crew: ${cut.slice(0, cut.lastIndexOf(" ") > 20 ? cut.lastIndexOf(" ") : cut.length).trimEnd()}...`;
 }
 
 /** Plan, the Tier 2 files the change touched (never pushed), and the review. */

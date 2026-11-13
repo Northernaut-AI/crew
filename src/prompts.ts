@@ -1,4 +1,4 @@
-import { PLAN_LINES } from "./ci-checks.ts";
+import { jobTier2Globs, PLAN_LINES } from "./ci-checks.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
 import { fenced, grantedTo } from "./flow-asks.ts";
 import { testsFail, testsLocally } from "./flow-steps.ts";
@@ -18,14 +18,21 @@ const ISSUES_NOTE = [
 	"kind is bug or enhancement. where is file:line, comma separated for several. No secrets or personal data. Found nothing: leave the block out.",
 ].join("\n");
 
-/** Role prompts. They reuse the shared northernaut-pi skills; no new rules here. */
-export function plannerPrompt(job: Job): string {
+/**
+ * The Tier 2 globs of a local job, so the planner marks a step Tier 2 from the list crew and the gate use, not from memory: a guessed
+ * "2" stopped a job that skipped the plan, on a file no glob matched (ADR 0034). None with no `home` or for a CI job.
+ */
+const tier2Note = (job: Job, home?: string): string[] => (home && !job.ci ? [`Tier 2 in this job is exactly the files that match these globs: ${jobTier2Globs(job, home).join(", ")}. Write Tier 2 only for a step whose Files match one of them.`] : []);
+
+/** Role prompts. They reuse the shared northernaut-pi skills; no new rules here. `home`: the crew home, for the job's Tier 2 globs. */
+export function plannerPrompt(job: Job, home?: string): string {
 	return [
 		`You are the PLANNER in a crew job (${job.id}). Use the planner skill: read its SKILL.md and follow it.`,
 		`Repository: ${job.repo}. Read its AGENTS.md, risk-map.yml and product-pack.yml if they exist. House rules that the user set for crew, if there are any, are in your instructions and come after the AGENTS.md.`,
 		"You are read-only: do not edit files or run commands that change anything.",
 		"End with the planner skill's plan template.",
 		"In the plan table's Files cell, write (deleted) right after a path when that step deletes the file, for example `src/old.ts` (deleted). Write it for no other file: crew reads only this marker to know what a step deletes.",
+		...tier2Note(job, home),
 		...(testsLocally(job) && job.testsBefore !== undefined ? [testsBeforeNote(job)] : []), // #184
 		ISSUES_NOTE,
 		...(job.ci
@@ -219,6 +226,7 @@ const REVIEW_RULES = [
 	"With no [must] item, crew counts a REQUEST CHANGES verdict as APPROVE.",
 	"A problem the task is about is part of this change, also in code the diff does not touch: it is never a [nit], and a [must] item if the diff leaves it unfixed.", // the skill's step 10 holds only the first half of "outside this change" (#183 review I1)
 	"Never report one problem both as an item and in the crew-issues block.",
+	"Crew writes the commit messages and the PR title, and no step can change them: a commit message is never a [must] item.",
 ];
 
 /** The lines under a label that belong to it: list items, indented lines and fenced blocks (review M3). */

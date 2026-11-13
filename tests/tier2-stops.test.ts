@@ -39,7 +39,7 @@ describe("a local job's plan and push read Tier 2 globs from the settings", () =
 		for (const settings of [{ tier2Paths: ["web/**"] }, { repos: { [repo]: { tier2Paths: ["web/**"] } } }]) {
 			const stop = localPlanStop(skip, PLAN, homeWith(settings));
 			assert.equal(stop?.status, "awaiting_plan_approval");
-			assert.match(stop?.note ?? "", /plan touches Tier 2 \(web\/x\.ts\)/);
+			assert.match(stop?.note ?? "", /plan touches Tier 2 file \(web\/x\.ts\)/);
 		}
 	});
 

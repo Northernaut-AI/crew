@@ -170,6 +170,7 @@ describe("start one issue", () => {
 			issue: async (_r: string, n: number) => issues.find((i) => i.number === n),
 			setStatus: async (_r: string, url: string, s: string) => void log.push(`${url.split("/").pop()}:${s}`),
 			assign: o.assign ?? (async () => true),
+			login: async () => "me",
 			unassign: async (_r: string, n: number) => void log.push(`unassign:${n}`),
 		} as unknown as GhBoard;
 		return { home, store, crew, github, log, gates, starts, read };
@@ -187,6 +188,17 @@ describe("start one issue", () => {
 		assert.equal(s.starts[0].opts.assignedByCrew, true);
 		assert.deepEqual(s.log, ["1:In Progress"]);
 		assert.deepEqual(warnings, []);
+	});
+
+	test("an issue you wrote starts as your own job; one someone else wrote does not (ADR 0034)", async () => {
+		const s = setup([issue(1, { author: "me" }), issue(2, { author: "octo" })]);
+		for (const n of [1, 2]) {
+			const run = startIssue(s.crew, s.store, s.github, "/repo", n);
+			await settle();
+			s.gates.at(-1)!();
+			await run;
+		}
+		assert.deepEqual(s.starts.map((x) => (x.opts as { issueByOwner?: boolean }).issueByOwner), [true, undefined]);
 	});
 
 	test("a board job follows the filing flag; the old autoApprove shorthand never reaches it", async () => {

@@ -354,6 +354,16 @@ describe("tier2Paths", () => {
 		}
 	});
 
+	test("the exceptions to Skip Tier 2 rules (ADR 0034): set by the panel, trimmed, cleared when empty, checked as globs, counted with tier2Paths", () => {
+		const s = updateSettings({}, { skipTier2: true, skipTier2Except: [" src/pay/ ".trim() + "**", "db/schema.sql"] });
+		assert.deepEqual(s, { skipTier2: true, skipTier2Except: ["src/pay/**", "db/schema.sql"] });
+		assert.deepEqual(updateSettings(s, { skipTier2Except: [] }), { skipTier2: true });
+		assert.throws(() => updateSettings({}, { skipTier2Except: ["/x"] }), /skipTier2Except/);
+		assert.throws(() => updateSettings({}, { repo: "/r", skipTier2Except: ["a"] }), /repo needs/, "for all folders only");
+		const many = (p: string) => Array.from({ length: MAX_SETTINGS_TIER2_GLOBS }, (_, i) => `${p}${i}/**`);
+		assert.throws(() => checkSettings({ tier2Paths: many("a"), skipTier2Except: ["b/**"] }), /skipTier2Except with tier2Paths/, "both go to the gate");
+	});
+
 	test("the panel sets the global list, trimmed; an empty list clears the key", () => {
 		const s = updateSettings({ autoApprove: true }, { tier2Paths: [" src/pay/** "] });
 		assert.deepEqual(s, { autoApprove: true, tier2Paths: ["src/pay/**"] });

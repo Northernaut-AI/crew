@@ -359,16 +359,23 @@ describe("auto-approve", () => {
 		assert.equal(job.skipMergeApproval, undefined);
 	});
 
-	test("a Tier 2 plan is never passed by a skip: the job stops for a person, and says why (#99)", async () => {
-		const plan = "1. Edit the login check. TIER 2 - needs human approval\nWaiting for \"go\"";
+	test("a plan with Tier 2 files is never passed by a skip: the job stops for a person, and says what a yes does (#99, ADR 0034)", async () => {
+		const plan = PLAN6.replace("| fix | src/a.ts |", "| fix | src/auth/login.ts |");
 		const { job, engine } = await run({ planner: [plan], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
 		assert.equal(job.status, "awaiting_plan_approval");
-		assert.match(job.note ?? "", /plan touches Tier 2 \(a step marked TIER 2\): a crew step cannot change Tier 2 files/);
-		assert.deepEqual(engine.calls.map((c) => c.role), ["planner"], "no worker round spent on work that cannot land");
-		const asked = await run({ planner: [plan] }, {});
-		assert.match(asked.job.note ?? "", /plan touches Tier 2/, "also said when the plan waits anyway");
+		assert.match(job.note ?? "", /plan touches Tier 2 file \(src\/auth\/login\.ts\): approve to let crew change it in this job, or reject/);
+		assert.deepEqual(engine.calls.map((c) => c.role), ["planner"], "no worker round before a person says yes");
 		const plain = await run({ planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
 		assert.notEqual(plain.job.status, "awaiting_plan_approval", "a plan with no Tier 2 still passes");
+	});
+
+	test("a Tier 2 mark with no Tier 2 path behind it is the planner's guess: it stops no job that skips the plan (ADR 0034)", async () => {
+		const plan = PLAN6.replace("| a passes | 1 |", "| a passes | 2 |");
+		const skipped = await run({ planner: [plan], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { skipPlanApproval: true });
+		assert.notEqual(skipped.job.status, "awaiting_plan_approval");
+		assert.ok(skipped.engine.calls.some((c) => c.role === "worker"));
+		const asked = await run({ planner: [plan] }, {});
+		assert.match(asked.job.note ?? "", /the plan marks Tier 2 \(step 2 \(tier 2\)\), but no Tier 2 path matches its files: approve to go on, or reject/);
 	});
 
 	test("tier2: proposal ends a job with a Tier 2 plan as a proposal, with no code (#100)", async () => {
@@ -431,23 +438,40 @@ describe("auto-approve", () => {
 		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
 		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(job.status, "needs_human");
-		assert.match(job.note ?? "", /refused the worker's change to, or command on, Tier 2 file \(src\/auth\/login\.ts\)/);
+		assert.match(job.note ?? "", /refused the worker's change to Tier 2 file \(src\/auth\/login\.ts\): approve to let crew change it in this job, or reject/);
 		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"], "no review of work that cannot land");
 		assert.deepEqual(job.steps.at(-1)?.tier2Blocked, ["src/auth/login.ts"]);
 	});
 
-	test("approving a Tier 2 stop with no change starts no worker round; a person's edit or commit does (#293)", async () => {
+	test("a yes at a worker's Tier 2 stop frees those files for this job: the next worker round runs, and the gate gets them as excludes (ADR 0034)", async () => {
+		const m = make({ planner: [PLAN6], worker: ["a", "b"], reviewer: ["Verdict: APPROVE"] });
+		m.engine.commits = false; // the refused round left nothing: without the yes, #293 would start no round
+		const runStep = m.engine.runStep.bind(m.engine);
+		let refuse = true;
+		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" && refuse ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
+		const job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
+		assert.equal(job.status, "needs_human");
+		refuse = false;
+		const after = await m.crew.approve(job.id);
+		assert.deepEqual(after.tier2Lifted, ["**/auth/**"]);
+		const workers = m.engine.calls.filter((c) => c.role === "worker");
+		assert.equal(workers.length, 2, "the job went on");
+		assert.ok(workers[1].tier2Exclude?.includes("**/auth/**"), "the gate no longer refuses them");
+		assert.ok(!workers[0].tier2Exclude?.includes("**/auth/**"));
+	});
+
+	test("approving a Tier 2 stop on a file only a person may change, with no change, starts no worker round; a person's edit or commit does (#293)", async () => {
 		const m = make({ planner: [PLAN6], worker: ["a", "b", "c"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
 		m.engine.commits = false;
 		const runStep = m.engine.runStep.bind(m.engine);
-		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: ["src/auth/login.ts"] } : {}) });
+		m.engine.runStep = async (req) => ({ ...(await runStep(req)), ...(req.role === "worker" ? { tier2Blocked: [".pi/settings.json"] } : {}) });
 		const workers = () => m.engine.calls.filter((c) => c.role === "worker").length;
 		let job = await m.crew.approve((await m.crew.start("t", "/repo")).id);
 		assert.equal(workers(), 1);
 		for (let i = 0; i < 3; i++) {
 			job = await m.crew.approve(job.id);
 			assert.equal(job.status, "needs_human");
-			assert.match(job.note ?? "", /Tier 2 file \(src\/auth\/login\.ts\) and the branch has not changed since, so crew starts no new worker round/);
+			assert.match(job.note ?? "", /Tier 2 file \(\.pi\/settings\.json\) and the branch has not changed since, so crew starts no new worker round/);
 			assert.equal(workers(), 1, "no worker round, however often a person approves");
 		}
 		m.actions.dirty = true; // a person's edit left in the tree: committed, then reviewed

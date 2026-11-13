@@ -67,6 +67,8 @@ export interface Step {
 	otherRefusals?: number;
 	/** Tier 2 paths the permission gate refused to let the step change (#99). */
 	tier2Blocked?: string[];
+	/** Commands crew denied after this step with no person asked, because the job skips both approvals (ADR 0034, src/skip-mode.ts). */
+	skipDenied?: string[];
 	/** Commands the gate refused only for want of a Jev answer, as the gate compares them (#101). A person may grant them once. */
 	asks?: CommandAsk[];
 	/** The same kind of refusal, but no grant is possible (`why`): a person runs them, or denies them (#101). */
@@ -187,6 +189,8 @@ export interface Job {
 	triage?: "asks";
 	/** Crew opened `issue` for this New job's task (#114): a reject says it stays open. */
 	issueOpened?: true;
+	/** The issue's author on GitHub is the logged-in user, read by crew at the start (ADR 0034): the job is the person's own, as `issueOpened`. */
+	issueByOwner?: true;
 	/** Crew assigned the issue to the logged-in user, so a cancel removes it. Absent on an older job, and when the user was assigned already. */
 	assignedByCrew?: boolean;
 	/** Set when the job runs in its own git worktree: the main checkout it came from. `repo` is the worktree. */
@@ -201,6 +205,10 @@ export interface Job {
 	pushUrlWas?: string;
 	/** Local jobs (#159): risk-map.yml's Tier 2 globs, read once from the main checkout at the start (`{}`: no file, the built-in list). Crew's checks and the gate use it for the whole job. */
 	riskMap?: { globs?: string[] };
+	/** Tier 2 globs a person let this job change at a Tier 2 stop (ADR 0034): out of crew's checks and the gate's list for this job. */
+	tier2Lifted?: string[];
+	/** Skip Tier 2 rules was on at the start (ADR 0034): the built-in list and your paths are not Tier 2 for this job, secret files apart. */
+	skipTier2?: true;
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */
