@@ -8,6 +8,8 @@ import { lastOutput, runTestsTidy, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { parseVerdict, planFixPrompt } from "./prompts.ts";
 import { planPaths, tier2Split, tier2StopNote } from "./tier2-lift.ts";
+import { type CrewSettings, readSettings } from "./settings.ts";
+import { asks, type StopId } from "./stops.ts";
 export { liftTier2, tier2BlockNote } from "./tier2-lift.ts"; // moved for this file's limit; flow.ts and the tests import them from here
 import { type Actions, type Job, PrBaseMismatch, type Step, type TestRunner } from "./types.ts";
 
@@ -29,7 +31,7 @@ export function localPlanStop(job: Job, plan: string, home: string): { status: J
 	const guess = labels.length && !free.length && !kept.length && !skipsPlan(job) ? `the plan marks Tier 2 (${labels.slice(0, 5).join(", ")}), but no Tier 2 path matches its files: approve to go on, or reject` : undefined;
 	const note = [tier2StopNote(free, kept, "plan touches"), guess, job.reviewNote, listPlanStop(job, plan, home, !!job.listRun || skipsPlan(job))].filter(Boolean).join("; ") || undefined;
 	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
-	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
+	if (extensionArgs().length && asks(readSettings(home), "noGate")) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
 }
 
@@ -80,20 +82,21 @@ export function noteRewrite(job: Job, verdict: Job["verdict"], report: string): 
 /**
  * Why an approving review must still wait for a person when the push approval is skipped (#77), or undefined.
  * Crew skips only the approvals it can stand behind: no gate, a changed push URL, a verdict crew rewrote or a cap passed each stop it.
- * The files are the stop list's (`needsPerson`, #188).
+ * The files are the stop list's (`needsPerson`, #188). A check whose row the owner turned off (`settings`, ADR 0036) never stops.
  */
-export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; gateOff: boolean }): string | undefined {
-	if (opts.gateOff) return "push approval is skipped, but this run has no permission gate: a person decides";
-	if (job.pushUrlWas) return `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): a person decides`;
-	if (opts.rewritten) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
-	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
+export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; gateOff: boolean; settings?: CrewSettings }): string | undefined {
+	const on = (id: StopId) => asks(opts.settings ?? {}, id);
+	if (opts.gateOff && on("noGate")) return "push approval is skipped, but this run has no permission gate: a person decides";
+	if (job.pushUrlWas && on("pushUrl")) return `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): a person decides`;
+	if (opts.rewritten && on("verdictRewritten")) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
+	if (job.costTotal > job.costCap && on("overCap")) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
 	return undefined;
 }
 
 /** `pushNeedsPerson`, then the stop list on the reviewed commit's diff since the worker started (since the merged base, #131), against the job's Tier 2 globs (the main checkout's risk-map.yml at the start, #159). */
 export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean, home: string): Promise<string | undefined> {
 	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
-	return pushNeedsPerson(job, { rewritten, gateOff: extensionArgs().length > 0 }) ?? (await stopListPush(actions, job, base, headSha, home, lastOutput(job, "planner") ?? ""));
+	return pushNeedsPerson(job, { rewritten, gateOff: extensionArgs().length > 0, settings: readSettings(home) }) ??(await stopListPush(actions, job, base, headSha, home, lastOutput(job, "planner") ?? ""));
 }
 
 /**

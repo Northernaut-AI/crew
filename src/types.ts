@@ -3,6 +3,7 @@ import type { StartSetup } from "./flow-new-job.ts";
 import type { ReviewComment } from "./fix-review.ts";
 import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 import type { JobEvent } from "./job-events.ts";
+import type { StopId } from "./stops.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
 export type { CiState, Handoff, Scenario } from "./ci-types.ts";
@@ -211,6 +212,12 @@ export interface Job {
 	tier2Lifted?: string[];
 	/** Skip Tier 2 rules was on at the start (ADR 0034): the built-in list and your paths are not Tier 2 for this job, secret files apart. */
 	skipTier2?: true;
+	/** The Tier 2 gate row was off at the start (ADR 0036): no file is Tier 2 for this job, and its steps get CREW_TIER2_OFF=1. */
+	tier2Off?: true;
+	/** The row of the list of stops (src/stops.ts) the job's last wait was for (ADR 0036), when the stop named one. */
+	stopCause?: StopId;
+	/** Crew went on from a wait by itself (ADR 0036): the status and the step count then. The same wait again with no new step ends the job. */
+	goneOn?: { status: Job["status"]; steps: number };
 	/** Local jobs: the test command, read once from the main checkout before any step. A worker can edit the job's own copy. */
 	testCommand?: string;
 	/** A person opted in (`runTests` or `crew run --run-tests`): crew runs `testCommand` on the host. Jobs saved without it never do (#76). */

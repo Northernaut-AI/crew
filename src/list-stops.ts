@@ -8,6 +8,11 @@
  */
 import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import { asked } from "./owner-rules.ts";
+import { readSettings } from "./settings.ts";
+import { asks, type StopId } from "./stops.ts";
+
+/** The stop-list rows that have a row of their own in the list of stops (ADR 0036). The `tier2` row follows the job's Tier 2 globs. */
+const STOP_ROW: Record<string, StopId> = { "crew-always": "crewFiles", deleted: "deletes", secrets: "secrets" };
 import { bare, CREDENTIAL_SUB, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
 export { notPlain } from "./plain-shape.ts";
@@ -141,8 +146,10 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIS
  * names (the job's plan, which stopped for them) do not stop again. A big change alone never calls the person.
  */
 export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = [], hooks: string[] = []): string | undefined {
-	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home));
-	const rows = localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks).filter((r) => asked(job, r.id)); // a list mode job (ADR 0029) stops only for the rows `askOnly` names
+	const s = readSettings(home);
+	if (job.listRun) return asks(s, "listRun") ? listStopNote(files, jobTier2Sources(job, home)) : undefined;
+	// a list mode job (ADR 0029) stops only for the rows `askOnly` names; a row the owner turned off never stops (ADR 0036)
+	const rows = localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks).filter((r) => asked(job, r.id) && (!(r.id in STOP_ROW) || asks(s, STOP_ROW[r.id])));
 	return listStopNote(files, jobTier2Sources(job, home), rows, "stop list");
 }
 

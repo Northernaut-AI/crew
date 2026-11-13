@@ -14,6 +14,7 @@ import { firstWorker, workBase } from "./work-base.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { inSandboxNoNetwork } from "./sandbox.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
+import { asks } from "./stops.ts";
 import { closeOnStop } from "./auto-merge.ts";
 import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, AutoCause, Job, Step } from "./types.ts";
@@ -29,7 +30,8 @@ import type { Actions, AutoCause, Job, Step } from "./types.ts";
  * started with none, has nothing that checks a step). The automatic first answers that grant no command (#179) need only this.
  */
 export function autoAnswerOn(home: string, job: Pick<Job, "plain" | "repo" | "baseRepo">): boolean {
-	return !job.plain && !extensionArgs().length && autoAnswerFor(readSettings(home), jobRepo(job));
+	const s = readSettings(home);
+	return (!(job.plain || extensionArgs().length) || !asks(s, "noGate")) && autoAnswerFor(s, jobRepo(job)); // no gate: only with that row off (ADR 0036)
 }
 
 /** Precedents (#180): the person's own grants for their own repo. Never a CI job (no person) or a fix job (it runs someone else's PR). */
@@ -67,7 +69,7 @@ export function usePrecedents(job: Job, step: Step, home: string, readsEnvironme
  */
 export function tryAuto(home: string, job: Job, cause: AutoCause, text: string): boolean {
 	if (!autoAnswerOn(home, job)) return false;
-	if (job.autoTried?.includes(cause)) {
+	if (job.autoTried?.includes(cause) && asks(readSettings(home), "retries")) { // once per cause, unless that row is off (ADR 0036)
 		const last = job.answers?.findLast((a) => a.kind === "auto" && a.cause === cause);
 		if (last && !last.result) last.result = "failed";
 		return false;

@@ -23,9 +23,9 @@ export const RESTRICTING_VARS: readonly string[] = [COMMAND_RULES_VAR];
 export const COMMAND_RULES_SCHEMA = 3;
 /**
  * Sent variables whose loss only makes a gate ask more (ADR 0008 decision 6, item 4): a missing or silent gate marker is warned about and the step runs.
- * CREW_TIER2_EXCLUDE removes built-in entries, so a gate that drops it is stricter, never looser.
+ * CREW_TIER2_EXCLUDE removes built-in entries and CREW_TIER2_OFF (ADR 0036) turns the rest off, so a gate that drops either is stricter, never looser.
  */
-export const ADVISORY_VARS: readonly string[] = ["CREW_TIER2_EXCLUDE"];
+export const ADVISORY_VARS: readonly string[] = ["CREW_TIER2_EXCLUDE", "CREW_TIER2_OFF"];
 
 /** What crew sent in CREW_COMMAND_RULES, as counts: `rows` and `off` are undefined when the value has no such field. */
 export interface RulesSent {

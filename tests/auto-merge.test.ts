@@ -324,6 +324,8 @@ describe("auto merge (#116)", () => {
 		const s = setup();
 		assert.equal(mergesItself(s.home, s.job), true);
 		assert.equal(mergesItself(s.home, { ...s.job, personApproved: true }), false);
+		assert.equal(mergesItself(s.home, { ...s.job, personApproved: true }, { askFor: { mergeAfterPerson: false } }), true, "ADR 0036: that row off");
+		assert.equal(mergesItself(s.home, { ...s.job, pushTo: "fork:branch" }, { askFor: { mergeOthers: false } }), true, "ADR 0036: a fix job's PR too");
 		writeFileSync(join(s.home, "settings.json"), JSON.stringify({ autoMerge: false }));
 		assert.equal(mergesItself(s.home, s.job), false);
 		assert.match(readFileSync(new URL("../src/flow-steps.ts", import.meta.url), "utf8"), /!!job\.autoPushed && !job\.listRun && !\(jobsDir && mergesItself\(dirname\(jobsDir\), job\)\)/);

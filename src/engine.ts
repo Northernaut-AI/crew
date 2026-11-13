@@ -294,6 +294,7 @@ export function stepEnv(req: StepRequest, base: NodeJS.ProcessEnv, dropEnv: stri
 		...(req.grantedCommands?.length ? { CREW_GRANTED_COMMANDS: JSON.stringify(req.grantedCommands) } : {}),
 		...(req.tier2Globs?.length ? { CREW_TIER2_GLOBS: JSON.stringify(req.tier2Globs) } : {}),
 		...(req.tier2Exclude?.length ? { CREW_TIER2_EXCLUDE: JSON.stringify(req.tier2Exclude) } : {}),
+		...(req.tier2Off ? { CREW_TIER2_OFF: "1" } : {}),
 		...(req.gateLog ? { CREW_GATE_LOG: req.gateLog } : {}),
 		...(req.commandRules ? { CREW_COMMAND_RULES: req.commandRules } : {}),
 		...(req.sandbox ? { CREW_SANDBOX: req.sandbox.name, CREW_SANDBOX_ROOT: req.sandbox.root } : {}),

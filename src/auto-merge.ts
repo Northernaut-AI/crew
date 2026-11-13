@@ -23,7 +23,7 @@ import { ciGlobsAt } from "./ci-refs.ts";
 import { changeRequested, checkRuns, green, mergeCommit, noCiNow, onBranch, parents, red, requiredChecks, rerun, unresolvedThreads } from "./merge-gh.ts";
 import { FULL_SHA, type GhExec, type GitHubRepo, HOLD_LABEL, mergePr, prOfUrl } from "./pr.ts";
 import { openRevert } from "./revert-net.ts";
-import { autoMergeFor, folderKey, readSettings } from "./settings.ts";
+import { autoMergeFor, type CrewSettings, folderKey, readSettings } from "./settings.ts"; import { asks } from "./stops.ts";
 import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, AutoMergeState, Job } from "./types.ts";
 
@@ -52,36 +52,36 @@ const short = (sha?: string) => sha?.slice(0, 7) ?? "?";
 const now = (d: MergeDeps) => (d.now ?? Date.now)();
 
 /** A revert crew opened in the job's folder that waits for a person: crew merges nothing else there until it is cleared (#189). */
-const revertWaiting = (d: MergeDeps, job: Job): Job | undefined =>
-	d.store.list().find((j) => j.id !== job.id && j.status === "needs_human" && !!j.autoMerge?.revert && folderKey(jobRepo(j)) === folderKey(jobRepo(job)));
+const revertWaiting = (d: MergeDeps, job: Job): Job | undefined => // only while the revertHold row asks (ADR 0036)
+	!asks(readSettings(d.home), "revertHold") ? undefined : d.store.list().find((j) => j.id !== job.id && j.status === "needs_human" && !!j.autoMerge?.revert && folderKey(jobRepo(j)) === folderKey(jobRepo(job)));
 
 /** With the merge skip a person's approval of the push no longer proves the review: the reviewer itself said APPROVE on the pushed commit, and crew rewrote nothing. */
-const reviewNotApproved = (job: Job): string | undefined =>
-	job.verdict !== "APPROVE" ? `the reviewer's verdict was ${job.verdict ?? "none"}, not APPROVE`
-	: job.verdictRewritten ? "the reviewer asked for changes and crew counted it as APPROVE"
+const reviewNotApproved = (job: Job, s: CrewSettings): string | undefined =>
+	job.verdict !== "APPROVE" && (job.verdict !== "NEEDS HUMAN" || asks(s, "reviewerNeedsHuman")) ? `the reviewer's verdict was ${job.verdict ?? "none"}, not APPROVE`
+	: job.verdictRewritten && asks(s, "verdictRewritten") ? "the reviewer asked for changes and crew counted it as APPROVE"
 	: job.reviewedSha !== job.pushedSha ? "the commit crew pushed is not the one the reviewer approved"
 	: undefined;
 
 /** Why this job's PR needed a person, so crew never merges it itself (#116), or undefined. */
-function personNeeded(job: Job): string | undefined {
+function personNeeded(job: Job, s: CrewSettings): string | undefined {
 	if (job.skipMergeApproval) {
-		const unapproved = reviewNotApproved(job); // skipMergeApproval (#267, ADR 0028): the person asked for the merge, so approvals do not count, the review does
+		const unapproved = reviewNotApproved(job, s); // skipMergeApproval (#267, ADR 0028): the person asked for the merge, so approvals do not count, the review does
 		if (unapproved) return unapproved;
-	} else if (job.personApproved) return "a person approved a step of this job";
-	else if (!job.autoPushed) return "a person approved its push";
-	if (job.plain || !jobGateProven(job, stepModels(job), process.env, job.repo)) return "crew has no proof that the permission gate is loaded for this run"; // where the steps ran (fix round 3), on the job's engine
+	} else if (job.personApproved && asks(s, "mergeAfterPerson")) return "a person approved a step of this job";
+	else if (!job.autoPushed && asks(s, "mergeAfterPerson")) return "a person approved its push";
+	if ((job.plain || !jobGateProven(job, stepModels(job), process.env, job.repo)) && asks(s, "noGate")) return "crew has no proof that the permission gate is loaded for this run"; // where the steps ran (fix round 3), on the job's engine
 	return undefined;
 }
 
 /** Why a job is not the person's own, one text per class (#262), or undefined for a local job of the person's own. */
-const notOwn = (job: Job): string | undefined =>
+const notOwn = (job: Job, s: CrewSettings): string | undefined =>
 	job.ci ? "a CI job: a person merges its draft PR"
-	: job.pushTo ? "a fix job: it pushes to someone else's branch"
+	: job.pushTo && asks(s, "mergeOthers") ? "a fix job: it pushes to someone else's branch"
 	: job.listRun ? "a list run's job: the list run merges its own PRs"
-	: fromOthersIssue(job) ? "an issue job: other people write issues" : undefined;
+	: fromOthersIssue(job) && asks(s, "mergeOthers") ? "an issue job: other people write issues" : undefined;
 
 /** Crew will merge this job's PR itself, so it opens the PR ready for review, not as a draft (owner's ruling, fix round 1). */
-export const mergesItself = (home: string, job: Job): boolean => !notOwn(job) && !personNeeded(job) && autoMergeFor(readSettings(home), jobRepo(job));
+export const mergesItself = (home: string, job: Job, s = readSettings(home)): boolean => !notOwn(job, s) && !personNeeded(job, s) && autoMergeFor(s, jobRepo(job));
 
 /**
  * Starts the checks phase for a done job, once, when `autoMerge` is on for its folder (on by default): true when crew may merge. A job
@@ -89,8 +89,8 @@ export const mergesItself = (home: string, job: Job): boolean => !notOwn(job) &&
  */
 export function beginAutoMerge(d: MergeDeps, job: Job): boolean {
 	if (job.status !== "done" || job.autoMerge || job.noPr || (!mergeOn(d, job) && !job.skipMergeApproval)) return false; // no GitHub origin: no PR to merge (#223)
-	const pr = prOfUrl(job.prUrl)?.n ?? 0;
-	const why = notOwn(job) ?? (!mergeOn(d, job) ? "Merge my PRs (autoMerge) is off for this folder" : !pr ? "crew saved no PR for it" : personNeeded(job));
+	const [pr, s] = [prOfUrl(job.prUrl)?.n ?? 0, readSettings(d.home)];
+	const why = notOwn(job, s) ?? (!mergeOn(d, job) ? "Merge my PRs (autoMerge) is off for this folder" : !pr ? "crew saved no PR for it" : personNeeded(job, s));
 	job.autoMerge = { phase: why ? "end" : "checks", since: new Date(now(d)).toISOString(), polls: 0, pr, ...(why ? { result: `crew does not merge PR #${pr || "?"} itself: ${why}` } : {}) };
 	if (why) recordCall(d.home, job, "merge", job.autoMerge.result!);
 	d.store.save(job);
@@ -118,7 +118,7 @@ async function checksReason(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow
 	if (pr.ci.state === "running") return "checks still run";
 	if (pr.ci.checks.length) return pr.succeeded.length ? undefined : "every check was skipped: nothing tested this code";
 	if (!(await noCiNow(origin, s.base!, pr.head, d.exec, d.cwd).catch(() => false))) return "no check is reported on the PR yet"; // CI there, or unknown: wait
-	if (!(job.tested?.sha === job.pushedSha && job.tested?.exitCode === 0)) return { leave: "the repo has no CI, and crew ran no passing test round on this commit (runTests)" };
+	if (!(job.tested?.sha === job.pushedSha && job.tested?.exitCode === 0) && asks(readSettings(d.home), "mergeNoCi")) return { leave:"the repo has no CI, and crew ran no passing test round on this commit (runTests)" };
 	return "noCi";
 }
 
@@ -145,7 +145,7 @@ async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, orig
 /** One look of the checks phase: wait with the reason, leave the PR open for good, or merge it. */
 async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
 	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
-	if (job.costTotal > job.costCap) return { leave: `its cost $${job.costTotal.toFixed(2)} is over the cap $${job.costCap}: a person decides` };
+	if (job.costTotal > job.costCap && asks(readSettings(d.home), "overCap")) return { leave: `its cost $${job.costTotal.toFixed(2)} is over the cap $${job.costCap}: a person decides` };
 	const origin = prRepo(job);
 	const pr = await readListPr(origin, s.pr, d.exec, d.cwd);
 	// For good: a person closed it, someone merged it, or someone added commits.
@@ -157,7 +157,7 @@ async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Loo
 	const known = tier2Hits(files, CI_GLOBS);
 	if (!known.length && s.ciGlobs?.sha !== pr.head) s.ciGlobs = { sha: pr.head, globs: await ciGlobsAt(origin, pr.head, d.exec, d.cwd) }; // once per head
 	const ci = known.length ? known : tier2Hits(files, s.ciGlobs!.globs);
-	if (ci.length) return { leave: `it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
+	if (ci.length && asks(readSettings(d.home), "mergeCi")) return { leave:`it changes CI (${few(ci)}), so its own checks cannot be trusted: a person merges it` };
 	const tier2 = tier2Hits(files, jobTier2Globs(job, d.home));
 	if (tier2.length) return { leave: `it changes Tier 2 files (${few(tier2)}): a person merges it` };
 	s.base ??= job.prBase ?? (await defaultBranch(origin, d.exec, d.cwd)); // where crew opened it
