@@ -7,6 +7,7 @@ import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rul
 import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
 import type { Role } from "./types.ts";
+import { type AskFor, checkAskFor, mergeAskFor } from "./stops.ts";
 
 /**
  * Your own settings for this machine: `<CREW_HOME>/settings.json`. Outside every checkout on purpose, because a
@@ -25,23 +26,16 @@ export interface CrewSettings extends OwnerRules {
 	autoApprove?: boolean;
 	/** New local and board jobs file what their steps reported after the push. Absent: on. A CI job asks with --file-issues instead. */
 	fileIssues?: boolean;
-	/**
-	 * New job checks for a duplicate first (#114, src/flow-triage.ts): a triager step reads the repo's issues and PRs, then crew files
-	 * the task as an issue, assigns it to you and runs the job for it, or stops and names the duplicate. Absent: off. `crew run --triage`
-	 * / `--no-triage` beat it. Needs a GitHub remote, a gh login and the permission gate.
-	 */
+	/** New job checks for a duplicate first (#114, src/flow-triage.ts). Absent: off. `crew run --triage` / `--no-triage` beat it. Needs a GitHub remote, a gh login and the gate. */
 	triageNewJobs?: boolean;
-	/**
-	 * New jobs file the ideas (`enhancement`) their steps report right after each step that ends cleanly, not when the job stops
-	 * (#118, src/issues.ts `fileEnhancementsNow`). Absent: off. `crew run --file-enhancements` / `--no-file-enhancements` beat it.
-	 */
+	/** New jobs file the ideas their steps report after each clean step (#118, src/issues.ts `fileEnhancementsNow`). Absent: off. `crew run --file-enhancements` beats it. */
 	fileEnhancements?: boolean;
-	/**
-	 * New local jobs (no sandbox) run the repo's test command on this machine, outside the permission gate. Absent: off.
-	 * The worker can edit what that command runs (package.json scripts, test files), so this runs agent-written code
-	 * with your login. Never for board or fix jobs.
-	 */
+	/** New local jobs (no sandbox) run the repo's tests on this machine, outside the gate, with your login (agent-written code). Absent: off. The panel sets it too (ADR 0036). */
 	runTests?: boolean;
+	/** Headless mode (ADR 0036, src/stops.ts): every row of the list of stops is off, and new jobs skip the plan and the push. Absent: off. */
+	headless?: boolean;
+	/** The rows of the list of stops you turned off (`false`, ADR 0036). Absent row: crew asks you, as before. */
+	askFor?: AskFor;
 	/** The Docker sandbox for local jobs (#186, ADR 0002): `on`, `off`, absent: on when Docker answers. Set by hand: the panel cannot. A `.crew.json` `sandbox` beats `off`. */
 	sandbox?: "on" | "off";
 	/**
@@ -119,6 +113,7 @@ export interface SettingsUpdate extends OwnerRules {
 	skipPlanApproval?: boolean;
 	skipPushApproval?: boolean;
 	skipTier2?: boolean;
+	headless?: boolean; runTests?: boolean; askFor?: AskFor; // always global (ADR 0036); askFor merges row by row
 	/** Replaces the exceptions to Skip Tier 2 rules; always global. Empty clears them. */
 	skipTier2Except?: string[];
 	autoApprove?: boolean;
@@ -146,7 +141,7 @@ export interface SettingsUpdate extends OwnerRules {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -196,7 +191,8 @@ function checkSpend(v: Record<string, unknown>): void {
 export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(raw)) throw new Error("settings must be an object");
 	const v = retireAskNames(raw); // a file from before ADR 0033: never asks less
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	if (v.askFor !== undefined) checkAskFor(v.askFor);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
@@ -255,7 +251,7 @@ export function settingsTier2(settings: CrewSettings, repo: string, platform: No
 }
 
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
-export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true;
+export const autoAnswerFor = (settings: CrewSettings, folder: string): boolean => !!settings.headless || (repoEntry(settings, folder)?.autoAnswer ?? settings.autoAnswer ?? true);
 
 /** The owner's rules that apply to a job's main checkout (ADR 0029). */
 export const ownerRulesOf = (settings: CrewSettings, folder: string) => ownerRulesFor(settings, repoEntry(settings, folder));
@@ -264,7 +260,7 @@ export const ownerRulesOf = (settings: CrewSettings, folder: string) => ownerRul
 export const houseRulesFor = (settings: CrewSettings, folder: string): string => resolveHouseRules(settings.houseRules, repoEntry(settings, folder)?.houseRules);
 
 /** `autoMerge` for a job's main checkout: the folder's own value, else the global one, else on (#116, owner's ruling; it still needs proof of the gate). */
-export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? true;
+export const autoMergeFor = (settings: CrewSettings, folder: string): boolean => !!settings.headless || (repoEntry(settings, folder)?.autoMerge ?? settings.autoMerge ?? true);
 
 /** No file: no settings. A broken file stops the command: falling back to defaults could silently change who approves. */
 export function readSettings(home: string): CrewSettings {
@@ -288,11 +284,11 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 
 /** The settings after a save from the panel, refused if no job could run with them. */
 export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
-	// runTests is set by hand in the file only: a panel token (which a step can read) must not turn on code runs outside the gate.
+	// runTests, headless and askFor are the owner's (ADR 0036): the gate keeps every step away from the panel token, as for the skips.
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
@@ -314,6 +310,9 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (update.autoApprove === undefined) delete next.autoApprove;
 	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
+	if (update.headless !== undefined) void (update.headless ? (next.headless = true) : delete next.headless); // off is the default: dropped
+	if (update.runTests !== undefined) next.runTests = update.runTests;
+	if (update.askFor !== undefined) void ((next.askFor = mergeAskFor(next.askFor, update.askFor)) ?? delete next.askFor);
 	if (update.skipTier2Except !== undefined) next.skipTier2Except = cleanGlobs(update.skipTier2Except, "skipTier2Except"); // only adds asks
 	if (next.skipTier2Except?.length === 0) delete next.skipTier2Except;
 	if (update.skipTier2 !== undefined) next.skipTier2 = update.skipTier2; // lowers a guard (ADR 0034), as tier2Exclude: the panel asks first, and the gate keeps secrets, its Always files and risk-map.yml

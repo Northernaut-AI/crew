@@ -242,7 +242,7 @@ describe("what a new job starts with", () => {
 		assert.deepEqual(resolveRunOptions({}, { runTests: true }, false, true), { ...SKIPS, runTests: true });
 		assert.deepEqual(resolveRunOptions({ runTests: true }, { runTests: false }, false, true), SKIPS, "the job's own flag beats the setting");
 		assert.throws(() => checkSettings({ runTests: "yes" }), /runTests must be true or false/);
-		assert.throws(() => updateSettings({}, { runTests: true } as never), /unknown field: runTests/, "the panel cannot turn it on");
+		assert.deepEqual(updateSettings({}, { runTests: true }), { runTests: true }, "the panel sets it too (ADR 0036)");
 	});
 
 	test("skipMergeApproval is no setting: neither the file nor the panel can carry it (#267, ADR 0028)", () => {
