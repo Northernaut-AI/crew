@@ -7,6 +7,7 @@ import { shownCommand } from "./engines/durable-gate.ts";
 import { recordDecisions } from "./decisions.ts";
 import { personAnswered } from "./flow-auto.ts";
 import { refuseUnlisted } from "./list-mode.ts";
+import { allowCrewDenied } from "./skip-mode.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
 import { freedPaths } from "./tier2-lift.ts";
 import { personEvent } from "./job-events.ts";
@@ -175,6 +176,7 @@ export async function fromHuman(actions: Actions, job: Job, save: () => void, re
 	// result text a model must read before the push, gets a new review below.
 	if (parked === "reviewer" && !granted && !result && job.reviewedSha && (await actions.head(job.repo)).sha === job.reviewedSha) return "reviewing";
 	const to = granted ? (parked === "worker" ? "working" : "reviewing") : await afterHuman(actions, job); // nothing granted: go on as from any needs_human, never the same step again for nothing
+	if (!granted && to === "working") allowCrewDenied(job); // a yes to a worker round does what the stop's note says (ADR 0035)
 	job.round += 1;
 	job.verdict = job.reviewedSha = undefined;
 	delete job.testFixes;
