@@ -22,7 +22,7 @@ const isLabel = (hit: string) => /^step \d+ \(tier 2\)$|^a step marked TIER 2$/.
  * path behind it is the planner's guess: it stops no job that skips the plan (ADR 0034). With `tier2: proposal` the job ends with the plan
  * as its proposal, also on such a guess. Undefined: go on to the worker.
  */
-export function localPlanStop(job: Job, plan: string, home: string): { status: Job["status"]; note?: string } | undefined {
+export function localPlanStop(job: Job, plan: string, home: string): { status: Job["status"]; note?: string; cause?: StopId } | undefined {
 	const sources = jobTier2Sources(job, home);
 	const hits = plannedTier2(plan, sources.map((s) => s.glob));
 	if (hits.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${hits.slice(0, 5).join(", ")}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
@@ -69,7 +69,8 @@ export async function shapedPlanStop(job: Job, home: string, fix: () => Promise<
 	const shape = errors.length ? `crew cannot read the plan as the planner template (${fewErrors(errors)}): a person decides (approve goes on with this plan as it is; reject cancels the job)` : undefined;
 	const parts = [...new Set([after?.note, before?.note, shape].flatMap((n) => (n ? n.split("; ") : [])))]; // each part once (review M8)
 	const status = after?.status ?? before?.status ?? (errors.length ? "awaiting_plan_approval" : undefined);
-	return status ? { status, ...(parts.length ? { note: parts.join("; ") } : {}) } : undefined;
+	const onlyShape = !after && !before && skipsPlan(job); // the plan's shape alone stops a skipped plan: the planCheck row (ADR 0036)
+	return status ? { status, ...(parts.length ? { note: parts.join("; ") } : {}), ...(onlyShape ? { cause: "planCheck" as const } : {}) } : undefined;
 }
 
 /** The note for a verdict crew rewrote, and the same fact saved on the job (`verdictRewritten`): a merge skip needs the reviewer's own APPROVE. */
