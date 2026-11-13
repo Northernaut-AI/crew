@@ -36,7 +36,7 @@ export const skipsNote = (proven) => (proven ? "Both are on until you turn them 
 export const STOP_LIST = ["Tier 2 files", "crew and tool config", "unplanned deletions", "secrets"];
 
 /** Under the skips: what still stops a job that skips, in one line. */
-export const stopListNote = () => `<p class="note" id="s-stop-list">Crew still stops for ${STOP_LIST.slice(0, -1).map(esc).join(", ")} and ${esc(STOP_LIST.at(-1))}; in list mode (Who is asked, below) only for the ones you tick. Nothing else stops it. ${learnMore("configuration/the-stop-list", "the stop list")}</p>`;
+export const stopListNote = () => `<p class="note" id="s-stop-list">Crew still stops for ${STOP_LIST.slice(0, -1).map(esc).join(", ")} and ${esc(STOP_LIST.at(-1))}, unless you turn its switch off under More places where crew asks you (below); in list mode (Who is asked, below) only for the ones you tick. ${learnMore("configuration/the-stop-list", "the stop list")}</p>`;
 
 /**
  * The `autoMerge` switch of the scope on screen (all folders, or `scope` with its entry: its own value, else the global one). On by

@@ -165,6 +165,32 @@ The block says in one sentence which rule wins: "If two rules conflict, follow t
 
 A folder's `repos.<folder>.houseRules` replaces the global text for that folder only; an empty text there turns your rules off for it. The folder key matches as the other per-folder settings do.
 
+### Headless mode and the list of stops
+
+Every place where crew can stop for you is a switch on Settings, Approvals and merge (ADR 0036). On: crew waits for you there. Off: crew goes on by itself and does what your approve would do. The cost cap of a job still stops new steps.
+
+| Key in `settings.json` | What it does |
+| --- | --- |
+| `headless: true` | Crew asks you nothing. Every row of the list is off, new jobs skip the plan and the push (a job's own `--no-...` flag still wins), Merge my PRs is on, the answers before a person are on, and Tier 2 is off for new jobs (`CREW_TIER2_OFF`). |
+| `askFor: { "<row>": false }` | Turns one row off. A row that is not in `askFor` asks, as crew did before. |
+| `runTests` | The panel can set it now (Run the repo's tests on this machine). |
+
+The rows (`src/stops.ts`):
+
+| Group | Row | Off does |
+| --- | --- | --- |
+| Files | `tier2Gate` | No file is Tier 2 for new jobs: crew counts none, and the gate gets `CREW_TIER2_OFF=1` (also `risk-map.yml` entries, `.pi`, secret files and your exceptions). |
+| Files | `crewFiles`, `deletes`, `secrets` | That row of [the stop list](#the-stop-list) never stops a push or a merge. |
+| Push | `noGate` | The skips, the answers and the merge also work in a run with no permission gate. |
+| Push | `pushUrl`, `verdictRewritten`, `overCap` | Crew pushes (and merges) with a changed push URL, a verdict it counted as APPROVE, or a job over its cap. |
+| Push | `reviewerNeedsHuman` | A NEEDS HUMAN verdict pushes as APPROVE does, when the job skips its push. |
+| Merge | `mergeAfterPerson`, `mergeOthers`, `mergeCi`, `mergeNoCi`, `revertHold` | Merge my PRs also merges after your approve, issue and fix jobs, a PR that changes CI, a PR with no CI, and while a revert waits. |
+| Job | `retries` | Crew answers each kind of stop again each time, not once. |
+| Job | `refusedCommands`, `reviewRounds`, `tests`, `branch`, `nestedRepo`, `baseConflict`, `triage`, `planCheck`, `other` | The job goes on from that wait as your approve would: refused commands are allowed once, one more review or test round, the branch put right, a nested git repository committed as it is, the resolve round, the issue filed, a plan crew cannot read taken as it is. |
+| Job | `listRun` | A list run pause (the PR base changed, no check passed, too many fix jobs, a job that stopped) skips its issue, as your Skip would, and the run goes on. The spending cap and repeated errors still pause the run. |
+
+When crew goes on by itself it logs it in the job's answers and the summary of calls; it never counts as your approve, so Merge my PRs still treats the job as unattended. When the same wait comes back with no new step, or after 25 go-ons in one job (`MAX_GO_ONS`, for a model that reports no cost), the job ends `failed` with the stop's note: it never loops. A NEEDS HUMAN verdict that goes on passes the checks of an unattended APPROVE first. A crew version from before ADR 0036 refuses a settings file with `headless` or `askFor` ("unknown setting"). A plan or push wait you asked for (the skip off) goes on only in headless mode. A CI job, and a job that waits on the revert of its merge, always wait.
+
 ### Run without approval
 
 > **Warning.** Both skips, and [Auto merge](#auto-merge), are on by default for a local job when crew has proof of the permission gate (#188, ADR 0024). With the plan skip on, no person reads the plan. With the push skip on, no person reads the code before crew pushes and opens a PR, even if a person read the plan. With both on, nobody reads either. The checks are the reviewer's verdict, which is model text, the permission gate, [the stop list](#the-stop-list) and the stops in the table below. Check that the System tab shows the gate. Turn a skip off in Settings, or with `--no-skip-plan-approval` / `--no-skip-push-approval` for one job.
@@ -395,6 +421,7 @@ Do not set these by hand.
 | `CREW_GRANTED_COMMANDS` | JSON list of the one-time grants from `crew approve` on a parked job (#101), for that one step, for any job that is not CI, then the job's repo script commands (`repoScriptCommands`, #176) where the job has an allowed list; with those, the Pi engine also sets `npm_config_script_shell` to `sh` (on Windows `ComSpec`, else `cmd.exe`), over any `script-shell` in a `.npmrc`; so does the durable engine for its commands (#206). The gate allows only the exact command, trimmed: no extra words. Needs northernaut-pi ab2a368 or later; an older gate ignores it: the granted command is refused again, and that step goes on without it (it does not park the job again). Crew removes any value inherited from its own environment. |
 | `CREW_TIER2_GLOBS` | JSON list of every Tier 2 glob crew's checks use for the job (#145, #159): the always paths, the job's `risk-map.yml` from its start (or the built-in list), then the [Tier 2 paths in the settings](#tier-2-paths-in-the-settings) for the job's folder and the global ones. The gate adds them to its own Tier 2 list. At most 100, each at most 200 characters. Needs northernaut-pi ab2a368 or later. Crew removes any value inherited from its own environment. |
 | `CREW_TIER2_EXCLUDE` | JSON list of the built-in entries the settings leave out (`tier2Exclude`, #143), only for a job that saw no `risk-map.yml` at its start. Not set when the list is empty. Needs northernaut-pi c07c3f6 or later; an older gate ignores it and still refuses those files. Crew removes any value inherited from its own environment (on Windows, in any letter case). |
+| `CREW_TIER2_OFF` | `1` for a job that started with the Tier 2 gate row off, or in headless mode (`tier2Off`, ADR 0036): the gate then keeps only `CREW_TIER2_GLOBS` as Tier 2, with no `risk-map.yml` entries, no built-in list and no always paths. Needs northernaut-pi ADR 0009; an older gate ignores it and stays stricter. Set only by crew, never from your shell. |
 | `CREW_GATE_LOG` | The job's gate log, `<crew home>/jobs/<job id>/gate.log`: an absolute path in the crew home, never in the worktree, which the gate refuses to every step as crew state. Crew creates it empty before each step; northernaut-pi c189c06 or later appends one JSON line per shell command (the rule id, the decision, the command cut to 120 characters) and stops at 1 MiB. On the durable and Claude Code engines crew writes the same line itself, from its own gate's decision. `crew stats` reads it. Set only by crew; a value in your own environment never reaches a step, and while it is set there crew takes your shell for a crew step ([Troubleshooting](troubleshooting.md#approve-and-resume)). |
 | `CREW_COMMAND_RULES` | Your command rows for the step's gate (see [Command rows](#settingsjson)), as JSON. Set only by crew, from `settings.json`; a value in your own environment never reaches a step, and while it is set there crew takes your shell for a crew step ([Troubleshooting](troubleshooting.md#approve-and-resume)). |
 | `CREW_PANEL_RUN` | `1` in a command the panel starts (#116). `crew run` and `crew resume` then end when the job is done, and the panel's own timer waits for the auto merge (`watchAutoMerges`, every 15 seconds), so the wait never blocks a new job in the folder. |

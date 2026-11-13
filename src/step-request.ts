@@ -39,6 +39,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		...(cfg.houseRules ? { houseRules: cfg.houseRules } : {}), // from settings.json only (`settingsConfigFor`, #272)
 		...(tier2.length ? { tier2Globs: tier2 } : {}),
 		...(exclude.length ? { tier2Exclude: exclude } : {}),
+		...(job.tier2Off ? { tier2Off: true as const } : {}), // ADR 0036
 		gateLog: gateLogPath(home, job.id),
 		...(rules?.json ? { commandRules: rules.json } : {}),
 		...(rules?.list ? { listRules: rules.list } : {}),

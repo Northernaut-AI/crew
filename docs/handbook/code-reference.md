@@ -174,6 +174,33 @@ Skip mode (ADR 0034): a job that skips both approvals asks no person about a com
 | `allowCrewDenied` | A yes that sends the worker again (ADR 0035): the commands of `crewDenied` become the next worker round's grant, are no longer denied, and are no precedent. |
 | `skipModeNote` | The stop note of a worker round after skip mode denied commands: the no-commit reason, the refused commands that still stand, and what a yes does (it allows them for one more worker round), not a question. |
 
+## src/stops.ts
+
+One list of the places where crew waits for a person (ADR 0036). The plan, push, merge and Tier 2 switches keep their own keys.
+
+| Name | Purpose |
+| --- | --- |
+| `StopRow` | One row: its id, group, title and what crew does when it is off. |
+| `STOPS` | Every row: the Tier 2 gate files, crew files, deletes, secrets, no gate, push URL, a rewritten verdict, over the cap, NEEDS HUMAN, the merge checks, crew's own retries, refused commands, review rounds, tests, the branch, a nested git repository, the base branch, triage, the plan's shape, list run pauses and any other stop. |
+| `StopId` | The id of a row. |
+| `AskFor` | The settings' `askFor`: rows turned off (`false`). |
+| `STOP_IDS` | The ids of `STOPS`, in order. |
+| `asks` | Whether crew asks a person at a row: never in headless mode, else unless the row is `false`. |
+| `checkAskFor` | Refuses an `askFor` that is no object, names no row, or holds a value that is no boolean. |
+| `mergeAskFor` | A panel save onto the rows: each row sent replaces its value; `true` is dropped as the default. |
+
+## src/flow-go-on.ts
+
+Waits that go on with no person (ADR 0036): crew does what `crew approve` does, as crew, while the stop's row is off or headless mode is on.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_GO_ONS` | How many times crew goes on by itself in one job (25): the limit for a model whose steps report no cost. |
+| `waitRow` | The row a waiting job is for: the one its stop named, else for `needs_human` the refused commands, the base branch, triage or any other stop. A plan or push wait with no row has none. |
+| `goesOnBy` | The row that lets a waiting job go on now, `headless`, or undefined. Never a CI job or a job that waits on the revert of its merge. |
+| `GoOnDeps` | What `goOnWhileOff` needs from the dispatcher: the actions, the home, save, its loop, the triage approve (no person touch), a stop as failed, and whether a person asked to stop the job. |
+| `goOnWhileOff` | After the dispatcher stopped: goes on from each wait whose row is off and runs the loop again. The same wait again with no new step, or `MAX_GO_ONS` go-ons, ends the job `failed`. A NEEDS HUMAN verdict passes the checks of an unattended APPROVE first. |
+
 ## src/flow.ts
 
 Class `Crew`: the dispatcher. Its constructor takes a store, an engine (or a function that makes each job's own engine from the job, `jobEngine`, #195), actions, a config reader, a test runner and a Docker client.
@@ -1341,7 +1368,8 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `LIST_STOPS`, `ListStopRow` | A list run's table (ADR 0012). Each row: what it looks for, `stops` (true: stop; false: continue), and its matching paths. A `.env` file (any letter case, not `.env.example`); a deleted file, a changed binary file or more than `MAX_REMOVED_LINES` lines removed; a Tier 2 path; CI config, `package.json` or a lockfile (ci-deps); crew's or the gate's rules, Claude Code config, git hooks or package manager config (rules, always stops); a gitlink or `.gitmodules`. Rows to be decided stop. `listStopNote` takes another table (`localStops`) and prefix too. |
 | `CI_GLOBS` | CI config (`.github` and the CI folders as paths of their own, `.github/workflows/**`, `.github/actions/**`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, Woodpecker, Jenkinsfile, Semaphore, AppVeyor, Cloud Build, CodeBuild, Tekton): auto merge never merges a PR that changes it. |
 | `localStops` | A local job's stop list: a Tier 2 path; crew always stops (files that change how crew or your tools run: the rules row's globs, `.crew.json`, git hooks and the `core.hooksPath` folder, package manager config, `TOOL_RUN_GLOBS`, gitlinks and `.gitmodules`); a tracked file deleted that the plan does not name; a file that looks like a secret. |
-| `needsPerson` | The one check of whether an unattended change needs a person (#188): a list job's table, or a local job's `localStops`, on the job's Tier 2 globs; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again, and the added files the main checkout ignores count as secrets. The note starts `stop list:` (`list run stop:` for a list job). |
+| `needsPerson` | The one check of whether an unattended change needs a person (#188): a list job's table, or a local job's `localStops`, on the job's Tier 2 globs; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again, and the added files the main checkout ignores count as secrets. The note starts `stop list:` (`list run stop:` for a list job). A row of the list of stops that is off never stops a local job (ADR 0036): `crewFiles`, `deletes`, `secrets`. A list job keeps its table. |
+| `listPauseGoesOn` | Whether a list run pause is skipped with no person (the `listRun` row off, ADR 0036): never the spending cap or repeated errors, which would skip every issue. |
 | `TOOL_RUN_GLOBS` | Also always a stop in a local job: agent context files Pi loads into every step (`AGENTS.md`, `AGENTS.override.md`, in any folder), hook managers (`lefthook.yml`, `lefthook.yaml`, `.lefthook.yml`, `.lefthook.yaml`, `lefthook-local.yml`, `lefthook-local.yaml`, `.lefthook-local.yml`, `.pre-commit-config.yaml`, `.overcommit.yml`, `.huskyrc*`, `.lintstagedrc*`, `lint-staged.config.*`, `simple-git-hooks*`, `.simple-git-hooks*`), Pi's `.agents` folders (`.agents/**` in any folder: skills Pi loads), editor and dev-environment runners (`.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.devcontainer/**`, `.devcontainer.json`, `.tool-versions`, `.envrc`, and every mise config path: `mise.toml`, `.mise.toml`, `mise.*.toml`, `.mise.*.toml`, `mise/**`, `.mise/**`, `.config/mise.toml`, `.config/mise/**`). Not in a list run's table. |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |
 | `MAX_REMOVED_LINES` | 300: more lines removed than this stops the run. |
@@ -1903,6 +1931,18 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | `answersHtml` | The thread's details drawer: **Answered without you**, the answers and the judge's checkpoints. |
 | `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). `grantScope(true)` starts on Only this job: the thread's **Allow once**. |
 | `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
+
+## src/panel/ui/stops.js
+
+The list of stops on Settings, Approvals and merge (ADR 0036). Pure: the save and the live Headless switch are in `settings.js`.
+
+| Name | Purpose |
+| --- | --- |
+| `STOP_GROUPS` | The groups of the list, in their order: Files, Push, Merge, Job. |
+| `STOP_ROW` | The selector of the row switches (`s-stop-<id>`). |
+| `headlessSection` | Headless mode, at the top of the page, with what on and off do. Disabled in a folder scope. |
+| `stopRowsSection` | One switch for each row of `STOPS`, by group, and Run the repo's tests here. With headless mode on the rows are disabled and a note says why. |
+| `askForChanges` | The `askFor` a save sends: only the row switches that changed, or undefined. |
 
 ## src/panel/ui/merge.js
 

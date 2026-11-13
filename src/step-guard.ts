@@ -15,7 +15,7 @@ import { PERSON_ONLY } from "./decisions.ts";
  */
 
 /** The variables crew sets on every step's environment (src/engine.ts `stepEnv`), and only there. */
-export const STEP_VARS = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_SANDBOX", "CREW_SANDBOX_ROOT", "CREW_JEV_CHANNEL", "CREW_JEV_TOKEN", "CREW_GATE_LOG", "CREW_COMMAND_RULES"];
+export const STEP_VARS = ["CREW_ROLE", "CREW_ALLOWED_COMMANDS", "CREW_GRANTED_COMMANDS", "CREW_TIER2_GLOBS", "CREW_TIER2_EXCLUDE", "CREW_TIER2_OFF", "CREW_SANDBOX", "CREW_SANDBOX_ROOT", "CREW_JEV_CHANNEL", "CREW_JEV_TOKEN", "CREW_GATE_LOG", "CREW_COMMAND_RULES"];
 
 /** What `refusedInStep` reads about the process it runs in. Swappable in tests. */
 export interface StepProbe {

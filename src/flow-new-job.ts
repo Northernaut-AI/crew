@@ -7,6 +7,7 @@ import { engineKind } from "./engines/select.ts";
 import { jobGateProven } from "./gate-proof.ts";
 import type { Approvals } from "./owner-rules.ts";
 import { ownerRulesOf, readSettings } from "./settings.ts";
+import { asks } from "./stops.ts";
 import { newJobId } from "./store.ts";
 import type { StartAt } from "./git-base.ts";
 import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
@@ -50,6 +51,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(opts.issueByOwner && opts.issue !== undefined && !opts.ci && !opts.fixBranch ? { issueByOwner: true as const } : {}),
 		// Skip Tier 2 rules (ADR 0034): only a job that works from your own text. Read once here, so a later change reaches only new jobs.
 		...(!opts.ci && !opts.fixBranch && !opts.listRun && (opts.issue === undefined || opts.issueByOwner) && readSettings(home).skipTier2 ? { skipTier2: true as const } : {}),
+		...(!opts.ci && !asks(readSettings(home), "tier2Gate") ? { tier2Off: true as const } : {}), // the Tier 2 gate row off, or headless (ADR 0036): no Tier 2 at all
 		...(listIgnored ? { startNote: APPROVALS_IGNORED } : {}),
 		...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.mergeBase ? { mergeBase: opts.mergeBase } : {}), ...(opts.fixPr ? { fixPr: opts.fixPr } : {}), ...(opts.reviewComments ? { reviewComments: opts.reviewComments, ...(opts.reviewNote ? { reviewNote: opts.reviewNote } : {}) } : {}) } : {}),
 		...(opts.noIssues ? { noIssues: true } : {}), ...(opts.fileEnhancements && !opts.ci ? { fileEnhancements: true } : {}), ...(opts.listRun && !opts.ci ? { listRun: opts.listRun } : {}), ...(opts.handPickedSkips && opts.issue !== undefined && !opts.ci && !opts.listRun && !opts.fixBranch ? { handPickedSkips: true } : {}),

@@ -14,6 +14,7 @@ import { type Exec, HealthCache, defaultPiDir, firstLine, piCommandArgs, realExe
 import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
 import { defaultGateProven, gateProofs, parseModelList, proofEngine, systemData } from "./pi.ts";
+import { STOPS } from "../stops.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
 import { resumeLists } from "./list-command.ts";
@@ -254,7 +255,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)
 				if ([repo, models].some((r) => r !== undefined && !isLocalPath(r))) return sendJson(res, 400, { error: "repo must be an absolute local path without .." });
 				const settings = readSettings(home);
-				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, withChatSpend(home, listJobs(home)), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), rules: rulesView(settings, models && resolve(models), await gateView(), repo ? resolve(repo) : undefined), modelsEntry: (models && repoEntry(settings, models)) || {}, gateProven: defaultGateProven(home, repo && resolve(repo)), proofEngine: proofEngine(home), gateProofs: gateProofs(home, repo && resolve(repo)), ...(await listModels()) }); // the skips' default (#188)
+				return sendJson(res, 200, { settings, defaults: DEFAULTS.models, spend: spendReport(settings, withChatSpend(home, listJobs(home)), new Date(), reservedUsd(home)), riskMap: riskMap(settings, repo && resolve(repo)), rules: rulesView(settings, models && resolve(models), await gateView(), repo ? resolve(repo) : undefined), modelsEntry: (models && repoEntry(settings, models)) || {}, gateProven: defaultGateProven(home, repo && resolve(repo)), proofEngine: proofEngine(home), gateProofs: gateProofs(home, repo && resolve(repo)), stops: STOPS, ...(await listModels()) }); // the skips' default (#188); the list of stops (ADR 0036)
 			}
 			case "/api/jobs": {
 				const issue = s.get("issue");

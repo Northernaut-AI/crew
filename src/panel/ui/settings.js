@@ -3,6 +3,7 @@ import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } fro
 import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { tier2PathsChange, tier2Section } from "/riskmap.js";
+import { askForChanges, headlessSection, STOP_ROW, stopRowsSection } from "/stops.js";
 import "/riskmap-edit.js";
 import { approvalsWarning, askSection, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
@@ -48,7 +49,7 @@ export async function settingsScreen() {
 	// A redraw that needs fresh data (a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
 	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key !== scope);
 	const query = new URLSearchParams(scope ? { repo: scope, models: scope } : {}).toString(); // one scope for the whole page, Tier 2 files too (ADR 0034)
-	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, rules, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }, houseRules] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions"), api(`/api/house-rules${scope ? `?repo=${encodeURIComponent(scope)}` : ""}`)]);
+	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, rules, modelsEntry, gateProven, proofEngine, gateProofs, stops = [] }, { precedents }, houseRules] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions"), api(`/api/house-rules${scope ? `?repo=${encodeURIComponent(scope)}` : ""}`)]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const values = scopeValues(settings, scope, modelsEntry);
@@ -58,7 +59,7 @@ export async function settingsScreen() {
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
 	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), skipTier2: !!settings.skipTier2, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), listMode: rules.approvals === "list", rulesLine: `${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"} · repo scripts ${settings.repoScriptCommands !== false ? "on" : "off"}` }), scope && folderName(scope));
 	const html = `<div class="settings-page">${sectionNav(sectionOf(state.section))}<div class="settings">${home}${sectionHeads()}
-		${part("approvals", `<div class="group">
+		${part("approvals", `${headlessSection(settings, scope, switchRow)}<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
 				<select id="s-engine" class="field" aria-describedby="s-engine-help s-engine-skips" data-initial="${esc(settings.engine ?? "pi")}"${scope ? " disabled" : ""}>${ENGINE_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.engine ?? "pi") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
 				<p id="s-engine-help">${scope ? FOR_ALL_FOLDERS : "Where new jobs run. Its proof of the gate sets the skips below."}</p>
@@ -68,14 +69,14 @@ export async function settingsScreen() {
 		<p class="muted"><span id="s-skips-note">${esc(skipsNote(gateProven))}</span></p>
 		<details class="more"><summary>What proof crew needs</summary><p id="s-gate-proof">${esc(gateProofText(proofEngine))}</p></details>
 		<div class="group" role="group" aria-labelledby="s-skip-title">
-			${switchRow("s-skip-plan", "Skip plan approval", "Crew stops for you after the plan, before any work.", "Work starts once the plan is written. No person reads it first.", skips.plan, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope })}
-			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR on APPROVE. It merges only with Merge my PRs.", skips.push, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope })}
+			${switchRow("s-skip-plan", "Skip plan approval", "Crew stops for you after the plan, before any work.", "Work starts once the plan is written. No person reads it first.", skips.plan, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope || !!settings.headless })}
+			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR on APPROVE. It merges only with Merge my PRs.", skips.push, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope || !!settings.headless })}
 		</div>
 		<p class="note" id="s-skip-board">${scope ? `${FOR_ALL_FOLDERS} ` : ""}For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both. In list mode too, these two decide the plan and the push.</p>
 		${stopListNote()}`)}
 		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
-		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}${tier2Section(settings, riskMap, scope, !!state.riskOpen)}`)}
+		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}${tier2Section(settings, riskMap, scope, !!state.riskOpen)}${stopRowsSection(settings, stops, scope, switchRow)}`)}
 		${part("answers", layersSection(settings, scope, modelsEntry, rules.approvals === "list"))}
 		${part("issues", `<div class="group">
 			${switchRow("s-issues", "File issues automatically", "Crew lists what its steps found. You file them.", "When a job stops, crew files what its steps found, with your login.", settings.fileIssues !== false)}
@@ -248,7 +249,7 @@ export async function saveSettingsForm() {
 	if (spend.error) return failOn(spend.error, "#s-spend-cap");
 	if (summary.error) return failOn(summary.error, "#s-summary");
 	try {
-		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
 		state.settingsShown = null;
 		return true;
@@ -318,6 +319,18 @@ const tier2Change = () => ({
 /** The engine only when the person changed it, as the skips and Merge my PRs: a save of other settings never writes it (ADR 0024). */
 const engineChange = () => (state.settingsScope || $("#s-engine").value === $("#s-engine").dataset.initial ? {} : { engine: $("#s-engine").value }); // never from a folder's scope (fix-INT1)
 const autoMergeChange = () => ($("#s-merge").checked === ($("#s-merge").dataset.initial === "1") ? {} : { autoMerge: $("#s-merge").checked });
+
+/** The list of stops (ADR 0036): only what changed, never from a folder scope. */
+function stopsChange() {
+	if (state.settingsScope || !$("#s-headless")) return {};
+	const askFor = askForChanges([...view.querySelectorAll(STOP_ROW)].map((b) => ({ id: b.id, checked: b.checked, initial: b.dataset.initial })));
+	return { ...changedSwitch("s-headless", "headless"), ...changedSwitch("s-run-tests", "runTests"), ...(askFor ? { askFor } : {}) };
+}
+document.addEventListener("change", (ev) => { // headless on: every row is off, so the rows are disabled at once
+	if (ev.target.id !== "s-headless") return;
+	for (const b of view.querySelectorAll(`${STOP_ROW}, #s-skip-plan, #s-skip-push`)) b.disabled = ev.target.checked || (!!state.settingsScope && !b.id.startsWith("s-stop-"));
+	$("#s-stops-headless").hidden = !ev.target.checked;
+});
 
 /** Remove on a precedent: crew asks again next time. */
 export async function removePrecedent(d) {

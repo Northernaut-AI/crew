@@ -27,6 +27,8 @@ export interface StepRequest {
 	tier2Globs?: string[];
 	/** Built-in Tier 2 entries the settings leave out (#143), passed to Pi as CREW_TIER2_EXCLUDE: the gate drops them only with no risk-map.yml. */
 	tier2Exclude?: string[];
+	/** The job's `tier2Off` (ADR 0036), passed as CREW_TIER2_OFF=1: the gate keeps only `tier2Globs` as Tier 2 (northernaut-pi ADR 0009). */
+	tier2Off?: true;
 	/** Run Pi's bash tool in this container (CREW_SANDBOX); `root` is the host folder at /work (CREW_SANDBOX_ROOT); `from`: who chose it (the job's `sandboxFrom`), for error texts. */
 	sandbox?: { name: string; root: string; from?: "default" | "settings" };
 	/** What the step may still spend (`remainingUsd`, reserved while it runs when the engine `holdsBudget`, #200): Claude Code's --max-budget-usd (#172). */

@@ -18,7 +18,7 @@ import { checksCredentialLeaks, CREDENTIAL_RULE_NAMES, takesBash, takesCrew, tak
 export { checksCredentialLeaks, takesBash, takesCrew, takesResolver, takesTier2Exclude };
 
 /** Crew's changes to the gate's Tier 2 list (northernaut-pi `Tier2Extra`, ADR 0004): a plain list adds globs; `{ add, exclude }` also leaves built-in entries out. */
-export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
+export type Tier2Extra = string[] | { add: string[]; exclude: string[]; off?: boolean };
 
 /** The parts of northernaut-pi `extensions/lib/gate-rules.ts` the gate uses. DurableEngine refuses to start a step with rules that lack one. */
 export interface GateRules {
@@ -158,6 +158,8 @@ export interface GateInput {
 	tier2Globs?: string[];
 	/** Built-in entries the settings leave out (#143), as CREW_TIER2_EXCLUDE: only with no risk-map.yml, never the gate's own. */
 	tier2Exclude?: string[];
+	/** The job's `tier2Off` (ADR 0036), as CREW_TIER2_OFF=1: only `tier2Globs` are Tier 2. */
+	tier2Off?: boolean;
 	/** The tool call's whole input, checked for crew's state, and `<CREW_HOME>`. */
 	input?: unknown;
 	crewHome?: string;
@@ -212,7 +214,8 @@ function decide(input: GateInput, rules: GateRules, fsr: unknown): GateVerdict {
 	// The gate parses CREW_TIER2_GLOBS, CREW_TIER2_EXCLUDE and CREW_GRANTED_COMMANDS; the same parse here keeps its rules (trimmed; globs: at most 100, each at most 200 characters).
 	const add = rules.parseTier2Globs(JSON.stringify(input.tier2Globs ?? []));
 	const exclude = rules.parseTier2Globs(JSON.stringify(input.tier2Exclude ?? []));
-	const extraTier2: Tier2Extra = exclude.length && takesTier2Exclude(rules) ? { add, exclude } : add;
+	// CREW_TIER2_OFF (ADR 0036): an object the rules take; rules from before northernaut-pi ADR 0009 ignore `off` and stay stricter.
+	const extraTier2: Tier2Extra = (input.tier2Off || exclude.length) && takesTier2Exclude(rules) ? { add, exclude, ...(input.tier2Off ? { off: true } : {}) } : add;
 	if (tool === "bash" || tool === "powershell") {
 		const command = input.command ?? "";
 		if (rules.isOutbound(command)) return { rule: "outbound", reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };

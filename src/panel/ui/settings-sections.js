@@ -58,7 +58,7 @@ export function sectionValues(v) {
 	const asks = v.skips.plan && v.skips.push ? "No approvals" : v.skips.plan ? "Asks before the push" : v.skips.push ? "Asks before the work" : "Asks before work and push";
 	const s = v.settings;
 	return {
-		approvals: `${v.engineLabel} · ${asks} · Merge my PRs ${on(v.merge)}${v.listMode ? " · asks only for your list" : ""} · Tier 2 ${v.skipTier2 ? "skipped" : "asks you"}`,
+		approvals: s.headless ? `${v.engineLabel} · Headless mode: crew asks you nothing` : `${v.engineLabel} · ${asks} · Merge my PRs ${on(v.merge)}${v.listMode ? " · asks only for your list" : ""} · Tier 2 ${v.skipTier2 ? "skipped" : "asks you"}`,
 		answers: `${v.auto ? "On" : "Off"} · ${v.summaryMinutes ? `summary every ${v.summaryMinutes} min` : "no summary"}`,
 		issues: `File issues ${on(s.fileIssues !== false)} · ideas at once ${on(s.fileIssues !== false && !!s.fileEnhancements)} · duplicates check ${on(!!s.triageNewJobs)}`,
 		models: v.ownModels ? `${v.ownModels} role${v.ownModels === 1 ? "" : "s"} set` : "Default models",

@@ -24,7 +24,7 @@ import { askToStop, cancelRequested, clearCancel, lockHolder, requestStop, withJ
 import { behindBy, changesRequested, defaultBranch, prFiles, readListPr } from "./list-pr.ts";
 import { claimAll, releaseClaims, takenNote } from "./list-claims.ts";
 import { type ListEntry, type ListRun, listRuns, listsDir, loadList, saveList } from "./list-state.ts";
-import { type FileChange, LIST_PAUSE_STATUSES, listMergeJobStop, listStopNote } from "./list-stops.ts";
+import { type FileChange, LIST_PAUSE_STATUSES, listMergeJobStop, listPauseGoesOn, listStopNote } from "./list-stops.ts";
 import { diffChanges, fetchOrigin } from "./git-base.ts";
 import { type GhExec, mergePr, originRepo } from "./pr.ts";
 import type { Store } from "./store.ts";
@@ -113,11 +113,9 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 		const busy = otherRun(d, run.repo, id);
 		if (busy) throw new Error(`list run ${busy.id} is ${busy.status} in this folder: one list run at a time; cancel it first`);
 		const entry = run.issues[run.index];
-		if (entry && action === "skip") {
-			await dropSkips(d, currentJob(d.store, run, entry));
-			Object.assign(entry, { outcome: "skipped", note: "skipped by a person" });
-			run.index++;
-		} else if (entry && run.status === "paused") {
+		const skipEntry = async (e: ListEntry, note: string) => void (await dropSkips(d, currentJob(d.store, run, e)), Object.assign(e, { outcome: "skipped", note }), run.index++);
+		if (entry && action === "skip") await skipEntry(entry, "skipped by a person");
+		else if (entry && run.status === "paused") {
 			if (entry.edited) await takeText(d, run, entry, seen[entry.number]);
 			const job = currentJob(d.store, run, entry);
 			Object.assign(entry, { fixes: 0, note: undefined, ...(entry.waitingSince ? { waitingSince: new Date(now(d)).toISOString() } : {}), ...(job?.status === "cancelled" ? { acked: job.id } : {}) });
@@ -138,6 +136,7 @@ export async function driveList(d: ListDeps, id: string, action: "resume" | "ski
 			}
 			await releaseClaims(d, run);
 			saveList(d.home, run);
+			if (run.status === "paused" && run.issues[run.index] && listPauseGoesOn(d.home, run.note)) { await skipEntry(run.issues[run.index], `skipped with no person (listRun is off in the list of stops): ${run.note}`); Object.assign(run, { status: "running", note: undefined }); saveList(d.home, run); continue; }
 			if (run.status !== "running") return run;
 			if (next === "wait") await nap(d, dir, id);
 		}

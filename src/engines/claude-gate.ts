@@ -33,6 +33,8 @@ export interface ClaudeGateContext {
 	grantedCommands: string[];
 	tier2Globs: string[];
 	tier2Exclude: string[];
+	/** CREW_TIER2_OFF exactly `1` (ADR 0036), as the Pi gate reads it. Absent: off. */
+	tier2Off?: boolean;
 }
 
 /** The context from the hook's environment. Throws when a value it needs is missing, so the hook denies. */
@@ -53,6 +55,7 @@ export function contextFromEnv(env: NodeJS.ProcessEnv, rules: GateRules): Claude
 		grantedCommands: rules.parseAllowedCommands(env.CREW_GRANTED_COMMANDS),
 		tier2Globs: rules.parseTier2Globs(env.CREW_TIER2_GLOBS),
 		tier2Exclude: rules.parseTier2Globs(env.CREW_TIER2_EXCLUDE),
+		...(env.CREW_TIER2_OFF === "1" ? { tier2Off: true } : {}),
 	};
 }
 
@@ -252,7 +255,7 @@ export function claudeVerdict(call: { tool: string; input: unknown; cwd: unknown
 	if (typeof call.cwd !== "string" || realOf(resolve(call.cwd)) !== realOf(resolve(ctx.root))) return refuse(`the step's working folder is ${String(call.cwd)}, not ${ctx.root}: crew checks tool calls only from the project folder`);
 	const base: Omit<GateInput, "tool"> = {
 		cwd: ctx.root, role: ctx.role, allowedCommands: ctx.allowedCommands, grantedCommands: ctx.grantedCommands,
-		tier2Globs: ctx.tier2Globs, tier2Exclude: ctx.tier2Exclude, input, crewHome: ctx.crewHome,
+		tier2Globs: ctx.tier2Globs, tier2Exclude: ctx.tier2Exclude, tier2Off: ctx.tier2Off, input, crewHome: ctx.crewHome,
 	};
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return refuse("Bash call with no command");
