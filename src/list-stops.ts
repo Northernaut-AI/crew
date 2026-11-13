@@ -76,7 +76,7 @@ export interface ListStopRow {
 const paths = (files: FileChange[]) => files.map((f) => f.path);
 const globOf = (g: Tier2Glob) => (typeof g === "string" ? g : g.glob);
 /** Where a Tier 2 glob comes from, in the note a person reads. */
-const FROM: Record<Tier2Origin, string> = { always: "crew's always-Tier-2 list", "risk-map.yml": "risk-map.yml", folder: "settings", global: "settings", defaults: "crew's built-in list" };
+const FROM: Record<Tier2Origin, string> = { always: "crew's always-Tier-2 list", "risk-map.yml": "risk-map.yml", folder: "settings", global: "settings", defaults: "crew's built-in list", exception: "your exceptions to Skip Tier 2 rules" };
 
 /** The tier2 row's rule: the sources of the globs that match, or both places when a matching glob has no known source. */
 function tier2Rule(files: FileChange[], tier2: Tier2Glob[]): string {

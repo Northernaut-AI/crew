@@ -96,12 +96,12 @@ function pickerKey(ev) {
 
 /** The folder to open at: beside the one you use now, where the next repo most likely is. */
 const startPath = (target) => {
-	const current = target === "nj" ? $("#nj-repo")?.value.trim() : target === "settings" ? state.settingsScope : target === "risk" ? state.riskScope : state.boardRepo;
+	const current = target === "nj" ? $("#nj-repo")?.value.trim() : target === "settings" ? state.settingsScope : state.boardRepo;
 	const near = current || pref("lastRepo");
 	return near ? near.slice(0, Math.max(near.search(/[\\/][^\\/]*[\\/]?$/), 1)) : undefined;
 };
 
-/** `target`: "nj" sets the composer's folder, "board" changes the Board's folder, "settings" the model scope of Settings, "risk" the scope of its Risk map. */
+/** `target`: "nj" sets the composer's folder, "board" changes the Board's folder, "settings" the scope of Settings. */
 function openPicker(target) {
 	state.pickFor = target;
 	picker = { recent: recentFolders(deviceFolders(), state.config.repos), dir: null };
@@ -136,10 +136,6 @@ function usePickedFolder(path) {
 	if (target === "nj") return true; // the composer draws its folder chip and field from the folder remembered just now
 	if (target === "settings") {
 		state.settingsScope = path;
-		return true;
-	}
-	if (target === "risk") {
-		state.riskScope = path;
 		return true;
 	}
 	state.boardRepo = path;

@@ -36,7 +36,7 @@ export const precedentsApply = (home: string, job: Pick<Job, "ci" | "pushTo" | "
 
 /** The judge (#208): never for work other people chose: a CI job, a fix job, or a board or issue job (the judge would read a stranger's text). */
 /** Never in the list mode (ADR 0029): what `askOnly` names reaches a person, not a judge. */
-export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "issueOpened" | "plain" | "repo" | "baseRepo" | "askOnly">): boolean => !fromOthersIssue(job) && !job.askOnly && precedentsApply(home, job);
+export const judgeApplies = (home: string, job: Pick<Job, "ci" | "pushTo" | "issue" | "issueOpened" | "issueByOwner" | "plain" | "repo" | "baseRepo" | "askOnly">): boolean => !fromOthersIssue(job) && !job.askOnly && precedentsApply(home, job);
 
 /** One line in the job's log of answers. `call`: it also goes into the summary of calls that can wait (#182). */
 export function logAnswer(home: string, job: Job, kind: "precedent" | "judge" | "auto", text: string, cause?: AutoCause, call = false): void {
@@ -133,7 +133,7 @@ async function hasWork(actions: Actions, job: Job, head: string): Promise<boolea
 }
 
 /** The worker round goes to the review at `head`, saved. */
-function toReview(job: Job, step: Step, head: string, save: () => void): true {
+export function toReview(job: Job, step: Step, head: string, save: () => void): true {
 	step.headAfter = head;
 	job.status = "reviewing";
 	save();

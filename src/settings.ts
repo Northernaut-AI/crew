@@ -17,6 +17,10 @@ export interface CrewSettings extends OwnerRules {
 	skipPlanApproval?: boolean;
 	/** New local jobs push and open a PR on an approving review with no person. A job's own flag beats it. */
 	skipPushApproval?: boolean;
+	/** Skip Tier 2 rules (ADR 0034): your own new jobs change the built-in list's files and your paths with no person asked; never secrets, Always or risk-map.yml entries. */
+	skipTier2?: boolean;
+	/** With `skipTier2`: globs that still ask a person (ADR 0034), for all folders. Sent to the gate as Tier 2, as `tier2Paths` are. */
+	skipTier2Except?: string[];
 	/** Both of the two above, for a settings file from before they existed. An explicit flag of its own beats it. */
 	autoApprove?: boolean;
 	/** New local and board jobs file what their steps reported after the push. Absent: on. A CI job asks with --file-issues instead. */
@@ -114,6 +118,9 @@ export type SpendWindow = (typeof SPEND_WINDOWS)[number];
 export interface SettingsUpdate extends OwnerRules {
 	skipPlanApproval?: boolean;
 	skipPushApproval?: boolean;
+	skipTier2?: boolean;
+	/** Replaces the exceptions to Skip Tier 2 rules; always global. Empty clears them. */
+	skipTier2Except?: string[];
 	autoApprove?: boolean;
 	fileIssues?: boolean;
 	triageNewJobs?: boolean;
@@ -139,7 +146,7 @@ export interface SettingsUpdate extends OwnerRules {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -189,7 +196,7 @@ function checkSpend(v: Record<string, unknown>): void {
 export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.platform): CrewSettings {
 	if (!isPlainObject(raw)) throw new Error("settings must be an object");
 	const v = retireAskNames(raw); // a file from before ADR 0033: never asks less
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "tier2", "tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
@@ -202,6 +209,8 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 	const claude = v.claude === undefined ? undefined : checkClaudeSettings(v.claude, platform);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
+	if (v.skipTier2Except !== undefined) checkGlobs(v.skipTier2Except, "skipTier2Except");
+	if (v.skipTier2Except !== undefined) cleanGlobs([...new Set([...((v.tier2Paths as string[] | undefined) ?? []), ...(v.skipTier2Except as string[])])], "skipTier2Except with tier2Paths"); // both go to the gate (#145)
 	if (v.tier2Exclude !== undefined) cleanExclude(v.tier2Exclude, "tier2Exclude", true);
 	const globalExclude = (v.tier2Exclude as string[] | undefined) ?? [];
 	const half = pairProblem(globalExclude);
@@ -224,7 +233,7 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 			const halfHere = pairProblem([...globalExclude, ...((entry.tier2Exclude as string[] | undefined) ?? [])]);
 			if (halfHere) throw new Error(`repos: ${repo}: tier2Exclude, with the global tier2Exclude: ${halfHere}`);
 			// The gate uses only the first MAX_TIER2_GLOBS of CREW_TIER2_GLOBS (#145): a folder's list and the global one together stay within the settings' share.
-			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? [])]);
+			const both = new Set([...((entry.tier2Paths as string[] | undefined) ?? []), ...((v.tier2Paths as string[] | undefined) ?? []), ...((v.skipTier2Except as string[] | undefined) ?? [])]);
 			if (both.size > MAX_SETTINGS_TIER2_GLOBS) throw new Error(`repos: ${repo}: tier2Paths: with the global tier2Paths, at most ${MAX_SETTINGS_TIER2_GLOBS} globs (${both.size}): remove ${both.size - MAX_SETTINGS_TIER2_GLOBS}`);
 			const twin = seen.get(folderKey(repo, platform));
 			if (twin !== undefined) throw new Error(`repos: ${twin} and ${repo} are the same folder: keep one`);
@@ -240,9 +249,9 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
  * The Tier 2 lists in the settings that apply to this folder: its own globs, the global ones, and the built-in entries both scopes
  * leave out (`exclude`, #143: the two lists together). A folder key matches by `folderKey`.
  */
-export function settingsTier2(settings: CrewSettings, repo: string, platform: NodeJS.Platform = process.platform): { folder: string[]; global: string[]; exclude: string[] } {
+export function settingsTier2(settings: CrewSettings, repo: string, platform: NodeJS.Platform = process.platform): { folder: string[]; global: string[]; exclude: string[]; except: string[] } {
 	const own = repoEntry(settings, repo, platform);
-	return { folder: own?.tier2Paths ?? [], global: settings.tier2Paths ?? [], exclude: [...new Set([...(settings.tier2Exclude ?? []), ...(own?.tier2Exclude ?? [])])] };
+	return { folder: own?.tier2Paths ?? [], global: settings.tier2Paths ?? [], exclude: [...new Set([...(settings.tier2Exclude ?? []), ...(own?.tier2Exclude ?? [])])], except: settings.skipTier2Except ?? [] };
 }
 
 /** `autoAnswer` for a job's main checkout: the folder's own value, else the global one, else on (#208). */
@@ -283,7 +292,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS.filter((b) => b !== "runTests"), "tier2", "tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
@@ -305,6 +314,9 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		if (update.autoApprove === undefined) delete next.autoApprove;
 	}
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
+	if (update.skipTier2Except !== undefined) next.skipTier2Except = cleanGlobs(update.skipTier2Except, "skipTier2Except"); // only adds asks
+	if (next.skipTier2Except?.length === 0) delete next.skipTier2Except;
+	if (update.skipTier2 !== undefined) next.skipTier2 = update.skipTier2; // lowers a guard (ADR 0034), as tier2Exclude: the panel asks first, and the gate keeps secrets, its Always files and risk-map.yml
 	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
 	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
 	if (update.repoScriptCommands !== undefined) next.repoScriptCommands = update.repoScriptCommands; // inside the gate, after its checks: the panel can already grant a refused command

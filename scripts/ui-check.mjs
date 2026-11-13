@@ -463,17 +463,15 @@ try {
 			await leaveStep("settings-leave-system-row", "settings", () => page.locator('a[href="#system"]:visible').click(), "system");
 			await leaveStep("settings-leave-logs-row", "settings", () => page.locator('a[href="#logs"]:visible').click(), "logs");
 			await leaveStep("settings-leave-hash-change", "settings/answers", () => page.evaluate(() => (location.hash = "#logs")), "logs");
-			// #264: the Tier 2 path rows count too, an added row among them; Discard drops the row.
+			// #264, ADR 0034: your Tier 2 files count too, in the box on Approvals and merge; Discard drops them.
 			await visit("settings-leave-tier2-paths", async () => {
 				await go("jobs");
-				await go("settings/tier2");
-				await page.fill("#rm-add", "docs/**");
-				await page.locator("[data-rm-add]").click();
-				await page.locator("[data-rm-path]").first().waitFor({ timeout: 10_000 });
+				await go("settings/approvals");
+				await page.fill("#s-tier2-paths", "docs/");
 				await page.locator('.tabs [data-tab="jobs"]').click();
 				await page.waitForSelector("dialog[open] [data-leave]", { timeout: 5000 });
 				const text = (await page.locator("dialog[open]").innerText()).replace(/\s+/g, " ");
-				if (!text.includes("You have unsaved changes in: Tier 2 files. Save, discard or stay?")) throw new Error(`the sheet says: ${text}`);
+				if (!text.includes("You have unsaved changes in: Approvals and merge. Save, discard or stay?")) throw new Error(`the sheet says: ${text}`);
 				await page.locator("dialog[open] [data-leave=discard]").click();
 				await page.waitForFunction(() => location.hash === "#jobs", null, { timeout: 5000 });
 			});
@@ -531,25 +529,22 @@ try {
 					rmSync(settingsFile, { force: true });
 				}
 			});
-			// #286: Save on the sheet with a refused path stays on Tier 2 in the entry the prompt held (no new one), and the typed path is still there.
+			// #286, ADR 0034: Save on the sheet with a refused path stays on Settings with the reason, and the typed path is still there.
 			await visit("settings-leave-save-refused-path", async () => {
 				try {
 					await go("jobs");
-					await go("settings/answers");
-					await page.fill("#s-summary", "30");
-					await go("settings/tier2");
-					await page.fill("#rm-add", "docs/**");
+					await go("settings/approvals");
+					await page.fill("#s-tier2-paths", "/abs");
 					await page.locator('.tabs [data-tab="jobs"]').click();
 					await page.waitForSelector("dialog[open] [data-leave=save]", { timeout: 5000 });
-					const before = await page.evaluate(() => history.length);
+					refusedSave = true; // the refused path's 400 is this visit's proof
 					await page.locator("dialog[open] [data-leave=save]").click();
-					await page.getByText(/Tap Add path/).first().waitFor({ timeout: 10_000 }); // the toast: the redraw empties the message under Save paths
-					await page.waitForFunction(() => location.hash === "#settings/tier2" && document.querySelector("#view")?.dataset.sec === "tier2" && document.querySelector("#rm-add")?.value === "docs/**", null, { timeout: 10_000 }); // the section is drawn, with the typed path back
-					await settle();
-					const after = await page.evaluate(() => ({ hash: location.hash, length: history.length, add: document.querySelector("#rm-add")?.value }));
-					if (after.hash !== "#settings/tier2" || after.add !== "docs/**") throw new Error(`after the refused save: ${JSON.stringify(after)}`);
-					if (after.length !== before) throw new Error(`the refused save added a history entry: ${before} to ${after.length}`);
-					await page.locator("#toast [data-dismiss]").click(); // an error toast stays until dismissed and would cover the next screen's controls
+					await page.waitForFunction(() => /must not start with/.test(document.querySelector("#s-error")?.textContent ?? ""), null, { timeout: 10_000 });
+					await page.evaluate(() => new Promise((r) => setTimeout(r, 100))); // the 400's console event can arrive after the error text is drawn
+					refusedSave = false;
+					const after = await page.evaluate(() => ({ hash: location.hash, value: document.querySelector("#s-tier2-paths")?.value }));
+					if (after.hash !== "#settings/approvals" || after.value !== "/abs") throw new Error(`after the refused save: ${JSON.stringify(after)}`);
+					await page.fill("#s-tier2-paths", "");
 				} finally {
 					rmSync(settingsFile, { force: true });
 				}
@@ -566,19 +561,14 @@ try {
 					if (kept.value !== "30" || !kept.marked) throw new Error(`the unsaved summary after the redraw: "${kept.value}", marked ${kept.marked}`);
 				});
 			try {
-				await redrawn("settings-keep-on-save-paths", async () => {
-					await go("settings/tier2");
-					await page.fill("#rm-add", "docs/**");
-					await page.locator("[data-rm-add]").click();
-					await page.locator("[data-save-riskmap]").click();
-					await page.getByText("Paths saved.").waitFor({ timeout: 10_000 });
-				});
 				await redrawn("settings-keep-on-remove-and-put-back", async () => {
-					await go("settings/tier2");
+					await go("settings/approvals");
+					await page.locator("#rm-builtin summary").click(); // the built-in list is folded (ADR 0034)
 					await page.locator("[data-rm-exclude]").first().click();
 					await page.locator("dialog[open] [data-rm-exclude-confirm]").click();
-					await page.locator("li.removed").first().waitFor({ timeout: 10_000 });
+					await page.locator("li.removed").first().waitFor({ state: "attached", timeout: 10_000 });
 					await page.evaluate(() => (window.__old = document.querySelector("#s-summary"))); // Remove drew the page again; Put back draws it again
+					await page.locator("#rm-builtin summary").click(); // the redraw folded it again
 					await page.locator("[data-rm-putback]").first().click();
 					await page.waitForFunction(() => !document.querySelector("li.removed"), null, { timeout: 10_000 });
 				});
@@ -588,41 +578,38 @@ try {
 					await page.locator("[data-remove-precedent]").first().click();
 					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
 				});
-				// #264: the Tier 2 path rows you changed come back after a redraw (here a removed answer), as an unsaved change.
+				// #264: your Tier 2 files you changed come back after a redraw (here a removed answer), as an unsaved change.
 				writeFileSync(join(home, "decisions.jsonl"), `${JSON.stringify({ repo, command: "npm test", decision: "granted", by: "person", job: JOBS.park[0], time: ago(30) })}\n`);
 				await visit("settings-keep-paths-on-redraw", async () => {
 					await go("jobs");
-					await go("settings/tier2");
-					await page.fill("#rm-add", "lib/**");
-					await page.locator("[data-rm-add]").click();
-					await page.locator("[data-rm-path]").nth(1).waitFor({ timeout: 10_000 });
-					await page.evaluate(() => (window.__old = document.querySelector("#rm-rows")));
+					await go("settings/approvals");
+					await page.fill("#s-tier2-paths", "lib/");
+					await page.evaluate(() => (window.__old = document.querySelector("#s-tier2-paths")));
 					await go("settings/earlier");
 					await page.locator("[data-remove-precedent]").first().click();
 					await page.getByText("Removed. Crew asks you again next time.").waitFor({ timeout: 10_000 });
-					await page.waitForFunction(() => window.__old !== document.querySelector("#rm-rows"), null, { timeout: 10_000 });
-					await go("settings/tier2");
-					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
-					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after the redraw: ${rows.join()}`);
+					await page.waitForFunction(() => window.__old !== document.querySelector("#s-tier2-paths"), null, { timeout: 10_000 });
+					await go("settings/approvals");
+					const value = await page.inputValue("#s-tier2-paths");
+					if (value !== "lib/") throw new Error(`the Tier 2 box after the redraw: "${value}"`);
 					await go("settings");
-					await page.locator('[data-unsaved="tier2"]:visible').waitFor({ state: "visible", timeout: 5000 });
+					await page.locator('[data-unsaved="approvals"]:visible').waitFor({ state: "visible", timeout: 5000 });
 				});
-				// #264: Save changes draws the page from what it saved, and does not save the Tier 2 paths: they stay as a change not saved.
-				await visit("settings-save-changes-keeps-paths", async () => {
+				// ADR 0034: Save changes saves your Tier 2 files and the exceptions with the rest, a folder as everything in it.
+				await visit("settings-save-changes-saves-paths", async () => {
 					await go("jobs");
-					await go("settings/tier2");
-					await page.fill("#rm-add", "lib/**");
-					await page.locator("[data-rm-add]").click();
-					await page.locator("[data-rm-path]").nth(1).waitFor({ timeout: 10_000 });
+					await go("settings/approvals");
+					await page.fill("#s-tier2-paths", "lib/");
+					if (await page.locator("#s-tier2-except").isVisible()) throw new Error("the exceptions box shows with Skip Tier 2 rules off");
+					await page.locator("#s-skip-tier2").check(); // the exceptions box comes with the switch on
+					await page.locator("#s-tier2-except").waitFor({ state: "visible", timeout: 5000 });
+					await page.fill("#s-tier2-except", "db/"); // the exceptions to Skip Tier 2 rules, saved with the rest
 					await go("settings/answers");
 					await page.fill("#s-summary", "45"); // saved: the steps after this one change it to 30, so 30 must differ from what is saved
-					await page.evaluate(() => (window.__old = document.querySelector("#rm-rows")));
 					await page.click("[data-save-settings]");
 					await page.getByText("Changes saved.").waitFor({ timeout: 10_000 });
-					await page.waitForFunction(() => window.__old !== document.querySelector("#rm-rows"), null, { timeout: 10_000 });
-					await go("settings/tier2");
-					const rows = await page.locator("[data-rm-path]").evaluateAll((r) => r.map((e) => e.value));
-					if (rows.join() !== "docs/**,lib/**") throw new Error(`the path rows after Save changes: ${rows.join()}`);
+					const { tier2Paths, skipTier2, skipTier2Except } = JSON.parse(readFileSync(settingsFile, "utf8"));
+					if (JSON.stringify([tier2Paths, skipTier2, skipTier2Except]) !== JSON.stringify([["lib/**"], true, ["db/**"]])) throw new Error(`saved: ${JSON.stringify([tier2Paths, skipTier2, skipTier2Except])}`);
 				});
 				// #264: what you type while Settings is read again (here after Applies to changes) is kept, not the value from before the read.
 				await visit("settings-typing-during-refetch", async () => {

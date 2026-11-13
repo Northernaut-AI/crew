@@ -20,9 +20,10 @@ export const givesBack = (job: Pick<Job, "status" | "proposalUrl">): boolean => 
  */
 /**
  * Other people wrote the issue this job works from: a board or issue job (#90). Not an issue crew opened for your own New job task
- * after the duplicate check (`issueOpened`, #114): that job is yours, and every check that trusts your own job trusts it (#317).
+ * after the duplicate check (`issueOpened`, #114), nor one you wrote yourself (`issueByOwner`, ADR 0034): that job is yours, and every
+ * check that trusts your own job trusts it (#317).
  */
-export const fromOthersIssue = (job: Pick<Job, "issue" | "issueOpened">): boolean => job.issue !== undefined && !job.issueOpened;
+export const fromOthersIssue = (job: Pick<Job, "issue" | "issueOpened" | "issueByOwner">): boolean => job.issue !== undefined && !job.issueOpened && !job.issueByOwner;
 
 export const holdsIssue = (job: Pick<Job, "issue" | "ci" | "status" | "proposalUrl">): boolean => (job.issue !== undefined || !!job.ci?.issue) && !givesBack(job);
 

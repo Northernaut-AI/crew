@@ -8,7 +8,7 @@ import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePick
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
 import { enhance, openTip, reopenTip } from "/info.js";
-import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveRiskMapForm, saveSettingsForm } from "/settings.js";
+import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveSettingsForm } from "/settings.js";
 
 let painted = null;
 
@@ -281,7 +281,6 @@ document.addEventListener("click", async (ev) => {
 	if (d.leave) return leaveChoice(d.leave);
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
 	if ("removePrecedent" in d) return removePrecedent(d).then(render);
-	if ("saveRiskmap" in d) return (await saveRiskMapForm()) && render();
 	if (d.board) {
 		const run = await perform({ action: "board", repo: state.boardRepo, max: Number($("#b-max").value), dryRun: d.board === "dry" });
 		return run && followRun(run.id);
@@ -315,7 +314,6 @@ document.addEventListener("change", (ev) => {
 	else if (id === "l-role") state.logFilters.role = ev.target.value;
 	else if (id === "pr-base") state.prBase = ev.target.value;
 	else if (id === "s-scope") state.settingsScope = ev.target.value;
-	else if (id === "rm-scope") state.riskScope = ev.target.value;
 	else if (id === "b-max") return void (state.boardMax = Number(ev.target.value));
 	else if (id === "i-job") return void (state.improveJob = ev.target.value);
 	else if (id === "nj-ci") {

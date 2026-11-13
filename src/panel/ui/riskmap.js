@@ -1,5 +1,5 @@
-// Pure helpers and markup for the "Files that need a person" (Risk map, Tier 2) section of Settings. No DOM access here: the tests import it.
-import { esc, folderName } from "./render.js";
+// Pure helpers and markup for Tier 2 files on the Approvals and merge page of Settings (ADR 0034). No DOM access here: the tests import it.
+import { esc } from "./render.js";
 import { learnMore } from "./settings-sections.js";
 
 /** Where each glob comes from, in the words a person reads. */
@@ -104,56 +104,51 @@ export function effectiveList(riskMap) {
 	return `<ul class="risk-list" aria-label="Paths that need a person here">${riskMap.sources.map((s) => `<li><code>${esc(s.glob)}</code> <span class="chip">${esc(SOURCE_LABELS[s.source] ?? s.source)}</span>${reason(s.glob)}</li>`).join("")}</ul>`;
 }
 
-/** One path you set: an input checked as you type, its problem under it, and a Remove button. `n` keeps ids unique on the page. */
-export const pathRow = (glob, n) => `<li class="rm-row"><div class="row"><input id="rm-path-${n}" class="field grow mono" data-rm-path value="${esc(glob)}" aria-label="Path ${n + 1}" aria-describedby="rm-path-${n}-problem" autocapitalize="off" autocorrect="off" spellcheck="false">
-	<button class="btn small" type="button" data-rm-remove="${n}" aria-label="Remove ${esc(glob)}">Remove</button></div><p class="bad-text" id="rm-path-${n}-problem" aria-live="polite"></p></li>`;
+/** The choices of `tier2` for Board jobs (#100, #136): value, label, what a job does. */
+export const TIER2_OPTIONS = [
+	["ask", "Ask me (default)", "Stops after the plan, even when Skip plan approval is on. Approve to let crew change those files in this job."],
+	["proposal", "Proposal only", "The job ends with the plan. No code is written and nothing is pushed."],
+	["skip", "Skip on Auto-pick", "As Ask me, and Auto-pick leaves risk:tier2 issues alone."],
+];
+
+/** The text box's lines as Tier 2 globs (ADR 0034): trimmed, blank lines and repeats left out, and a folder (`src/payments/`) as everything in it. */
+export const tier2Lines = (text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => (l.endsWith("/") ? `${l}**` : l)))];
+
+/** What Save changes sends for a box (`key`: `tier2Paths`, or `skipTier2Except`): the globs only when they differ from the ones the page was drawn with. */
+export const tier2PathsChange = (text, initial, key = "tier2Paths") => (JSON.stringify(tier2Lines(text)) === JSON.stringify(initial) ? {} : { [key]: tier2Lines(text) });
 
 /**
- * The section. `scope`: "" for all folders, or a folder. `riskMap`: what GET /api/settings answers for that scope.
- * Its own save button: a save of the models above never sends, and never clears, these paths.
+ * Tier 2 files, on the Approvals and merge page under Who is asked (ADR 0034): Skip Tier 2 rules (for all folders), your own files
+ * and folders for the scope Applies to names (Save changes saves both), then the lists that apply, the built-in list and the Board
+ * choice, each folded. `riskMap`: what GET /api/settings answers for that scope.
  */
-export function riskMapSection(settings, riskMap, scope, folders) {
+export function tier2Section(settings, riskMap, scope) {
 	const own = ownGlobs(settings, scope, riskMap.own);
 	const excluded = riskMap.excluded ?? { global: [], folder: [] };
 	const builtinUsed = riskMap.sources.some((s) => s.source === "defaults");
-	return `<h3 id="s-risk-title">Files that need a person</h3>
-		<fieldset class="choice"><legend>Applies to</legend>
-			<label class="radio"><input type="radio" id="rm-scope-all" name="rm-scope-kind" value="all" ${scope ? "" : "checked"}> All folders</label>
-			<label class="radio"><input type="radio" id="rm-scope-folder" name="rm-scope-kind" value="folder" ${scope ? "checked" : ""}> This folder</label></fieldset>
-		<div class="row scope-row" ${scope ? "" : "hidden"}><select id="rm-scope" class="field grow" aria-label="Folder">${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="risk">Choose folder</button></div>
-		<p class="muted learn-row" id="rm-merge">The lists add up: your paths never remove a path. ${learnMore("panel/files-that-need-a-person", "the lists and their labels")}</p>
-		<details class="more" id="rm-apply"><summary>Paths that apply${scope ? " to this folder" : ""} (${riskMap.sources.length})</summary>${effectiveList(riskMap)}</details>
-		<p class="muted" id="rm-note">${scope ? "A risk-map.yml in the folder adds its own paths." : "A folder with a risk-map.yml adds its own paths."}</p>
-		<p class="note" id="rm-gate">The permission gate refuses a worker's edit of these paths too (northernaut-pi ab2a368 or later).</p>
-		<p class="muted" id="rm-legend">Always: every folder. Built-in: only where no risk-map.yml. All folders and This folder: your paths.</p>
-		<h3>The built-in list</h3>
-		<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."} The Always paths apply everywhere.</p>
-		<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first.</p>
-		<ul class="risk-list" aria-label="The built-in list">${builtinRows(riskMap.always, riskMap.defaults).map((r, n) => builtinRow(r, scope ? excluded.folder : excluded.global, excluded.global, scope, n)).join("")}</ul>
-		<h3>${scope ? "Your paths for this folder" : "Your paths for all folders"}</h3>
-		<ul class="rm-rows" id="rm-rows" aria-label="Your paths" data-initial="${esc(JSON.stringify(own))}">${own.map(pathRow).join("")}</ul>
-		${own.length ? "" : `<p class="muted" id="rm-none">None yet.</p>`}
-		<label for="rm-add">Add a path</label>
-		<div class="row"><input id="rm-add" class="field grow mono" placeholder="src/payments/**" aria-describedby="rm-add-problem rm-add-help" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn" type="button" data-rm-add>Add path</button></div>
-		<p class="bad-text" id="rm-add-problem" aria-live="polite"></p>
-		<p class="muted" id="rm-add-help">For example <code>src/payments/**</code> or <code>**/*.sql</code>. <code>*</code> stays in one folder, <code>**</code> crosses folders.</p>
-		<p id="rm-error" class="bad-text" role="alert"></p>
-		<button class="btn primary" data-save-riskmap>Save paths</button>`;
-}
-
-/** What Save paths sends: the rows as typed, blank ones left out, or why it must wait. `problems`: the server's answer per row, none when the check could not run. */
-export function pathsToSave(values, problems, addText) {
-	if (addText.trim()) return { paths: [], problem: "Tap Add path to add what you typed, or clear that box, then save." };
-	const kept = values.filter((v) => v.trim());
-	return { paths: kept.map((v) => v.trim()), problem: problems.some(Boolean) ? "Fix the paths marked in red, then save." : "" };
-}
-
-/** Why Add path refuses `path`: the server's problem, or a path that is in the list already. Null to add it. */
-export const addProblem = (path, problem, values) => problem ?? (values.some((v) => v.trim() === path.trim()) ? `${path.trim()} is in the list already` : null);
-
-/** The scope after a tap on All folders or This folder: this folder is the last one picked, else the first one listed, else the picker opens. */
-export function scopeChoice(kind, lastFolder, folders) {
-	if (kind === "all") return { scope: "" };
-	const folder = lastFolder || folders[0];
-	return folder ? { scope: folder } : { pick: true };
+	const skip = !!settings.skipTier2;
+	const except = settings.skipTier2Except ?? [];
+	return `<h3 id="s-risk-title">Tier 2 files</h3>
+		<p class="muted">Risky files: secrets, dependencies, CI, sign-in, payments, and the files and folders you add below.</p>
+		<div class="tier2-skip"><div class="group"><div class="setting"><div class="grow"><label for="s-skip-tier2">Skip Tier 2 rules</label>
+			<p class="when-off" id="s-skip-tier2-off">Crew asks you once in a job before it changes one. Approve to go on.</p>
+			<p class="when-on warn" id="s-skip-tier2-on">Your own jobs change them, no question. Secrets and gate files still ask.${scope ? " For all folders: choose All folders under Applies to to change it." : ""}</p></div>
+			<input type="checkbox" role="switch" id="s-skip-tier2" class="switch" aria-describedby="s-skip-tier2-off s-skip-tier2-on" data-initial="${skip ? "1" : "0"}"${scope ? " disabled" : ""} ${skip ? "checked" : ""}></div></div>
+		<div class="tier2-except"><label for="s-tier2-except">Exceptions: still ask me for these</label>
+		<textarea id="s-tier2-except" class="field mono" rows="3" data-initial="${esc(JSON.stringify(except))}" placeholder="src/payments/&#10;db/schema.sql" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-tier2-except-help"${scope ? " disabled" : ""}>${esc(except.join("\n"))}</textarea>
+		<p id="s-tier2-except-help" class="muted">Crew still asks you before a job changes one of these. One on each line, as below. For all folders.</p></div></div>
+		<label for="s-tier2-paths">${scope ? "Your Tier 2 files and folders for this folder" : "Your Tier 2 files and folders"}</label>
+		<textarea id="s-tier2-paths" class="field mono" rows="4" data-initial="${esc(JSON.stringify(own))}" placeholder="src/payments/&#10;config/prod.yml" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="s-tier2-paths-help">${esc(own.join("\n"))}</textarea>
+		<p id="s-tier2-paths-help" class="muted">One on each line. End a folder with <code>/</code> (<code>src/payments/</code>). Write a file as its path (<code>config/prod.yml</code>). <code>*</code> and <code>**</code> work too. ${scope ? "The ones for all folders apply here too." : "A folder can add its own: choose it under Applies to."}</p>
+		<details class="more" id="rm-apply"><summary>All Tier 2 paths${scope ? " in this folder" : ""} (${riskMap.sources.length})</summary>${effectiveList(riskMap)}
+			<p class="muted" id="rm-legend">Always: every folder, and only you change them. Built-in: only where the folder has no risk-map.yml. All folders and This folder: your own. ${scope ? "A risk-map.yml in the folder adds its paths, and only you change them." : "A folder's risk-map.yml adds its paths, and only you change them."}</p></details>
+		<details class="more" id="rm-builtin"><summary>The built-in list</summary>
+			<p class="muted">${builtinUsed ? (scope ? "In use here: this folder has no risk-map.yml." : "In use in every folder with no risk-map.yml.") : "Not in use here: the folder's risk-map.yml takes its place."}</p>
+			<p class="note warn" id="rm-exclude-note">Remove lets a job change those files with no person approving ${scope ? "in this folder" : "in all folders"} with no risk-map.yml. Crew asks you first.</p>
+			<ul class="risk-list" aria-label="The built-in list">${builtinRows(riskMap.always, riskMap.defaults).map((r, n) => builtinRow(r, scope ? excluded.folder : excluded.global, excluded.global, scope, n)).join("")}</ul></details>
+		<details class="more" id="rm-board"><summary>Board jobs</summary>
+			<div class="setting col"><label for="s-tier2">When a Board plan touches Tier 2</label>
+				<select id="s-tier2" class="field" aria-describedby="s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+				<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job]) => `<dt>${t}</dt><dd>${job}</dd>`).join("")}</dl>
+				<p class="learn-row">${learnMore("configuration/when-a-plan-touches-tier-2", "the Tier 2 choices on the Board")}</p></div></details>`;
 }

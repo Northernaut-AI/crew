@@ -7,7 +7,8 @@
 .options dt { margin-top: 0.6rem; font-weight: 600; }
 .options dd { margin: 0.1rem 0 0; }
 .options dd .muted { display: block; }
-/* ---- Files that need a person (Risk map, #149) ---- */
+/* ---- Tier 2 files, on Approvals and merge (#149, ADR 0034) ---- */
+.tier2-skip:not(:has(#s-skip-tier2:checked)) .tier2-except { display: none; } /* the exceptions only mean something with Skip Tier 2 rules on */
 .note ul { margin: 0.3rem 0; padding-left: 1.25rem; }
 .note p { margin: 0.3rem 0 0; }
 .choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; border: 0; padding: 0; margin: 0.75rem 0 0; min-width: 0; }
@@ -15,7 +16,7 @@
 .choice legend { padding: 0; font-size: 0.85rem; color: var(--muted); }
 .choice .radio { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); margin: 0; font-size: 1rem; color: var(--text); cursor: pointer; }
 .choice input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
-.risk-list, .rm-rows { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.risk-list { margin: 0.5rem 0 0; padding: 0; list-style: none; }
 .risk-list li { padding: 0.25rem 0; overflow-wrap: anywhere; }
 .answers li, .summary li, .precedent { overflow-wrap: anywhere; } /* refs, commands and job ids are long words (#208) */
 .precedent { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.4rem 0; }
@@ -28,11 +29,6 @@
 pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .risk-list li.removed code { text-decoration: line-through; color: var(--muted); }
 .risk-list .btn.small { margin-left: 0.5rem; vertical-align: baseline; }
-.rm-row + .rm-row { margin-top: 0.5rem; }
-.rm-row .row { flex-wrap: nowrap; }
-.rm-row .field { min-width: 0; }
-.rm-row p:empty, #rm-add-problem:empty { display: none; }
-.rm-row p { margin: 0.2rem 0 0; font-size: 0.875rem; }
 .legend { padding: 0; }
 .legend dd { color: var(--muted); }
 .more { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
@@ -75,7 +71,7 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings [data-part] { display: none; }
 #view[data-sec="home"] [data-part~="home"], #view[data-sec="approvals"] [data-part~="approvals"], #view[data-sec="answers"] [data-part~="answers"],
 #view[data-sec="issues"] [data-part~="issues"], #view[data-sec="models"] [data-part~="models"], #view[data-sec="spend"] [data-part~="spend"],
-#view[data-sec="tier2"] [data-part~="tier2"], #view[data-sec="rules"] [data-part~="rules"], #view[data-sec="house-rules"] [data-part~="house-rules"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
+#view[data-sec="rules"] [data-part~="rules"], #view[data-sec="house-rules"] [data-part~="house-rules"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
 .rules-parts { margin: 0.5rem 0 0; padding-left: 1.25rem; }
 .rules-part { margin: 0.6rem 0; overflow-wrap: anywhere; }
 .rules-part pre { max-height: 14rem; }

@@ -23,6 +23,8 @@ export interface BoardIssue {
 	updatedAt?: string;
 	/** Issues this one is blocked by, with their state. */
 	blockers: { number: number; open: boolean }[];
+	/** The login of the person who opened it (ADR 0034). Absent: not read. */
+	author?: string;
 	/** Logins assigned on GitHub (#275). Absent: not read. */
 	assignees?: string[];
 }
@@ -125,6 +127,7 @@ async function withBlockers(i: any, repo: string): Promise<BoardIssue> {
 	return {
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
 		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
+		...(typeof i.user?.login === "string" ? { author: i.user.login } : {}),
 		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
 	};
 }
@@ -250,8 +253,10 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 		});
 		// A list run's own job skips both approvals: the run's opt-in, never the settings (#96, ADR 0012). Else only the person's switches for this one issue (#123).
 		const skips = listRun ? { listRun, skipPlanApproval: true, skipPushApproval: true } : handPicked(jobOptions);
+		// You wrote the issue: the job is yours, as a New job is (ADR 0034). A failed login read counts as someone else's.
+		const issueByOwner = !!issue.author && issue.author === (await github.login(repo).catch(() => ""));
 		// With a skip, no person reads the plan: the task is the text the person read, with no link to the live issue (#96, #123).
-		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions)), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...skips }) };
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions)), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...(issueByOwner ? { issueByOwner } : {}), ...skips }) };
 	});
 }
 

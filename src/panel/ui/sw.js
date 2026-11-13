@@ -1,5 +1,5 @@
 // The app shell is cached so the page opens offline. API answers never are: old job data with live buttons is worse than none, and it would be readable with no token.
-const CACHE = "crew-panel-v45";
+const CACHE = "crew-panel-v46";
 const SHELL = ["/", "/app.css", "/board.css", "/settings.css", "/docs.css", "/jobs.css", "/threads.css", "/design.css", "/theme.js", "/app.js", "/core.js", "/screens.js", "/picker.js", "/markdown.js", "/settings.js", "/settings-sections.js", "/models.js", "/riskmap.js", "/riskmap-edit.js", "/rules.js", "/house-rules.js", "/house-rules-edit.js", "/board.js", "/list.js", "/asks.js", "/layers.js", "/merge.js", "/metrics.js", "/budget.js", "/render.js", "/inbox.js", "/jobs.js", "/thread.js", "/thread-view.js", "/chat.js", "/thread-merge.js", "/composer.js", "/bench.js", "/info.js", "/docs", "/docs.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (e) => {

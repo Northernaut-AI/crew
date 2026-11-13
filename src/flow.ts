@@ -8,12 +8,13 @@ import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-
 import { skillsRulesNote } from "./skills-age.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
-import { doneNote, measureTestsBefore, noteRewrite, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
+import { doneNote, liftTier2, measureTestsBefore, noteRewrite, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
+import { skipModeGoOn, skipModeNote } from "./skip-mode.ts";
 import { configModels } from "./gate-proof.ts";
 import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
@@ -23,8 +24,7 @@ import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 
-/** How many worker rounds in a row may go to a failing test before a person decides. */
-const MAX_TEST_FIXES = 2;
+const MAX_TEST_FIXES = 2; // how many worker rounds in a row may go to a failing test before a person decides
 /**
  * The dispatcher. Every change to a job is saved before and after each step,
  * so `resume` can always pick up from the logbook.
@@ -141,7 +141,7 @@ export class Crew {
 			let to = next[job.status];
 			if (!to) throw new Error(`Job ${id} is ${job.status}; nothing to approve`);
 			checkAsks(job, asks);
-			personEvent(job, "approve"); // a person touch (#177)
+			personEvent(liftTier2(job, dirname(this.store.dir)), "approve"); // a person touch (#177); a yes at a Tier 2 stop frees those files for this job (ADR 0034)
 			if (result !== undefined && job.status !== "needs_human") throw new Error(`Job ${id} is ${job.status}; --result is for going on from needs_human`);
 			if (base !== undefined) job.prBase = await checkedPrBase(job, base, this.actions);
 			if (job.status === "needs_human") {
@@ -244,8 +244,8 @@ export class Crew {
 							if (merge) return this.stop(job, "cancelled", merge);
 						}
 						if (testsLocally(job) && job.testsBefore === undefined) await prepareSandbox(job, cfg, this.docker, engine).then(() => measureTestsBefore(this.actions, job, testRunnerFor(job, this.runTests, this.docker), cfg.worktreeSetup, save)); // the planner sees them (#184); a sandbox job's in its container
-						await this.step(job, "planner", cfg, plannerPrompt(job));
-						const local = job.ci ? undefined : await shapedPlanStop(job, home, () => this.step(job, "planner", cfg, plannerPrompt(job)), () => budgetStop(job, this.store), save); // #231
+						await this.step(job, "planner", cfg, plannerPrompt(job, home));
+						const local = job.ci ? undefined : await shapedPlanStop(job, home, () => this.step(job, "planner", cfg, plannerPrompt(job, home)), () => budgetStop(job, this.store), save); // #231
 						if (local) return this.stop(job, local.status, local.note);
 						if (!job.ci) {
 							job.status = "working";
@@ -280,12 +280,12 @@ export class Crew {
 						if (nested.length) return this.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`);
 						const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 						if (await commitStep(this.actions, job, message)) head = await this.actions.head(job.repo);
-						const undone = (await checkJudged(ctx(engine), job, step)) ?? tier2BlockNote(step); // a judge's grant broke the tests: tree restored (#208)
+						const undone = (await checkJudged(ctx(engine), job, step)) ?? tier2BlockNote(step, job, home); // a judge's grant broke the tests: tree restored (#208)
 						if (undone) return this.stop(job, "needs_human", undone);
 						const advanced = !!step.headBefore && head.sha !== step.headBefore && (await this.actions.isAncestor(job.repo, step.headBefore, head.sha));
 						const held = workerStop(job, step, await workerRoundStop(this.actions, job, step, head.sha, advanced), head.sha, advanced);
-						if (held && ((await denyAndGo(this.actions, home, job, step, head.sha, advanced, save)) || (await judgeGrant(ctx(engine), job, step)) || (await workerAgain(this.actions, home, job, step, held, head.sha, advanced, save)))) break; // before a person (#221, #208, #179)
-						if (held) return this.stop(job, "needs_human", held);
+						if (held && ((await denyAndGo(this.actions, home, job, step, head.sha, advanced, save)) || (await judgeGrant(ctx(engine), job, step)) || (await skipModeGoOn(this.actions, home, job, step, held, head.sha, advanced, save)) || (await workerAgain(this.actions, home, job, step, held, head.sha, advanced, save)))) break; // before a person (#221, #208, ADR 0034, #179)
+						if (held) return this.stop(job, "needs_human", skipModeNote(job, step, held));
 						step.headAfter = head.sha;
 						job.status = "reviewing";
 						this.store.save(job);
@@ -317,7 +317,7 @@ export class Crew {
 						job.note = noteRewrite(job, verdict, report);
 						const parked = (await checkJudged(ctx(engine), job, step)) ?? parkOn(job, step, job.note); // before any check or push: a person decides on the refused commands first
 						if (parked && (await judgeGrant(ctx(engine), job, step))) break; // or the judge (#208)
-						if (parked) return this.stop(job, "needs_human", parked);
+						if (parked && !(await skipModeGoOn(this.actions, home, job, step, parked, head.sha, false, save))) return this.stop(job, "needs_human", parked); // skip mode: denied, the verdict stands (ADR 0034)
 						if (job.ci && verdict === "NEEDS HUMAN") return this.propose(job, job.ci, ciProposal(job, []), "reviewer: needs human (Tier 2)");
 						if (job.ci && verdict === "APPROVE") {
 							const stop = await ciChecks(this.actions, job, job.ci, head.sha, this.runTests, () => this.store.save(job));

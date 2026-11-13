@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { reservedUsd, spendReport, withChatSpend } from "../budget.ts";
 import { redact } from "../ci-pr-body.ts";
 import { DEFAULTS, piRepoDir } from "../config.ts";
-import { globProblem, isLocalPath, MAX_GLOB_LENGTH, MAX_TIER2_GLOBS, readSettings, repoEntry } from "../settings.ts";
+import { isLocalPath, readSettings, repoEntry } from "../settings.ts";
 import { type BoardData, readBoard } from "./board-data.ts";
 import { boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, piCommand, prBases, runningSteps, timeline } from "./data.ts";
 import { type Exec, HealthCache, defaultPiDir, firstLine, piCommandArgs, realExec } from "./health.ts";
@@ -101,9 +101,6 @@ async function readBody(req: IncomingMessage, max = 16_384): Promise<string> {
 	}
 	return Buffer.concat(chunks).toString("utf8");
 }
-
-/** 100 rows of 200 characters, each character escaped in JSON at worst. */
-const GLOBS_BODY_MAX = MAX_TIER2_GLOBS * (MAX_GLOB_LENGTH + 3) * 6;
 
 /** The Host a browser sends for a panel on this machine. */
 const LOCAL_HOST = /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost\.?|\[::1\])(:\d+)?$/i;
@@ -204,18 +201,13 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 		if (rules) return sendJson(res, rules.status, rules.body);
 
 		if (req.method === "POST") {
-			if (!["/api/actions", "/api/settings", "/api/globs", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
+			if (!["/api/actions", "/api/settings", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
-				body = JSON.parse(await readBody(req, path === "/api/globs" ? GLOBS_BODY_MAX : path === "/api/settings" ? SETTINGS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
+				body = JSON.parse(await readBody(req, path === "/api/settings" ? SETTINGS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
 				if (!body || typeof body !== "object") throw new Error("not an object");
 			} catch (e) {
 				return sendJson(res, 400, { error: e instanceof Error && e.message === "body too large" ? "The request is too large. House rules take at most 8000 characters; shorten the text." : "invalid JSON body" });
-			}
-			if (path === "/api/globs") { // the Risk map rows, checked as you type by the rule a save uses (#149); a body, so 100 long rows fit
-				const globs = body.globs;
-				if (!Array.isArray(globs) || globs.length > MAX_TIER2_GLOBS || !globs.every((g) => typeof g === "string")) return sendJson(res, 400, { error: `globs must be a list of at most ${MAX_TIER2_GLOBS} strings` });
-				return sendJson(res, 200, { problems: globs.map((g) => globProblem(g) ?? null) });
 			}
 			if (path === "/api/decisions") { // a person's Remove of a precedent (#180): crew asks again
 				const { repo, command } = body;

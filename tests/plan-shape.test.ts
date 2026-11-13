@@ -131,30 +131,30 @@ describe("the plan-shape check after the planner step (#231)", () => {
 	});
 
 	test("never less careful: what the first plan stops for still stops the job when the fixed plan would pass", async () => {
-		const tier2 = "1. change risk-map.yml **TIER 2 - needs human approval**";
+		const tier2 = `${ROWS}| 1 | change | risk-map.yml | t | 2 |\n`; // 5 cells: of another shape, and a file only a person may change
 		const m = tinyCrew({ planner: [tier2, PLAN6] });
 		const job = await m.crew.start("t", "/repo", skip);
 		assert.equal(job.status, "awaiting_plan_approval");
-		assert.match(job.note ?? "", /^plan touches Tier 2 \(a step marked TIER 2\)/);
+		assert.match(job.note ?? "", /^plan touches file only a person may change \(risk-map\.yml/);
 		assert.equal(m.engine.calls.filter((c) => c.role === "worker").length, 0);
 	});
 
 	test("review C1: the follow-up fails, then crew resume: it goes on as the follow-up, and the first plan's stop still applies", async () => {
-		const tier2 = "1. change risk-map.yml **TIER 2 - needs human approval**";
+		const tier2 = `${ROWS}| 1 | change | risk-map.yml | t | 2 |\n`; // 5 cells: of another shape, and a file only a person may change
 		const m = tinyCrew({ planner: [tier2, () => { throw new Error("planner step timed out after 30 min"); }, PLAN6], reviewer: ["Verdict: APPROVE"] });
 		const failed = await m.crew.start("t", "/repo", skip);
 		assert.deepEqual([failed.status, failed.resumeFrom], ["failed", "planning"]);
 		const saved = failed.steps.find((s) => s.role === "planner")!;
 		assert.equal(saved.status, "running");
 		assert.match(saved.planFix?.prompt ?? "", /^Crew could not read your plan/);
-		assert.match(saved.planFix?.stop?.note ?? "", /^plan touches Tier 2 \(a step marked TIER 2\)/);
+		assert.match(saved.planFix?.stop?.note ?? "", /^plan touches file only a person may change \(risk-map\.yml/);
 		const again = await m.crew.resume(failed.id);
 		const p = m.engine.calls.filter((c) => c.role === "planner");
 		assert.equal(p.length, 3);
 		assert.deepEqual([p[2].resume, p[2].followUp, p[2].sessionId, p[2].prompt], [true, true, p[0].sessionId, saved.planFix?.prompt], "the resume sends the follow-up again, in the planner's session");
 		assert.match(p[2].startPrompt ?? "", /You are the PLANNER[\s\S]*Crew could not read your plan/);
 		assert.equal(again.status, "awaiting_plan_approval");
-		assert.match(again.note ?? "", /^plan touches Tier 2 \(a step marked TIER 2\)/);
+		assert.match(again.note ?? "", /^plan touches file only a person may change \(risk-map\.yml/);
 		assert.equal(m.engine.calls.filter((c) => c.role === "worker").length, 0, "no worker round on a plan that stops today");
 		assert.deepEqual(again.answers?.map((a) => [a.cause, a.result]), [["plan", undefined]], "one answer, and the fixed plan is readable");
 	});
@@ -196,7 +196,7 @@ describe("the plan-shape check after the planner step (#231)", () => {
 		};
 		const stop = await shapedPlanStop(fixing, home, fix, () => undefined, () => saved.push(`${planner.status}${"planFix" in planner ? "" : " with no planFix"}`));
 		assert.equal(saved.length, 1);
-		assert.equal(stop?.note, "Tier 2 conflict files: x; plan touches Tier 2 (a step marked TIER 2): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject");
+		assert.equal(stop?.note, "Tier 2 conflict files: x; the plan marks Tier 2 (a step marked TIER 2), but no Tier 2 path matches its files: approve to go on, or reject");
 	});
 
 	test("a correct plan runs no extra planner call", async () => {

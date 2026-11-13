@@ -78,7 +78,7 @@ export function scenarioProblems(diff: string, scenarios: Scenario[]): string[] 
 export const tier2Builtins = (): { defaults: string[]; always: string[] } => ({ defaults: [...DEFAULT_TIER2], always: [...ALWAYS_TIER2] });
 
 /** Where a Tier 2 glob comes from. */
-export type Tier2Origin = "always" | "risk-map.yml" | "folder" | "global" | "defaults";
+export type Tier2Origin = "always" | "risk-map.yml" | "folder" | "global" | "defaults" | "exception";
 export interface Tier2Source {
 	glob: string;
 	source: Tier2Origin;
@@ -144,7 +144,7 @@ export const settingsTier2Globs = (repo: string, home: string): string[] => {
  * settings leave out (#143). As in the gate: the excludes apply only with no file, never to the always list, and before the
  * settings' globs, so a glob in the settings puts an entry back. With no folder, the global scope.
  */
-export function mergeTier2(file: string[] | undefined, folder: string[], global: string[], exclude: readonly string[] = []): Tier2Source[] {
+export function mergeTier2(file: string[] | undefined, folder: string[], global: string[], exclude: readonly string[] = [], exceptions: readonly string[] = []): Tier2Source[] {
 	const out: Tier2Source[] = [];
 	const add = (globs: readonly string[], source: Tier2Origin) => {
 		for (const glob of globs.map((g) => g.trim())) if (glob && !out.some((o) => o.glob === glob)) out.push({ glob, source });
@@ -155,6 +155,7 @@ export function mergeTier2(file: string[] | undefined, folder: string[], global:
 	add(file ?? [], "risk-map.yml");
 	add(folder, "folder");
 	add(global, "global");
+	add(exceptions, "exception"); // ADR 0034: the exceptions to Skip Tier 2 rules, only for a job that skips
 	return out;
 }
 
@@ -166,11 +167,28 @@ export const tier2Globs = (repo: string, home: string): string[] => tier2Sources
  * rules under a running job. A job saved before has none, and reads the main checkout's file now, as before. The settings are
  * read fresh: their globs add, and their `tier2Exclude` (#143) leaves built-in entries out of a job with no map (`jobTier2Exclude`).
  */
-export function jobTier2Sources(job: Pick<Job, "repo" | "baseRepo" | "riskMap">, home: string): Tier2Source[] {
+export function jobTier2Sources(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci" | "tier2Lifted" | "skipTier2">, home: string): Tier2Source[] {
 	const repo = job.baseRepo ?? job.repo;
-	const { folder, global } = settingsTier2(readSettings(home), repo);
-	return mergeTier2(job.riskMap ? job.riskMap.globs : riskMapGlobs(repo), folder, global, jobTier2Exclude(job, home));
+	const { folder, global, except } = settingsTier2(readSettings(home), repo);
+	const kept = job.skipTier2 && !job.ci ? except : [];
+	return mergeTier2(job.riskMap ? job.riskMap.globs : riskMapGlobs(repo), folder, global, jobTier2Exclude(job, home), kept).filter((s) => !liftedFor(job, s, kept));
 }
+
+/** Secret files: Skip Tier 2 rules never frees them; only a person's yes at a stop that names them does (ADR 0034). */
+export const SECRET_TIER2: readonly string[] = [".env*", "**/.env*", ".npmrc", "**/.npmrc"];
+
+/**
+ * Whether a person may free this Tier 2 source for one job (ADR 0034): the built-in list (only in a folder with no risk-map.yml, where
+ * the gate takes CREW_TIER2_EXCLUDE) and your own paths. Never an Always entry or a repo's risk-map.yml entry: the gate keeps those.
+ */
+export const liftable = (s: Tier2Source): boolean => ["defaults", "folder", "global", "exception"].includes(s.source);
+
+/**
+ * Whether this job no longer counts `s` as Tier 2: a person's yes at a Tier 2 stop (`tier2Lifted`), or Skip Tier 2 rules (`skipTier2`),
+ * which keeps secret files and the owner's exceptions (`kept`: `skipTier2Except`, ADR 0034).
+ */
+const liftedFor = (job: Pick<Job, "ci" | "tier2Lifted" | "skipTier2">, s: Tier2Source, kept: readonly string[]): boolean =>
+	!job.ci && liftable(s) && (!!job.tier2Lifted?.includes(s.glob) || (!!job.skipTier2 && s.source !== "exception" && !SECRET_TIER2.includes(s.glob) && !kept.includes(s.glob)));
 
 /**
  * The settings' `tier2Exclude` for a job's steps (CREW_TIER2_EXCLUDE) and crew's checks, read fresh, or none (#143). Only for a job
@@ -178,12 +196,16 @@ export function jobTier2Sources(job: Pick<Job, "repo" | "baseRepo" | "riskMap">,
  * call, so a step that deletes a map would otherwise switch the gate onto the excludes. A job saved before #159 gets none. A CI
  * job: the excludes it saved at its start (`ci.tier2Exclude`).
  */
-export function jobTier2Exclude(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci">, home: string): string[] {
+export function jobTier2Exclude(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci" | "tier2Lifted" | "skipTier2">, home: string): string[] {
 	if (job.ci) return job.ci.tier2Exclude ?? [];
-	return job.riskMap && !job.riskMap.globs ? settingsTier2Exclude(job.baseRepo ?? job.repo, home) : [];
+	if (!job.riskMap || job.riskMap.globs) return [];
+	// The built-in entries this job may change (ADR 0034) go to the gate as excludes too, so it refuses no more than crew checks.
+	const { exclude, except } = settingsTier2(readSettings(home), job.baseRepo ?? job.repo);
+	const freed = builtinTier2().filter((glob) => liftedFor(job, { glob, source: "defaults" }, job.skipTier2 ? except : []));
+	return [...new Set([...exclude, ...freed])];
 }
 
-export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap">, home: string): string[] => jobTier2Sources(job, home).map((s) => s.glob);
+export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci" | "tier2Lifted" | "skipTier2">, home: string): string[] => jobTier2Sources(job, home).map((s) => s.glob);
 
 /**
  * CREW_TIER2_GLOBS for a job's step (#145, #159): every glob crew's own checks use, so the gate never checks less than crew. The
@@ -194,7 +216,7 @@ export const jobTier2Globs = (job: Pick<Job, "repo" | "baseRepo" | "riskMap">, h
 /** `gateTier2Globs`' refusal: a list the permission gate would cut (#163 names whose map caused it). */
 export class GateLimitError extends Error {}
 
-export function gateTier2Globs(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci">, home: string): string[] {
+export function gateTier2Globs(job: Pick<Job, "repo" | "baseRepo" | "riskMap" | "ci" | "tier2Lifted" | "skipTier2">, home: string): string[] {
 	const globs = dropCovered(job.ci ? [...new Set([...job.ci.tier2Globs, ...settingsTier2Globs(job.baseRepo ?? job.repo, home)])] : jobTier2Globs(job, home));
 	const long = globs.find((g) => g.length > MAX_GLOB_LENGTH);
 	if (long) throw new GateLimitError(`a Tier 2 glob is over ${MAX_GLOB_LENGTH} characters (${JSON.stringify(long.slice(0, 40))}...), so the permission gate would drop it: shorten it in risk-map.yml or the settings`);

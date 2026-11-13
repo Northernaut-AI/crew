@@ -1,24 +1,33 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { jobTier2Globs, plannedTier2, planShapeErrors } from "./ci-checks.ts";
+import { jobTier2Sources, plannedTier2, planShapeErrors } from "./ci-checks.ts";
 import { extensionArgs } from "./engine.ts";
 import { replyPreview } from "./fix-review.ts";
 import { autoAnswerOn, tryAuto } from "./flow-auto.ts";
 import { lastOutput, runTestsTidy, skipsPlan } from "./flow-steps.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { parseVerdict, planFixPrompt } from "./prompts.ts";
+import { planPaths, tier2Split, tier2StopNote } from "./tier2-lift.ts";
+export { liftTier2, tier2BlockNote } from "./tier2-lift.ts"; // moved for this file's limit; flow.ts and the tests import them from here
 import { type Actions, type Job, PrBaseMismatch, type Step, type TestRunner } from "./types.ts";
 
+/** A `plannedTier2` hit that is only the planner's Tier cell or marker, with no Tier 2 path behind it. */
+const isLabel = (hit: string) => /^step \d+ \(tier 2\)$|^a step marked TIER 2$/.test(hit);
+
 /**
- * Where a local job stops after its plan (#99, #100). A plan that touches Tier 2 is never passed by a skip: the gate refuses
- * Tier 2 changes in a crew step, so the worker would spend every round on work that cannot land. With `tier2: proposal` the
- * job ends with the plan as its proposal. Undefined: go on to the worker.
+ * Where a local job stops after its plan (#99, #100). A plan whose files are Tier 2 is never passed by a skip: a person's approve frees
+ * the ones crew can free for this job (ADR 0034, `liftTier2`), and the note says which stay with a person. A Tier cell of 2 with no Tier 2
+ * path behind it is the planner's guess: it stops no job that skips the plan (ADR 0034). With `tier2: proposal` the job ends with the plan
+ * as its proposal, also on such a guess. Undefined: go on to the worker.
  */
 export function localPlanStop(job: Job, plan: string, home: string): { status: Job["status"]; note?: string } | undefined {
-	const tier2 = plannedTier2(plan, jobTier2Globs(job, home));
-	const list = tier2.slice(0, 5).join(", ");
-	if (tier2.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${list}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
-	const note = [tier2.length ? `plan touches Tier 2 (${list}): a crew step cannot change Tier 2 files. Approve only if a person makes those changes, or reject` : undefined, job.reviewNote, listPlanStop(job, plan, home, !!job.listRun || skipsPlan(job))].filter(Boolean).join("; ") || undefined;
+	const sources = jobTier2Sources(job, home);
+	const hits = plannedTier2(plan, sources.map((s) => s.glob));
+	if (hits.length && job.tier2 === "proposal") return { status: "proposal", note: `plan touches Tier 2 (${hits.slice(0, 5).join(", ")}): no code written (tier2: proposal). The plan is the proposal; a person makes this change` };
+	const { free, kept } = tier2Split(planPaths(plan), sources);
+	const labels = hits.filter(isLabel);
+	const guess = labels.length && !free.length && !kept.length && !skipsPlan(job) ? `the plan marks Tier 2 (${labels.slice(0, 5).join(", ")}), but no Tier 2 path matches its files: approve to go on, or reject` : undefined;
+	const note = [tier2StopNote(free, kept, "plan touches"), guess, job.reviewNote, listPlanStop(job, plan, home, !!job.listRun || skipsPlan(job))].filter(Boolean).join("; ") || undefined;
 	if (!skipsPlan(job) || note) return { status: "awaiting_plan_approval", ...(note ? { note } : {}) };
 	if (extensionArgs().length) return { status: "awaiting_plan_approval", note: "plan approval is skipped, but this run has no permission gate: a person decides" }; // also on approve or resume (#77)
 	return undefined;
@@ -85,13 +94,6 @@ export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; gateOff: b
 export async function unattendedPushStop(actions: Actions, job: Job, headSha: string, rewritten: boolean, home: string): Promise<string | undefined> {
 	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
 	return pushNeedsPerson(job, { rewritten, gateOff: extensionArgs().length > 0 }) ?? (await stopListPush(actions, job, base, headSha, home, lastOutput(job, "planner") ?? ""));
-}
-
-/** A worker round the gate stopped from changing Tier 2 files: stop now, not after more review rounds on work that cannot land (#99). */
-export function tier2BlockNote(step: Step): string | undefined {
-	const paths = step.tier2Blocked ?? [];
-	if (!paths.length) return undefined;
-	return `the permission gate refused the worker's change to, or command on, Tier 2 file${paths.length === 1 ? "" : "s"} (${paths.slice(0, 5).map((p) => (step.refusalRules && Object.hasOwn(step.refusalRules, p) ? `${p} (rule: ${step.refusalRules[p]})` : p)).join(", ")}): a crew step cannot change Tier 2 files. Make those changes yourself, then approve; or reject`;
 }
 
 /**
