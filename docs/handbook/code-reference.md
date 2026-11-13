@@ -174,6 +174,58 @@ Skip mode (ADR 0034): a job that skips both approvals asks no person about a com
 | `allowCrewDenied` | A yes that sends the worker again (ADR 0035): the commands of `crewDenied` become the next worker round's grant, are no longer denied, and are no precedent. |
 | `skipModeNote` | The stop note of a worker round after skip mode denied commands: the no-commit reason, the refused commands that still stand, and what a yes does (it allows them for one more worker round), not a question. |
 
+## src/stops.ts
+
+One list of the places where crew waits for a person (ADR 0036). The plan, push, merge and Tier 2 switches keep their own keys.
+
+| Name | Purpose |
+| --- | --- |
+| `StopRow` | One row: its id, group, title and what crew does when it is off. |
+| `STOPS` | Every row: the Tier 2 gate files, crew files, deletes, secrets, no gate, push URL, a rewritten verdict, over the cap, NEEDS HUMAN, the merge checks, crew's own retries, refused commands, review rounds, tests, the branch, the base branch, triage, the plan check, list run pauses and any other stop. |
+| `StopId` | The id of a row. |
+| `AskFor` | The settings' `askFor`: rows turned off (`false`). |
+| `STOP_IDS` | The ids of `STOPS`, in order. |
+| `asks` | Whether crew asks a person at a row: never in headless mode, else unless the row is `false`. |
+| `checkAskFor` | Refuses an `askFor` that is no object, names no row, or holds a value that is no boolean. |
+| `mergeAskFor` | A panel save onto the rows: each row sent replaces its value; `true` is dropped as the default. |
+
+## src/flow-go-on.ts
+
+Waits that go on with no person (ADR 0036): crew does what `crew approve` does, as crew, while the stop's row is off or headless mode is on.
+
+| Name | Purpose |
+| --- | --- |
+| `stopCause` | The row a waiting job is for: the one its stop named, else for `needs_human` the refused commands, the base branch, triage or any other stop. A plan or push wait with no row has none. |
+| `goesOnBy` | The row that lets a waiting job go on now, `headless`, or undefined. Never a CI job or a job that waits on the revert of its merge. |
+| `GoOnDeps` | What `goOnWhileOff` needs from the dispatcher: the actions, the home, save, its loop, the triage approve and a stop as failed. |
+| `goOnWhileOff` | After the dispatcher stopped: goes on from each wait whose row is off and runs the loop again. The same wait again with no new step ends the job `failed`. |
+
+## src/stops.ts
+
+One list of the places where crew waits for a person (ADR 0036). The plan, push, merge and Tier 2 switches keep their own keys.
+
+| Name | Purpose |
+| --- | --- |
+| `StopRow` | One row: its id, group, title and what crew does when it is off. |
+| `STOPS` | Every row: the Tier 2 gate files, crew files, deletes, secrets, no gate, push URL, a rewritten verdict, over the cap, NEEDS HUMAN, the merge checks, crew's own retries, refused commands, review rounds, tests, the branch, the base branch, triage, the plan check, list run pauses and any other stop. |
+| `StopId` | The id of a row. |
+| `AskFor` | The settings' `askFor`: rows turned off (`false`). |
+| `STOP_IDS` | The ids of `STOPS`, in order. |
+| `asks` | Whether crew asks a person at a row: never in headless mode, else unless the row is `false`. |
+| `checkAskFor` | Refuses an `askFor` that is no object, names no row, or holds a value that is no boolean. |
+| `mergeAskFor` | A panel save onto the rows: each row sent replaces its value; `true` is dropped as the default. |
+
+## src/flow-go-on.ts
+
+Waits that go on with no person (ADR 0036): crew does what `crew approve` does, as crew, while the stop's row is off or headless mode is on.
+
+| Name | Purpose |
+| --- | --- |
+| `stopCause` | The row a waiting job is for: the one its stop named, else for `needs_human` the refused commands, the base branch, triage or any other stop. A plan or push wait with no row has none. |
+| `goesOnBy` | The row that lets a waiting job go on now, `headless`, or undefined. Never a CI job or a job that waits on the revert of its merge. |
+| `GoOnDeps` | What `goOnWhileOff` needs from the dispatcher: the actions, the home, save, its loop, the triage approve and a stop as failed. |
+| `goOnWhileOff` | After the dispatcher stopped: goes on from each wait whose row is off and runs the loop again. The same wait again with no new step ends the job `failed`. |
+
 ## src/flow.ts
 
 Class `Crew`: the dispatcher. Its constructor takes a store, an engine (or a function that makes each job's own engine from the job, `jobEngine`, #195), actions, a config reader, a test runner and a Docker client.
@@ -1903,6 +1955,18 @@ The layers before a person on the page (#208, #180, #182). No DOM access: the te
 | `answersHtml` | The thread's details drawer: **Answered without you**, the answers and the judge's checkpoints. |
 | `grantScope` | The park sheet's choice: **This repo from now on** (the default) or **Only this job** (`once`). `grantScope(true)` starts on Only this job: the thread's **Allow once**. |
 | `summaryHtml` | The Jobs page: one row that folds out (**crew answered N things for you since HH:MM UTC · Show**) to the newest summary that is due, with links, and when the next is. The waiting count (`showWaiting` in `core.js`) leaves out held push approvals. |
+
+## src/panel/ui/stops.js
+
+The list of stops on Settings, Approvals and merge (ADR 0036). Pure: the save and the live Headless switch are in `settings.js`.
+
+| Name | Purpose |
+| --- | --- |
+| `STOP_GROUPS` | The groups of the list, in their order: Files, Push, Merge, Job. |
+| `STOP_ROW` | The selector of the row switches (`s-stop-<id>`). |
+| `headlessSection` | Headless mode, at the top of the page, with what on and off do. Disabled in a folder scope. |
+| `stopRowsSection` | One switch for each row of `STOPS`, by group, and Run the repo's tests here. With headless mode on the rows are disabled and a note says why. |
+| `askForChanges` | The `askFor` a save sends: only the row switches that changed, or undefined. |
 
 ## src/panel/ui/merge.js
 
