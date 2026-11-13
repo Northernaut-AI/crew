@@ -74,6 +74,8 @@ export interface Actions {
 	findIssue(repo: string, title: string): Promise<string | undefined>;
 	/** Opens an issue with one label or none, in origin's repo, or in `slug` (`host/owner/name`); returns its URL. */
 	createIssue(repo: string, title: string, body: string, label?: string, slug?: string): Promise<string>;
+	/** (#327) Marks the issue at `issueUrl` as blocked by issue `blocker` of the same repo, with GitHub's own dependency link. A gh failure rejects. */
+	blockIssue?(repo: string, issueUrl: string, blocker: number): Promise<void>;
 	/** Issues or PRs of origin's repo, or of `slug`, newest first, for crew's own duplicate checks (#114, #118): `gh issue list` / `gh pr list`, with `search` as GitHub's search text. */
 	searchIssues?(repo: string, o: { kind: "issue" | "pr"; state: "open" | "all"; limit: number; search?: string; slug?: string }): Promise<IssueRef[]>;
 	/** Assigns issue `n` of origin's repo, or of `slug`, to the logged-in user (GhBoard.assign); false when they were assigned already. */

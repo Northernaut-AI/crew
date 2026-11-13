@@ -326,6 +326,10 @@ export interface Finding {
 	duplicate?: boolean;
 	/** Why the last attempt failed. */
 	error?: string;
+	/** (#327) The issue of the finder job, which this finding waits for: it names a file that job changed, and that work is not merged yet. */
+	dependsOn?: number;
+	/** (#327) `dependsOn`, once GitHub marks the finding's issue as blocked by it. Unset while the link is still to make. */
+	blockedBy?: number;
 }
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */

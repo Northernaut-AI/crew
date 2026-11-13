@@ -80,6 +80,8 @@ src/
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
+  issue-block.ts    GitHub's "blocked by" link for a filed issue (#327)
+  work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
   panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
@@ -995,7 +997,7 @@ The base branch (#131), for `src/actions.ts`.
 | `insideRoot` | Returns a real path inside a root. Refuses symlinks and escapes. |
 | `GitActions` | Real Git and GitHub work, see below. |
 
-`GitActions` methods: `checkpoint`, `restoreCheckpoint`, `checkout`, `diffSummary`, `branchTips`, `dropRefs` (in `src/git-checkpoint.ts`, #208), `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
+`GitActions` methods: `checkpoint`, `restoreCheckpoint`, `checkout`, `diffSummary`, `branchTips`, `dropRefs` (in `src/git-checkpoint.ts`, #208), `prepareBranch`, `prepareWorktree`, `removeWorktree`, `head`, `isAncestor`, `uncommitted`, `commitAll`, `changedFiles`, `diffChanges`, `diff`, `remoteSha`, `push`, `findPr`, `createPr`, `findIssue`, `createIssue`, `blockIssue`, `openPr`, `replyToReview`, `threadReplies`, `branchHas`, `resolveReviewThread`, `commentIssueOnce`, `statusEntries`, `discardNew`, and for the base sync (#131) `fetchBase`, `mergeConflicts`, `merge`, `mergeBase`, `commitsTouching`, `abortMerge`, `unmergedFiles`, `mergeInProgress`.
 
 ## src/prompts.ts
 
@@ -1211,13 +1213,13 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
 | `AutoMergeState` | A job's auto merge and revert net (#116, #189), in `src/layers-types.ts`: the phase (`checks`, `watch`, `end`), when it began, the looks so far, the PR and its base, the merge commit with its parent and the checks that passed there, the revert PR, and the result. |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason, Jev's rating (`jev`) and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
-| `Finding` | One issue that a step reported. |
+| `Finding` | One issue that a step reported. `dependsOn` (#327) is the finder job's issue that the finding waits for; `blockedBy` is set once GitHub holds the link. |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
 | `TestRunner` | Runs the test command. |
 | `StepRequest`, `StepResult`, `Engine` | The engine interface, in `src/engine-types.ts` (moved for the file limit; `src/types.ts` still exports them). `StepRequest.budgetUsd` is what the step may still spend, and `startPrompt` the whole prompt on a resume (#172). `Engine.holdsBudget(model)`: the engine holds that step to `budgetUsd`, so crew reserves it against the spending cap (#200). `StepError.gateLog` (a failed step's evidence, kept by `runCounted`). `StepRequest.gateLog`: the job's gate log path (`CREW_GATE_LOG`; `stepEnv` sets it). `StepResult.refusalRules` and `gateLog`: the rule id of each refusal by its text, and the gate marker's schema 3 or later; `recordStep` keeps them on the step (`Step.refusalRules`, `Step.gateLog`), and a `CommandAsk` has its own `rule`. `StepRequest.listRules`: the `gateList` value a Pi step sends in place of `commandRules` (`PiEngine.runStep` alone swaps it in; `stepEnv`, which the other engines use too, never carries it); `StepResult.gateNote`: a warning about the gate setup that changed no decision, kept on the step (`Step.gateNote`, `recordStep`; an attempt with no warning removes it) and shown in the job's details. `LIST_PI_ONLY`: the note of a durable or Claude Code step that had `listRules` (`RouterEngine`, `DurableEngine`). |
-| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `firstMerge` finds the merge of a commit (#94). |
+| `Actions` | The Git and GitHub interface. `commentIssueOnce` posts the comment of an accepted proposal on an issue, once (#137). `searchIssues` lists the issues or PRs of origin or a given repo (`gh issue list` / `gh pr list`, search text as one value), `assignIssue` assigns one to you, `prRepo` gives the repo `gh pr create` targets (#114). `createIssue` takes no label or one, and a repo. `blockIssue` (#327) marks an issue as blocked by another issue of the same repo. `firstMerge` finds the merge of a commit (#94). |
 
 ## src/board.ts
 
@@ -1445,8 +1447,11 @@ CI config outside the known CI paths: the files that the CI config at a PR's hea
 | `withoutFindings` | The text without its blocks. |
 | `addFindings` | Saves what a step reported, one for each title. |
 | `pendingFindings` | The findings that are not filed. |
-| `issueBody` | The text of a filed issue. |
-| `fileFindings` | Files what is left, at most 10. Returns a note if some are left. |
+| `issueBody` | The text of a filed issue. With `dependsOn` set it adds the line that says the issue needs the finder job's work and is blocked by its issue (#327). |
+| `findingDependency` | #327: the finder job's issue number when the finding's `where` names a file the job changed (`changedFiles` in the main checkout, from `workBase` to the pushed, reviewed or newest step head). Undefined for a job with no issue or no worker step, and for a file the job did not change. A diff crew cannot read still gives the number: better held than started on a base without the work. |
+| `unlinkedFindings`, `needsFiling` | #327: the filed findings, in the finder issue's own repo, that have `dependsOn` and no `blockedBy` yet; and whether filing has work left (a finding to file or a link to make). A stop files again when `needsFiling`. |
+| `NOT_BLOCKED` | The start of the note when a filed issue could not be marked as blocked. `withFilingNote` replaces it like `NOT_FILED`. |
+| `fileFindings` | Files what is left, at most 10. Returns a note if some are left. A new issue whose finding names a file the job changed gets `dependsOn`, and after it is created `blockIssue` marks it blocked by the job's issue (`blockedBy`). A failed link keeps the issue and the note says `Retry: crew issues <job> --file`; the next pass, also with nothing left to file, tries it again. A duplicate is never linked. |
 | `fileAll` | Files what the steps reported, once each, and puts what is left in the job's note. Moved from `src/flow.ts`. `auto` (a stop): a `fileEnhancements` job's ideas keep to `MAX_ENHANCEMENTS_PER_JOB`. |
 | `fileEnhancementsNow`, `MAX_ENHANCEMENTS_PER_JOB` | #118: after a step that ended cleanly, a `fileEnhancements` job files its pending ideas at once, labelled `enhancement`, at most 10 a pass and 20 new issues a job; never a CI job without `ci.fileIssues`, never with `noIssues`. Always saves the job. `fileFindings` also skips an open issue that names every `file:line` of the `where` (a host-side `searchIssues`, shared with #114). |
 | `withFilingNote` | The stop reason, then what is still not filed. |
@@ -2241,6 +2246,20 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 | `reviewReply` | The reply text for one thread: the worker's last `comment <id>:` line, redacted, then cut short, through `safeMarkdown` (no tokens, no pings), and the commit crew pushes. |
 | `replyPreview` | The push approval note's part: the exact line crew will post on each thread. |
 | `replyToReviews` | After the push: one reply per thread, ending with a hidden marker (job id), skipped when that marker already ends a reply in the thread, saved as each is posted (before any resolve), so a resume posts only the rest. When the PR's branch no longer has the pushed commit, every reply is saved as `skipped`, so none names a commit the PR lost. A thread GitHub refuses (403, 404, 422, read from gh's own output only; a rate limit is not a refusal) is saved as `skipped`; any other failure throws. |
+
+## `src/issue-block.ts`
+
+| Name | What it does |
+|---|---|
+| `blockIssue` | #327: `GitActions.blockIssue`. Reads the blocker's numeric id (`gh api repos/<o>/<n>/issues/<blocker> --jq .id`), then `POST .../issues/<issue>/dependencies/blocked_by` with `-F issue_id=<id>`. `--hostname` for a host other than `github.com`. All text goes as gh arguments, no shell. A URL that is no issue, or a gh failure, rejects. |
+| `issueUrlParts` | An issue URL as `host`, `owner`, `name`, `repo` (`host/owner/name`, as `issueRepoOf`) and `number`; undefined when it is no issue URL. |
+
+## `src/work-base.ts`
+
+| Name | What it does |
+|---|---|
+| `firstWorker` | The commit before the job's first worker step. |
+| `workBase` | Where the job's work starts: the merged base (`syncedSha`, #131), else `firstWorker`. Moved from `src/flow-auto.ts` so `src/issues.ts` can use it without an import cycle. |
 
 ## `src/review-gh.ts`
 

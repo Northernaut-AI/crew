@@ -9,6 +9,7 @@ import { push, pushUrl, remoteSha } from "./git-push.ts";
 import { branchTips, checkoutBranch, diffSummary, dropRefs, restoreCheckpoint, saveCheckpoint } from "./git-checkpoint.ts";
 import { GhBoard } from "./board.ts";
 import { githubHosts, originUrls, sshHost } from "./gh-hosts.ts";
+import { blockIssue } from "./issue-block.ts";
 import { reviewGh } from "./review-gh.ts";
 import { noHooks, run, type RunError, scrubbedEnv, withBodyFile } from "./run.ts";
 import { type Actions, type IssueRef, type Job, PrBaseMismatch } from "./types.ts";
@@ -368,6 +369,9 @@ export class GitActions implements Actions {
 		const found = JSON.parse(await run("gh", [o.kind, "list", "--state", o.state, "--limit", String(o.limit), ...(o.search ? [`--search=${o.search}`] : []), "--json", "number,title,url,state,body", "--repo", o.slug ?? (await originRepo(repo))], repo)) as Omit<IssueRef, "kind">[]; // `--search=`: task text never becomes an option
 		return found.map((i) => ({ kind: o.kind, number: i.number, title: i.title, url: i.url, state: i.state, body: i.body ?? "" }));
 	}
+
+	/** The finding's issue waits for the finder job's issue (#327): src/issue-block.ts. */
+	readonly blockIssue = blockIssue;
 
 	async assignIssue(repo: string, n: number, slug?: string): Promise<boolean> {
 		return new GhBoard().assign(repo, n, slug ?? (await originRepo(repo)));

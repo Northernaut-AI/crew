@@ -90,6 +90,26 @@ Suggested fix
 Found by crew job `<job>`. It is outside that job's task, so the job did not fix it.
 ```
 
+When the issue is held (next section), it ends with one more line: "It needs the work of crew job `<job>` (branch `<branch>`), which is not merged yet. GitHub marks it blocked by #N, so a crew job for it waits until #N is closed."
+
+## A finding waits for the work it names (#327)
+
+A finding can name a file that the finder job changed. The job's PR is not merged yet, so a crew job for the new issue would start on a base without that work. Crew prevents this with GitHub's own "blocked by" link.
+
+| Condition | Result |
+| --- | --- |
+| The finder job worked from an issue (#N), and the finding's `where` names a file changed between the job's work base and its head | The new issue is marked **blocked by #N**. |
+| The job has no issue (a New job that was not triaged, a fix job, a CI job), or no worker step ran | No hold. |
+| The finding names no file that the job changed | No hold. |
+| The issue already exists (a duplicate) | No hold. Crew does not change other people's issues. |
+| The new issue is in another repo than #N (a fork's origin) | The text line only, no link. |
+
+The job's PR says `Closes #N`, so #N closes when the PR merges, and the hold ends by itself. While it lasts, auto-pick skips the issue, **Start job** and `crew board --issue` refuse it ("is blocked by #N"), a list run holds it, and the Board card shows "Blocked by #N". A PR into a branch that is not the default branch does not close #N on merge: the finding then stays held until a person closes #N.
+
+If crew cannot read the diff, it still holds the issue: better held than started on a base without the work.
+
+If the link fails, the issue stays filed. The job note says "Issues not marked blocked: #M is not marked blocked by #N (...). Retry: `crew issues <job> --file`", and the next filing pass tries the link again, also when nothing is left to file. To remove a link by hand, open the issue on GitHub and remove #N from **Relationships**.
+
 ## Limits
 
 - A zero-width space follows each `@` in model text, also in code such as `@types/node`, so that nobody gets a ping. Text copied from a PR or an issue can therefore break.

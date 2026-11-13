@@ -17,7 +17,7 @@ import { afterReproducer } from "./flow-repro.ts";
 import { skipModeGoOn, skipModeNote } from "./skip-mode.ts";
 import { configModels } from "./gate-proof.ts";
 import { personEvent, stopEvent } from "./job-events.ts";
-import { fileAll, pendingFindings, withoutFindings } from "./issues.ts";
+import { fileAll, needsFiling, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
@@ -215,7 +215,7 @@ export class Crew {
 			this.store.save(job);
 		}
 		await dropCheckpoints(this.actions, job, () => this.store.save(job)); // a job that ended keeps no checkpoint ref (#208)
-		if (filesOnStop(job) && pendingFindings(job).length) await filedCall(dirname(this.store.dir), job, () => fileAll(this.actions, job, () => this.store.save(job), true)); // a call for the summary (#182)
+		if (filesOnStop(job) && needsFiling(job)) await filedCall(dirname(this.store.dir), job, () => fileAll(this.actions, job, () => this.store.save(job), true)); // a call for the summary (#182)
 		return job;
 	}
 

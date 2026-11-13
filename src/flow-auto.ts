@@ -10,6 +10,7 @@ import { lockHolder, sendUndeny, takeUndenies, withJobLock } from "./job-lock.ts
 import { withoutFindings } from "./issues.ts";
 import { undoEvent } from "./job-events.ts";
 import { testsFail } from "./flow-steps.ts";
+import { firstWorker, workBase } from "./work-base.ts";
 import { PUSH_GUARD_GLOBS, stopListPush } from "./list-stops.ts";
 import { inSandboxNoNetwork } from "./sandbox.ts";
 import { autoAnswerFor, readSettings } from "./settings.ts";
@@ -121,10 +122,6 @@ export function workerSaysDone(output: string | undefined): boolean | undefined 
 	const said = /^[ \t*_`>#-]*task:[ \t*_`]*(not done|done)[ \t*_`.!]*$/i.exec(last)?.[1];
 	return said === undefined ? undefined : said.toLowerCase() === "done";
 }
-
-/** Where the job's work starts: the merged base (#131), else where its first worker started, as the review and the push read it. */
-const firstWorker = (job: Job): string | undefined => job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
-const workBase = (job: Job): string | undefined => job.syncedSha ?? firstWorker(job);
 
 /** The job branch has changes since `workBase`; a fix job's since its first worker, so the PR author's commits are not its work. */
 async function hasWork(actions: Actions, job: Job, head: string): Promise<boolean> {

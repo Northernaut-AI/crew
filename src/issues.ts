@@ -1,9 +1,11 @@
 import { notOnGitHub } from "./gh-hosts.ts";
 import { redact, safeMarkdown } from "./ci-pr-body.ts";
+import { issueUrlParts } from "./issue-block.ts";
 import type { Actions, Finding, Job } from "./types.ts";
+import { workBase } from "./work-base.ts";
 
-/** What filing needs: gh's issue calls, and whether origin is a GitHub host (#223). */
-type FilingActions = Pick<Actions, "findIssue" | "createIssue" | "searchIssues" | "originUrls" | "githubHosts" | "sshHost">;
+/** What filing needs: gh's issue calls, and whether origin is a GitHub host (#223). The diff and the dependency link (#327) are optional: without them an issue is filed with no hold. */
+type FilingActions = Pick<Actions, "findIssue" | "createIssue" | "searchIssues" | "originUrls" | "githubHosts" | "sshHost"> & Partial<Pick<Actions, "changedFiles" | "blockIssue">>;
 
 /**
  * Bugs and ideas a step found outside its task. House rule 20 says to file them, but the permission gate stops
@@ -29,6 +31,9 @@ const MAX_PER_PASS = 10;
 /** `fileEnhancements` (#118): the most ideas crew files for one job while it runs, so a loop cannot flood the tracker. */
 export const MAX_ENHANCEMENTS_PER_JOB = 20;
 export const NOT_FILED = "Issues not filed:";
+/** (#327) The note when a filed issue could not be marked as blocked. */
+export const NOT_BLOCKED = "Issues not marked blocked:";
+const FILING_NOTE = new RegExp(`${NOT_FILED}|${NOT_BLOCKED}`);
 
 /** Model text crew posts on GitHub (filed issues, an accepted proposal): safeMarkdown, with emails and home folders hidden too. */
 // ponytail: patterns only, so an unknown secret shape or a person's name gets through; a human can edit a filed issue.
@@ -108,7 +113,33 @@ export function uniqueFindings(all: Finding[]): Finding[] {
 
 export const pendingFindings = (job: Job): Finding[] => (job.findings ?? []).filter((f) => !f.issueUrl);
 
-export function issueBody(f: Finding, jobId: string): string {
+/**
+ * A finding the job filed but GitHub does not yet hold behind the finder's issue (#327): its link is still to make. Only in the finder
+ * issue's own repo: a link names an issue number of one repo, so an issue filed elsewhere (a fork's origin) keeps its text line only.
+ */
+export const unlinkedFindings = (job: Job): Finding[] =>
+	(job.findings ?? []).filter((f) => f.issueUrl && !f.duplicate && f.dependsOn !== undefined && f.blockedBy === undefined && issueUrlParts(f.issueUrl)?.repo === job.issueRepo);
+
+/** Filing has work: a finding to file, or a link to make (#327). */
+export const needsFiling = (job: Job): boolean => pendingFindings(job).length > 0 || unlinkedFindings(job).length > 0;
+
+/**
+ * (#327) The finder job's issue number when the finding names a file the job changed: that work is not merged yet, so a job for the
+ * finding would start on a base without it. Never when the job has no issue (nothing to wait for) or no worker step. A diff crew
+ * cannot read still holds: better held than started on the wrong base, and a person removes the link on GitHub.
+ * The diff runs in the main checkout, as filing does: the worktree may be gone, the branch commits are not.
+ */
+export async function findingDependency(actions: Partial<Pick<Actions, "changedFiles">>, job: Job, f: Finding): Promise<number | undefined> {
+	if (job.issue === undefined || !job.issueRepo || !actions.changedFiles || !job.steps.some((s) => s.role === "worker")) return undefined;
+	const base = workBase(job);
+	const head = job.pushedSha ?? job.reviewedSha ?? job.steps.findLast((s) => s.headAfter)?.headAfter;
+	if (!base || !head) return undefined;
+	const named = places(f.where).map((p) => p.file.replace(/^(?:\.\/)+/, ""));
+	const changed = await actions.changedFiles(job.baseRepo ?? job.repo, base, head).catch(() => undefined);
+	return changed === undefined || named.some((file) => changed.includes(file)) ? job.issue : undefined;
+}
+
+export function issueBody(f: Finding, jobId: string, branch?: string): string {
 	return [
 		"## Where",
 		"",
@@ -123,6 +154,7 @@ export function issueBody(f: Finding, jobId: string): string {
 		f.fix,
 		"",
 		`Found by crew job \`${jobId}\`. It is outside that job's task, so the job did not fix it.`,
+		...(f.dependsOn === undefined ? [] : ["", `It needs the work of crew job \`${jobId}\`${branch ? ` (branch \`${branch}\`)` : ""}, which is not merged yet. GitHub marks it blocked by #${f.dependsOn}, so a crew job for it waits until #${f.dependsOn} is closed.`]),
 	].join("\n");
 }
 
@@ -151,20 +183,50 @@ export async function fileFindings(actions: FilingActions, job: Job, save: () =>
 		try {
 			if (offGitHub) throw new Error("origin is not a GitHub host");
 			const existing = (await actions.findIssue(repo, f.title)) ?? (samePlace && f.kind === "enhancement" ? await samePlaceIssue(actions, repo, f) : undefined);
-			if (existing) f.duplicate = true;
-			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id), f.kind));
+			delete f.dependsOn;
+			if (existing) f.duplicate = true; // an issue that exists is not ours to hold (#327)
+			else {
+				const blocker = await findingDependency(actions, job, f);
+				if (blocker !== undefined) f.dependsOn = blocker;
+			}
+			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id, job.branch), f.kind));
 			delete f.error;
 		} catch (e) {
-			// run() quotes the whole command, model title included, and this text reaches the CI result and log.
-			f.error = redact((e instanceof Error ? e.message : String(e)).replace(/^gh [\s\S]* -> (\d+): /, "gh exit $1: ")).slice(0, 300);
+			f.error = ghError(e);
 		}
 		save();
 	}
 	const left = which.filter((f) => !f.issueUrl);
+	return [filingNote(job, left, offGitHub), await linkBlocked(actions, job, save)].filter(Boolean).join("; ") || undefined;
+}
+
+/** run() quotes the whole command, model title included, and this text reaches the CI result and log. */
+const ghError = (e: unknown): string => redact((e instanceof Error ? e.message : String(e)).replace(/^gh [\s\S]* -> (\d+): /, "gh exit $1: ")).slice(0, 300);
+
+function filingNote(job: Job, left: Finding[], offGitHub: boolean): string | undefined {
 	if (!left.length) return undefined;
 	if (offGitHub) return `${NOT_FILED} ${left.length} issue(s): origin is not a GitHub host, so file them by hand (\`crew issues ${job.id}\` lists them)`; // a retry could never work
 	const failed = left.find((f) => f.error);
 	return `${NOT_FILED} ${left.length} issue(s)${failed ? `, first error: ${failed.error}` : ""}. Retry: crew issues ${job.id} --file`;
+}
+
+/**
+ * (#327) Marks each filed issue blocked by its finder job's issue, up to MAX_PER_PASS, also those a former pass could not link.
+ * A failure leaves the issue filed and goes in the note.
+ */
+async function linkBlocked(actions: FilingActions, job: Job, save: () => void): Promise<string | undefined> {
+	if (!actions.blockIssue) return undefined;
+	const failed: string[] = [];
+	for (const f of unlinkedFindings(job).slice(0, MAX_PER_PASS)) {
+		try {
+			await actions.blockIssue(job.baseRepo ?? job.repo, f.issueUrl!, f.dependsOn!);
+			f.blockedBy = f.dependsOn;
+		} catch (e) {
+			failed.push(`#${issueUrlParts(f.issueUrl!)?.number} is not marked blocked by #${f.dependsOn} (${ghError(e)})`);
+		}
+		save();
+	}
+	return failed.length ? `${NOT_BLOCKED} ${failed.join("; ")}. Retry: crew issues ${job.id} --file` : undefined;
 }
 
 /**
@@ -198,9 +260,9 @@ export async function fileEnhancementsNow(actions: FilingActions, job: Job, save
 	save();
 }
 
-/** The stop reason, then what is still not filed. An older filing note goes: this one replaces it. */
+/** The stop reason, then what is still not filed or not marked blocked. An older filing note goes: this one replaces it. */
 export function withFilingNote(note: string | undefined, filing: string | undefined): string | undefined {
-	const reason = note?.split(NOT_FILED)[0].replace(/; $/, "");
+	const reason = note?.split(FILING_NOTE)[0].replace(/; $/, "");
 	return [reason, filing].filter(Boolean).join("; ") || undefined;
 }
 

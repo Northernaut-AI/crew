@@ -6,7 +6,7 @@ import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
-import { addFindings, fileFindings, issueBody, issuesLine, parseFindings, pendingFindings, withoutFindings } from "../src/issues.ts";
+import { addFindings, fileFindings, findingDependency, issueBody, issuesLine, parseFindings, pendingFindings, withoutFindings } from "../src/issues.ts";
 import { plannerPrompt, reproducerPrompt, reviewerPrompt, workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Finding, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -187,6 +187,105 @@ describe("filing", () => {
 		const a = fake();
 		await fileFindings(a, { ...job([finding("Bug one")]), repo: "/worktrees/j1", baseRepo: "/repo" }, () => {});
 		assert.equal(a.created[0].repo, "/repo");
+	});
+
+	describe("#327 a finding in the finder job's own changes waits for that job's issue", () => {
+		const finder = (findings: Finding[], extra: Partial<Job> = {}) =>
+			({ ...job(findings), issue: 5, issueRepo: "github.com/o/r", branch: "crew/j1", steps: [{ role: "worker", headBefore: "b0", headAfter: "h1" }], ...extra }) as Job;
+		const diff = (files: string[] | Error) => {
+			const asked: string[][] = [];
+			return { asked, changedFiles: async (repo: string, from: string, to: string) => { asked.push([repo, from, to]); if (files instanceof Error) throw files; return files; } };
+		};
+		const linking = (o: { files?: string[] | Error; failLink?: () => string | undefined; existing?: Record<string, string> } = {}) => {
+			const blocked: { issueUrl: string; blocker: number }[] = [];
+			return { ...fake({ existing: o.existing }), ...diff(o.files ?? ["src/cart.ts"]), blocked, blockIssue: async (_repo: string, issueUrl: string, blocker: number) => {
+				const why = o.failLink?.();
+				if (why) throw new Error(why);
+				blocked.push({ issueUrl, blocker });
+			} };
+		};
+
+		test("the issue text says what it waits for; without a dependency it is as before", () => {
+			const body = issueBody(finding("A bug here", { dependsOn: 5 }), "j1", "crew/j1");
+			assert.match(body, /needs the work of crew job `j1` \(branch `crew\/j1`\), which is not merged yet/);
+			assert.match(body, /blocked by #5/);
+			assert.doesNotMatch(issueBody(finding("A bug here"), "j1", "crew/j1"), /blocked by/);
+		});
+
+		test("findingDependency: a file the job changed gives the job's issue; the diff is read in the main checkout from the work base to the head", async () => {
+			const a = diff(["src/cart.ts"]);
+			for (const where of ["src/cart.ts:12", "./src/cart.ts:3-9", "src/other.ts:1, src/cart.ts:4"]) assert.equal(await findingDependency(a, finder([], { repo: "/wt", baseRepo: "/repo", pushedSha: "p9", syncedSha: "s0" }), finding("X bug", { where })), 5, where);
+			assert.deepEqual(a.asked[0], ["/repo", "s0", "p9"]);
+			const b = diff(["src/cart.ts"]);
+			await findingDependency(b, finder([]), finding("X bug"));
+			assert.deepEqual(b.asked[0], ["/repo", "b0", "h1"], "no merged base and no push: the first worker's start, the newest step's head");
+		});
+
+		test("findingDependency: no hold for a file the job did not change, a job with no issue, a missing worker step or diff action", async () => {
+			const f = finding("X bug");
+			assert.equal(await findingDependency(diff(["src/other.ts"]), finder([]), f), undefined);
+			assert.equal(await findingDependency(diff(["src/cart.ts"]), finder([], { issue: undefined }), f), undefined);
+			assert.equal(await findingDependency(diff(["src/cart.ts"]), finder([], { issueRepo: undefined }), f), undefined);
+			assert.equal(await findingDependency(diff(["src/cart.ts"]), finder([], { steps: [] }), f), undefined);
+			assert.equal(await findingDependency({}, finder([]), f), undefined);
+		});
+
+		test("findingDependency: a diff crew cannot read still holds the issue: better held than started on a base without the work", async () => {
+			assert.equal(await findingDependency(diff(new Error("bad object")), finder([]), finding("X bug")), 5);
+		});
+
+		test("a new issue is filed with the line, then marked blocked once, and the link is saved", async () => {
+			const a = linking();
+			const j = finder([finding("Bug one")]);
+			assert.equal(await fileFindings(a, j, () => {}), undefined);
+			assert.match(a.created[0].body, /blocked by #5/);
+			assert.deepEqual(a.blocked, [{ issueUrl: "https://github.com/o/r/issues/11", blocker: 5 }]);
+			assert.deepEqual([j.findings![0].dependsOn, j.findings![0].blockedBy], [5, 5]);
+			assert.equal(await fileFindings(a, j, () => {}), undefined);
+			assert.equal(a.blocked.length, 1, "a later pass does not link again");
+		});
+
+		test("a finding outside the job's changes, or already filed as a duplicate, is not marked", async () => {
+			const out = linking({ files: ["src/other.ts"] });
+			await fileFindings(out, finder([finding("Bug one")]), () => {});
+			assert.equal(out.blocked.length, 0);
+			assert.doesNotMatch(out.created[0].body, /blocked by/);
+			const dup = linking({ existing: { "Bug one": "https://github.com/o/r/issues/3" } });
+			const j = finder([finding("Bug one")]);
+			await fileFindings(dup, j, () => {});
+			assert.deepEqual([dup.blocked.length, j.findings![0].dependsOn], [0, undefined]);
+		});
+
+		test("an issue in another repo than the finder's issue is not marked", async () => {
+			const a = linking();
+			const j = finder([finding("Bug one")], { issueRepo: "github.com/upstream/r" });
+			await fileFindings(a, j, () => {});
+			assert.equal(a.blocked.length, 0);
+			assert.equal(j.findings![0].blockedBy, undefined);
+		});
+
+		test("a failed link keeps the issue filed, names both numbers in the note, and the next pass links it", async () => {
+			let broken = true;
+			const a = linking({ failLink: () => (broken ? "dependencies are off, token ghp_abcdefghijklmnopqrstuvwxyz012345" : undefined) });
+			const j = finder([finding("Bug one")]);
+			const note = await fileFindings(a, j, () => {});
+			assert.match(note!, /#11 is not marked blocked by #5 \(.*dependencies are off/);
+			assert.match(note!, /Retry: crew issues j1 --file/);
+			assert.ok(!note!.includes("ghp_"));
+			assert.equal(j.findings![0].issueUrl, "https://github.com/o/r/issues/11");
+			assert.deepEqual([j.findings![0].dependsOn, j.findings![0].blockedBy], [5, undefined]);
+			assert.equal(a.created.length, 1);
+			broken = false;
+			assert.equal(await fileFindings(a, j, () => {}, []), undefined, "a pass with nothing left to file still tries the link");
+			assert.equal(a.created.length, 1, "no second issue");
+			assert.deepEqual(a.blocked, [{ issueUrl: "https://github.com/o/r/issues/11", blocker: 5 }]);
+			assert.equal(j.findings![0].blockedBy, 5);
+		});
+
+		test("actions that cannot link file the issue as before", async () => {
+			const a = { ...fake(), ...diff(["src/cart.ts"]) };
+			assert.equal(await fileFindings(a, finder([finding("Bug one")]), () => {}), undefined);
+		});
 	});
 
 	test("issuesLine lists filed numbers, duplicates and what is left", () => {
@@ -452,6 +551,27 @@ describe("GitHub issue actions", { skip: process.platform === "win32" ? "the fak
 			assert.match(line, /--repo github\.com\/o\/r/);
 			assert.equal(readFileSync(join(dir, "body"), "utf8"), "the body");
 			assert.equal(existsSync(readFileSync(join(dir, "path"), "utf8").trim()), false);
+		});
+	});
+
+	test("#327 blockIssue: reads the blocker's id, then adds it as a blocker of the issue; another host gets --hostname", async () => {
+		await withGh('case "$*" in *"--jq .id"*) echo 4242;; esac', async (calls, dir) => {
+			await new GitActions().blockIssue(dir, "https://github.com/o/r/issues/12", 7);
+			await new GitActions().blockIssue(dir, "https://ghe.example.com/team/app/issues/3", 9);
+			assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [
+				"api repos/o/r/issues/7 --jq .id",
+				"api --method POST repos/o/r/issues/12/dependencies/blocked_by -F issue_id=4242",
+				"api --hostname ghe.example.com repos/team/app/issues/9 --jq .id",
+				"api --hostname ghe.example.com --method POST repos/team/app/issues/3/dependencies/blocked_by -F issue_id=4242",
+			]);
+		});
+	});
+
+	test("#327 blockIssue: a URL that is no issue of a repo, or a gh failure, rejects", async () => {
+		await withGh('echo "Not Found" >&2; exit 1', async (calls, dir) => {
+			await assert.rejects(new GitActions().blockIssue(dir, "https://github.com/o/r/issues/12", 7), /Not Found/);
+			await assert.rejects(new GitActions().blockIssue(dir, "https://github.com/o/r/pull/12", 7), /not an issue URL/);
+			assert.equal(readFileSync(calls, "utf8").trim().split("\n").length, 1, "the bad URL made no gh call");
 		});
 	});
 
