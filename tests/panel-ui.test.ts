@@ -924,8 +924,8 @@ describe("panel board cards", () => {
 	test("Settings says next to its skip switches that Board jobs still ask; the handbook says where the one-job switch is (#123)", () => {
 		const settings = ui("settings.js");
 		assert.match(settings, /<p class="note" id="s-skip-board">\$\{scope \? `\$\{FOR_ALL_FOLDERS\} ` : ""\}For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both\. In list mode too, these two decide the plan and the push\.<\/p>/);
-		assert.match(settings, /switchRow\("s-skip-plan", [^\n]*also: " s-skip-board", disabled: !!scope \}\)/);
-		assert.match(settings, /switchRow\("s-skip-push", [^\n]*also: " s-skip-board", disabled: !!scope \}\)/);
+		assert.match(settings, /switchRow\("s-skip-plan", [^\n]*also: " s-skip-board", disabled: !!scope \|\| !!settings\.headless \}\)/);
+		assert.match(settings, /switchRow\("s-skip-push", [^\n]*also: " s-skip-board", disabled: !!scope \|\| !!settings\.headless \}\)/);
 		assert.match(settings, /aria-describedby="\$\{id\}-off \$\{id\}-on\$\{also\}"/);
 		const panel = readFileSync(new URL("../docs/handbook/panel.md", import.meta.url), "utf8");
 		assert.match(panel, /Board jobs, Auto-pick, Fix checks, Fix review and Fix conflicts still ask[^\n]*Check for duplicates first[^\n]*asks as well[^\n]*Start job[^\n]*sheet/);
@@ -1268,7 +1268,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 	test("the stop list in one line: one phrase for each row crew checks; the handbook has every file", () => {
 		assert.equal(STOP_LIST.length, localStops([]).length, "one phrase per row");
 		const note = stopListNote();
-		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets; in list mode \(Who is asked, below\) only for the ones you tick\. Nothing else stops it\. <a href="\/docs#configuration\/the-stop-list"/);
+		assert.match(note, /^<p class="note" id="s-stop-list">Crew still stops for Tier 2 files, crew and tool config, unplanned deletions and secrets, unless you turn its switch off under More places where crew asks you \(below\); in list mode \(Who is asked, below\) only for the ones you tick\. <a href="\/docs#configuration\/the-stop-list"/);
 		assert.doesNotMatch(note, /lines changed|lines removed|binary/, "a big change alone never stops a local job");
 		const config = readFileSync(new URL("../docs/handbook/configuration.md", import.meta.url), "utf8");
 		for (const words of ["Tier 2", ".env", "secret", "deleted", "risk-map.yml", "changes how crew or your tools run", ".crew.json", "git hooks", "AGENTS.md", "hook managers", ".vscode/tasks.json", ".devcontainer", ".envrc", ".agents"]) assert.ok(config.includes(words), words);
@@ -1318,6 +1318,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v47/);
+		assert.match(sw, /crew-panel-v48/);
 	});
 });

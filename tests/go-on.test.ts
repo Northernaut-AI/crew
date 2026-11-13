@@ -103,7 +103,7 @@ describe("waits go on when their row is off (ADR 0036)", () => {
 
 	test("which row a wait is for; a CI job or a revert never goes on by itself", () => {
 		const base = { id: "j", task: "t", repo: "/r", branch: "b", round: 1, steps: [], costTotal: 0, costCap: 5, createdAt: "", updatedAt: "" };
-		assert.equal(stopCause({ ...base, status: "needs_human", pendingCommands: [{ role: "worker", command: "x", reason: "r" }] } as Job), "refusedCommands");
+		assert.equal(stopCause({ ...base, status: "needs_human", pendingCommands: [{ role: "worker", round: 1, command: "x", reason: "r" }] } as Job), "refusedCommands");
 		assert.equal(stopCause({ ...base, status: "needs_human" } as Job), "other");
 		assert.equal(stopCause({ ...base, status: "awaiting_push_approval" } as Job), undefined, "you asked for this push");
 		const h = homeWith({ askFor: { other: false } });
