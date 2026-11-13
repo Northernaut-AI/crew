@@ -170,7 +170,9 @@ Skip mode (ADR 0034): a job that skips both approvals asks no person about a com
 | --- | --- |
 | `asksNoOne` | Both approvals are skipped, and the job is no CI or list mode job. |
 | `skipModeGoOn` | After the judge: the step's pending commands are denied with no one asked and logged; a worker round with a commit goes to the review, one with none gets `workerAgain`; a reviewer's verdict stands. |
-| `skipModeNote` | The stop note of a worker round after skip mode denied its commands: the no-commit reason and the refused commands, not a question. |
+| `crewDenied` | The commands skip mode denied with no one asked that still stand for the job; one no grant could allow is left out (ADR 0035). |
+| `allowCrewDenied` | A yes that sends the worker again (ADR 0035): the commands of `crewDenied` become the next worker round's grant, are no longer denied, and are no precedent. |
+| `skipModeNote` | The stop note of a worker round after skip mode denied commands: the no-commit reason, the refused commands that still stand, and what a yes does (it allows them for one more worker round), not a question. |
 
 ## src/flow.ts
 

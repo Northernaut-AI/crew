@@ -46,8 +46,30 @@ describe("skip mode asks no one about a command (ADR 0034)", () => {
 		const stopped = await m.run();
 		assert.equal(stopped.status, "needs_human");
 		assert.equal(stopped.pendingCommands, undefined);
-		assert.match(stopped.note ?? "", /crew refused `npm i` with no one asked, because both approvals are skipped: approve for one more worker round, or reject/);
+		assert.match(stopped.note ?? "", /crew refused `npm ci`, `npm i` with no one asked, because both approvals are skipped: approve to allow them for one more worker round, or reject/);
 		assert.equal(m.workers().length, 2);
+	});
+
+	test("a yes at that stop allows what crew refused, for the next worker round only (a job that needs a deletion no one may run)", async () => {
+		const m = makeJob({ rounds: [{ asks: [JEV("rm scratch.mjs")] }, { asks: [JEV("rm scratch.mjs")] }, { edit: true }, { text: "later round" }], settings: { autoAnswer: true }, start: { skipPlanApproval: true, skipPushApproval: true } });
+		const stopped = await m.run();
+		assert.equal(stopped.status, "needs_human");
+		assert.deepEqual(stopped.deniedCommands, ["rm scratch.mjs"]);
+		const after = await m.crew.approve(stopped.id);
+		assert.deepEqual(m.workers()[2].grantedCommands, ["rm scratch.mjs"], "the next worker round may run it");
+		assert.equal(m.workers()[2].prompt.includes("A person allowed these exact commands"), true, "and its prompt says so, not that it is denied");
+		assert.deepEqual(after.deniedCommands, [], "no longer denied");
+		assert.equal(after.answers?.find((a) => a.cause === "deny")?.result, "failed", "that answer did not hold");
+		assert.deepEqual(m.store.load(stopped.id).precedents?.granted ?? [], [], "your yes at a stop that names no question is no precedent for later jobs");
+		assert.equal(m.workers().length, 3);
+	});
+
+	test("a yes at a stop with no crew deny changes no grant", async () => {
+		const m = makeJob({ rounds: [{ text: "nothing to do" }, { text: "nothing to do" }, { edit: true }], settings: { autoAnswer: true }, start: { skipPlanApproval: true, skipPushApproval: true } });
+		const stopped = await m.run();
+		assert.equal(stopped.status, "needs_human");
+		await m.crew.approve(stopped.id);
+		assert.equal(m.workers()[2].grantedCommands, undefined);
 	});
 
 	test("one approval asked: a command still comes to you", async () => {

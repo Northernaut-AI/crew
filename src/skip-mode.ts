@@ -32,10 +32,34 @@ export async function skipModeGoOn(actions: Actions, home: string, job: Job, ste
 	return advanced ? toReview(job, step, head, save) : workerAgain(actions, home, job, step, held, head, advanced, save);
 }
 
-/** The note of a worker round that stops after skip mode denied its commands: why it stopped, not a question no one is asked. */
+/** The commands skip mode denied (no one asked) that still stand for the job. A command no grant could allow is left out: a yes would change nothing for it. */
+export function crewDenied(job: Job): string[] {
+	if (!asksNoOne(job)) return [];
+	const never = new Set(job.steps.flatMap((s) => (s.ungrantable ?? []).map((u) => u.command)));
+	return [...new Set((job.answers ?? []).flatMap((a) => (a.cause === "deny" && a.command !== undefined && job.deniedCommands?.includes(a.command) && !never.has(a.command) ? [a.command] : [])))];
+}
+
+/**
+ * A yes that sends the worker again (ADR 0035): what skip mode denied is allowed for that round only, as a grant of a parked job is, and
+ * is no longer denied. Without it the next round is told not to run those commands, and a [must] item that needs one stops the job
+ * again and again on an approve that changes nothing. It is no precedent for later jobs: the person saw the note, not the command's park.
+ */
+export function allowCrewDenied(job: Job): void {
+	const commands = crewDenied(job);
+	if (!commands.length) return;
+	job.deniedCommands = job.deniedCommands!.filter((c) => !commands.includes(c));
+	job.grants = { role: "worker", round: job.round + 1, commands };
+	for (const a of job.answers ?? []) {
+		if (a.cause !== "deny" || a.command === undefined || !commands.includes(a.command)) continue;
+		a.result = "failed";
+		a.text += "; allowed by your approve";
+	}
+}
+
+/** The note of a worker round that stops after skip mode denied its commands: why it stopped, and what a yes does. */
 export function skipModeNote(job: Job, step: Step, held: string): string {
-	const denied = step.skipDenied ?? [];
-	if (job.pendingCommands?.length || !denied.length) return held;
+	const denied = crewDenied(job);
+	if (job.pendingCommands?.length || !denied.length || mergeRoundMessage(job)) return held;
 	const few = denied.slice(0, 3).map((c) => `\`${shownCommand(c).slice(0, 80)}\``).join(", ");
-	return `${noCommitsNote(job, step)}; crew refused ${few}${denied.length > 3 ? ", ..." : ""} with no one asked, because both approvals are skipped: approve for one more worker round, or reject`;
+	return `${noCommitsNote(job, step)}; crew refused ${few}${denied.length > 3 ? ", ..." : ""} with no one asked, because both approvals are skipped: approve to allow ${denied.length === 1 ? "it" : "them"} for one more worker round, or reject`;
 }
