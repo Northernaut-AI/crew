@@ -153,6 +153,9 @@ export function needsPerson(job: Job, files: FileChange[], home: string, plan = 
 	return listStopNote(files, jobTier2Sources(job, home), rows, "stop list");
 }
 
+/** A list run pause that crew may skip with no person (the listRun row off, ADR 0036): never the spending cap or repeated errors, which would skip every issue. */
+export const listPauseGoesOn = (home: string, note = ""): boolean => !/spend is under the cap|errors in a row/.test(note) && !asks(readSettings(home), "listRun");
+
 /**
  * The paths a plan names in its table (the Files column, as `plannedTier2` reads it). A path is deleted only when the planner wrote
  * `(deleted)` after it (#139): words in the Step cell ("delete", "remove", "keep deleteX unchanged") are prose, not what the step does.

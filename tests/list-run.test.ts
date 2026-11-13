@@ -12,7 +12,7 @@ import { parkNote } from "../src/flow-asks.ts";
 import { dismissList, listRuns, listsDir, loadList, saveList } from "../src/list-state.ts";
 import { plannedTier2 } from "../src/ci-checks.ts";
 import { plannerPrompt } from "../src/prompts.ts";
-import { LIST_STOPS, listMergeJobStop, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
+import { LIST_STOPS, listMergeJobStop, listPauseGoesOn, listStopNote, MAX_REMOVED_LINES, planChanges, PUSH_GUARD_GLOBS } from "../src/list-stops.ts";
 import type { GhExec } from "../src/pr.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
@@ -313,6 +313,16 @@ describe("list run: one PR at a time (#96)", () => {
 		const again = await driveList(h.deps, run.id);
 		assert.equal(h.starts.length, 1 + 2 * MAX_LIST_FIXES, "a person resumed: two more");
 		assert.equal(again.status, "paused");
+	});
+
+	test("the listRun row off (ADR 0036): a pause skips its issue with no person and the run goes on", async () => {
+		const h = harness({ issues: [issue(1), issue(2)], pr: () => ({ checks: "failing" }), fixFails: true });
+		writeFileSync(join(h.deps.home, "settings.json"), JSON.stringify({ askFor: { listRun: false } }));
+		const run = await h.run([1, 2]);
+		assert.equal(run.status, "done", run.note ?? "");
+		assert.deepEqual(run.issues.map((e) => e.outcome), ["skipped", "skipped"]);
+		assert.match(run.issues[0].note ?? "", /skipped with no person \(listRun is off in the list of stops\): .*failing checks after/);
+		assert.equal(listPauseGoesOn(h.deps.home, "#1: the spending cap for all jobs is reached. Resume once the spend is under the cap"), false, "the spending cap still pauses the run");
 	});
 
 	test(`caps: ${LIST_MAX_WAIT_MS / 3_600_000} hours of waiting on one PR, polling every ${LIST_POLL_MS / 60_000} minutes, then a pause`, async () => {
