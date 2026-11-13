@@ -345,8 +345,9 @@ describe("list mode in a running job", () => {
 		];
 		for (const [why, round] of hard)
 			for (const askOnly of [[], ["printenv", "git push *", "crew *"]]) {
-				const base = makeJob({ rounds: [round], settings: { autoAnswer: false } });
-				const list = makeJob({ rounds: [round], ...mode(askOnly, { autoAnswer: false }) });
+				// The push is asked in both: with both approvals skipped and no list, skip mode would deny what a person is asked here (ADR 0034).
+				const base = makeJob({ rounds: [round], settings: { autoAnswer: false }, start: { skipPlanApproval: true } });
+				const list = makeJob({ rounds: [round], settings: mode(askOnly, { autoAnswer: false }).settings, start: { approvals: "list", skipPlanApproval: true } });
 				const [a, b] = [await base.run(), await list.run()];
 				assert.equal(b.status, a.status, `${why} with askOnly ${JSON.stringify(askOnly)}: ${b.note}`);
 				assert.deepEqual(b.pendingCommands?.map((p) => p.command), a.pendingCommands?.map((p) => p.command), why);

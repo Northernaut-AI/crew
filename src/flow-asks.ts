@@ -8,6 +8,7 @@ import { recordDecisions } from "./decisions.ts";
 import { personAnswered } from "./flow-auto.ts";
 import { refuseUnlisted } from "./list-mode.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
+import { freedPaths } from "./tier2-lift.ts";
 import { personEvent } from "./job-events.ts";
 import { withJobLock } from "./job-lock.ts";
 import { fromOthersIssue, type Store } from "./store.ts";
@@ -138,11 +139,14 @@ export function checkAsks(job: Job, asks: string | undefined): void {
 /**
  * An approve of a Tier 2 stop with no change since the blocked round began (#293): the gate would refuse the next worker round
  * the same way, so no round starts and the job stays stopped. A person's edit or commit moves the branch head, and a hand edit in
- * the tree is committed by `commitHandEdits` before this runs.
+ * the tree is committed by `commitHandEdits` before this runs. Paths this approve freed for the job (`liftTier2`, ADR 0034) are no
+ * longer refused, so they hold nothing back.
  */
-async function tier2Unchanged(actions: Actions, job: Job): Promise<string | undefined> {
+async function tier2Unchanged(actions: Actions, job: Job, home?: string): Promise<string | undefined> {
 	const last = job.steps.findLast((s) => s.role === "worker");
-	const paths = last?.tier2Blocked ?? [];
+	const refused = last?.tier2Blocked ?? [];
+	const free = home ? freedPaths(refused, job, home) : [];
+	const paths = refused.filter((p) => !free.includes(p));
 	if (!last?.headBefore || !paths.length || (await actions.head(job.repo)).sha !== last.headBefore) return undefined;
 	return `the permission gate refused the worker's change to Tier 2 file${paths.length === 1 ? "" : "s"} (${paths.slice(0, 5).join(", ")}) and the branch has not changed since, so crew starts no new worker round, which would be refused the same way: make those changes in ${job.repo}, then approve; or reject`;
 }
@@ -154,7 +158,7 @@ async function tier2Unchanged(actions: Actions, job: Job): Promise<string | unde
 export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string, home?: string, once = false): Promise<"working" | "reviewing" | undefined> {
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
 	await commitHandEdits(actions, job); // first: a person may have concluded the merge, which the next line looks for
-	const stuck = await tier2Unchanged(actions, job); // a hand edit is a commit by now
+	const stuck = await tier2Unchanged(actions, job, home); // a hand edit is a commit by now
 	if (stuck) {
 		job.note = stuck;
 		save();

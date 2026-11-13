@@ -2,8 +2,8 @@ import { spendShort, spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
-import { ownGlobs, pathRow, riskMapSection } from "/riskmap.js";
-import { riskPathsToSave } from "/riskmap-edit.js";
+import { tier2PathsChange, tier2Section } from "/riskmap.js";
+import "/riskmap-edit.js";
 import { approvalsWarning, askSection, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
 import "/house-rules-edit.js";
@@ -13,12 +13,6 @@ import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet,
 
 const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
 
-/** The `tier2` setting: value, label, what the job does, in one line (#136, ADR 0010). What the Board does is in the handbook. Fixed text. */
-const TIER2_OPTIONS = [
-	["ask", "Ask me (default)", "Stops after the plan, even when Skip plan approval is on. Approve only if a person makes the change."],
-	["proposal", "Proposal only", "The job ends with the plan. No code is written and nothing is pushed."],
-	["skip", "Skip on Auto-pick", "As Ask me, and Auto-pick leaves risk:tier2 issues alone."],
-];
 /** The `engine` setting (#195, ADR 0021): value and label. What runs on each is in the handbook (configuration.md#claude-code-engine). */
 export const ENGINE_OPTIONS = [["pi", "northernaut-pi (Pi, default)"], ["claude", "Claude Code"]];
 export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
@@ -47,25 +41,22 @@ const switchRow = (id, label, off, onText, checked, { warn = false, initial = fa
  */
 export async function settingsScreen() {
 	view.dataset.sec = sectionOf(state.section); // before the fetch: the old page, if it is this one, shows the section at once
-	const riskScope = state.riskScope ?? "";
 	const scope = state.settingsScope ?? "";
 	// A change you did not save yet outlives a refresh and a move between sections (I2): the page on screen stays as it is.
 	const shown = state.settingsShown;
-	if (shown?.key === `${scope}\n${riskScope}` && !shown.stale && unsavedSections().size) return shown.html;
-	// A redraw that needs fresh data (a Save paths, a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
-	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key.split("\n")[0] !== scope, shown.key.split("\n")[1] !== riskScope);
-	const query = new URLSearchParams({ ...(riskScope ? { repo: riskScope } : {}), ...(scope ? { models: scope } : {}) }).toString();
+	if (shown?.key === scope && !shown.stale && unsavedSections().size) return shown.html;
+	// A redraw that needs fresh data (a Remove, another folder) keeps what you typed elsewhere (#238): `restoreUnsaved` puts it back.
+	if (shown && view.querySelector(".settings")) carryUnsaved(shown.key !== scope);
+	const query = new URLSearchParams(scope ? { repo: scope, models: scope } : {}).toString(); // one scope for the whole page, Tier 2 files too (ADR 0034)
 	const [{ settings, defaults, spend, modelChoices, modelsError, riskMap, rules, modelsEntry, gateProven, proofEngine, gateProofs }, { precedents }, houseRules] = await Promise.all([api(`/api/settings${query ? `?${query}` : ""}`), api("/api/decisions"), api(`/api/house-rules${scope ? `?repo=${encodeURIComponent(scope)}` : ""}`)]);
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
-	if (riskScope) state.riskLastFolder = riskScope; // so This folder after All folders goes back to it, not to the picker
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
-	const riskFolders = [...new Set([...folders, ...(riskScope ? [riskScope] : []), ...(state.riskLastFolder ? [state.riskLastFolder] : [])])];
 	const values = scopeValues(settings, scope, modelsEntry);
 	const skips = settingsSkips(settings, gateProven);
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
-	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), tier2Label: TIER2_OPTIONS.find(([v]) => v === (settings.tier2 ?? "ask"))[1].replace(/ \(.*/, ""), ownPaths: ownGlobs(settings, riskScope, riskMap.own).length, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), listMode: rules.approvals === "list", rulesLine: `${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"} · repo scripts ${settings.repoScriptCommands !== false ? "on" : "off"}` }), scope && folderName(scope));
+	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), skipTier2: !!settings.skipTier2, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), listMode: rules.approvals === "list", rulesLine: `${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"} · repo scripts ${settings.repoScriptCommands !== false ? "on" : "off"}` }), scope && folderName(scope));
 	const html = `<div class="settings-page">${sectionNav(sectionOf(state.section))}<div class="settings">${home}${sectionHeads()}
 		${part("approvals", `<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
@@ -84,7 +75,7 @@ export async function settingsScreen() {
 		${stopListNote()}`)}
 		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
-		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}`)}
+		${part("approvals", `${autoMergeSection(settings, scope, modelsEntry)}${askSection(rules, scope)}${tier2Section(settings, riskMap, scope)}`)}
 		${part("answers", layersSection(settings, scope, modelsEntry, rules.approvals === "list"))}
 		${part("issues", `<div class="group">
 			${switchRow("s-issues", "File issues automatically", "Crew lists what its steps found. You file them.", "When a job stops, crew files what its steps found, with your login.", settings.fileIssues !== false)}
@@ -97,63 +88,48 @@ export async function settingsScreen() {
 		${modelChoicesList(modelChoices)}
 		<p class="muted learn-row">How crew picks a model, and fallbacks: ${learnMore("configuration/which-model-a-step-uses", "how crew picks a model")}</p>`)}
 		${part("spend", spendSection(settings, spend))}
-		${part("tier2", `<div class="group">
-			<div class="setting col"><label for="s-tier2">When a plan touches Tier 2</label>
-				<p id="s-tier2-help">Tier 2: risky files such as secrets, dependencies, auth and payments.</p>
-				<select id="s-tier2" class="field" aria-describedby="s-tier2-help s-tier2-options">${TIER2_OPTIONS.map(([v, t]) => `<option value="${v}" ${(settings.tier2 ?? "ask") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
-				<dl class="options" id="s-tier2-options">${TIER2_OPTIONS.map(([, t, job]) => `<dt>${t}</dt><dd>${job}</dd>`).join("")}</dl>
-				<p class="learn-row">What the Board does: ${learnMore("configuration/when-a-plan-touches-tier-2", "the Tier 2 choices on the Board")}</p></div>
-		</div>`)}
-		${part("approvals answers issues models spend tier2 rules", `<p id="s-error" class="bad-text" role="alert"></p>
+		${part("approvals answers issues models spend rules", `<p id="s-error" class="bad-text" role="alert"></p>
 		<div class="row save-row"><button class="btn primary" data-save-settings>Save changes</button><p id="s-also" class="muted" aria-live="polite" hidden></p></div>`)}
 		${part("house-rules", houseRulesSection(houseRules, scope))}
 		${part("earlier", precedentsSection(precedents))}
-		${part("tier2", riskMapSection(settings, riskMap, riskScope, riskFolders))}
 		${part("rules", `<h3>Commands</h3>
 		<div class="group">
 			${switchRow("s-scripts", "Allow the repo's own scripts", `Only product-pack.yml commands and the test command skip the check.${scope ? ` ${FOR_ALL_FOLDERS}` : ""}`, `Some build, lint and test scripts of package.json skip the check too.${scope ? ` ${FOR_ALL_FOLDERS}` : ""}`, settings.repoScriptCommands !== false, { disabled: !!scope })}
 		</div>${rulesSection(rules, scope)}`)}
 	</div></div>`;
-	state.settingsShown = { key: `${scope}\n${riskScope}`, html };
+	state.settingsShown = { key: scope, html };
 	return html;
 }
 
 /** A control's value differs from the one the page was drawn with (`defaultValue`, `defaultChecked`, the `selected` option). */
 const changed = (el) => (el.type === "checkbox" ? el.checked !== el.defaultChecked : el.tagName === "SELECT" ? el.selectedIndex !== Math.max(0, [...el.options].findIndex((o) => o.defaultSelected)) : el.value !== el.defaultValue);
 
-/** The Save changes fields you changed and did not save. The scope menu and the Tier 2 paths (own save) are not among them. */
-const changedFields = () => [...view.querySelectorAll(".settings [data-part] :is(input, select, textarea)")].filter((el) => el.id && el.id !== "s-scope" && !el.id.startsWith("rm-") && el.name !== "rm-scope-kind" && changed(el));
+/** The Save changes fields you changed and did not save. The scope menu is not among them. */
+const changedFields = () => [...view.querySelectorAll(".settings [data-part] :is(input, select, textarea)")].filter((el) => el.id && el.id !== "s-scope" && changed(el));
 const sectionIdOf = (el) => el.closest("[data-part]").dataset.part.split(" ")[0];
 
-const pathRows = () => [...view.querySelectorAll("[data-rm-path]")].map((r) => r.value);
-/** The Tier 2 paths are not the ones the page was drawn with (`data-initial`), or one is typed in the add box and not added (#264). Save paths saves them. */
-const pathsChanged = () => !!$("#rm-rows") && (JSON.stringify(pathRows()) !== $("#rm-rows").dataset.initial || !!$("#rm-add").value);
-
 /** The sections whose fields you changed and did not save. */
-export const unsavedSections = () => new Set([...changedFields().map(sectionIdOf), ...(pathsChanged() ? ["tier2"] : [])]);
+export const unsavedSections = () => new Set(changedFields().map(sectionIdOf));
 
 let carried = null;
 let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
-const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && el.id !== "s-scripts") || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns"].includes(el.id) || !!el.dataset.askName;
+const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && el.id !== "s-scripts") || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns", "s-tier2-paths"].includes(el.id) || !!el.dataset.askName;
 
-const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands", "s-command-rows": "Block or ask for a command", "s-outside-rows": "Places outside the project", "s-gate-list": "Judge a compound command part by part" };
+const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands", "s-command-rows": "Block or ask for a command", "s-outside-rows": "Places outside the project", "s-gate-list": "Judge a compound command part by part", "s-tier2-paths": "Your Tier 2 files and folders", "s-tier2-except": "Exceptions to Skip Tier 2 rules" };
 /** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
 const valueName = (el) => {
 	const row = /^s-([a-z]+?)(fb)?-(model|level)$/.exec(el.id);
 	return FIELD_NAME[el.id] ?? (row ? `${row[1]} ${row[2] ? "fallback " : ""}${row[3] === "level" ? "reasoning" : "model"}` : el.id);
 };
 
-/** The unsaved values a redraw keeps: the fields, and the Tier 2 paths. The folder you leave (`drop`) keeps no model, engine or switch; the one you leave for the paths, no path. */
-const snapshot = (drop) => ({
-	fields: changedFields().filter((el) => !(drop.folder && perFolder(el))).map((el) => [el.id, el.type === "checkbox" ? el.checked : el.value]),
-	paths: !drop.risk && pathsChanged() ? { rows: pathRows(), add: $("#rm-add").value } : null,
-});
+/** The unsaved values a redraw keeps. The folder you leave (`drop`) keeps no model, engine, switch or Tier 2 file of its own. */
+const snapshot = (drop) => ({ fields: changedFields().filter((el) => !(drop.folder && perFolder(el))).map((el) => [el.id, el.type === "checkbox" ? el.checked : el.value]) });
 
 /** Before a redraw: remember the unsaved values. Those of the folder you leave do not go to the next one, and the toast names them (#238, #264). */
-function carryUnsaved(folderChanged, riskChanged) {
-	const dropped = [...(folderChanged ? changedFields().filter(perFolder).map(valueName) : []), ...(riskChanged && pathsChanged() ? ["Tier 2 paths"] : [])];
-	carrying = { folder: folderChanged, risk: riskChanged };
+function carryUnsaved(folderChanged) {
+	const dropped = folderChanged ? changedFields().filter(perFolder).map(valueName) : [];
+	carrying = { folder: folderChanged };
 	carried = snapshot(carrying);
 	if (dropped.length) notify(`These unsaved values were for the folder you left, so they were not carried over: ${[...new Set(dropped)].join(", ")}.`);
 }
@@ -162,15 +138,6 @@ function carryUnsaved(folderChanged, riskChanged) {
 export function recaptureUnsaved() {
 	if (carrying && state.tab === "settings") carried = snapshot(carrying);
 	carrying = null;
-}
-
-/** The Tier 2 path rows as they were, not the ones the page was drawn with. */
-function restorePaths({ rows, add }) {
-	const list = $("#rm-rows");
-	list.innerHTML = rows.map(pathRow).join("");
-	$("#rm-none")?.remove();
-	if (!rows.length) list.insertAdjacentHTML("afterend", `<p class="muted" id="rm-none">None yet.</p>`);
-	$("#rm-add").value = add;
 }
 
 /** After the redraw: put the remembered values back, so the page still has them as unsaved. */
@@ -185,7 +152,6 @@ export function restoreUnsaved() {
 		else el.value = value;
 		if (id === "s-engine") engineSwitched("s"); // the skips follow the engine; the switches you set come after it in the list
 	}
-	if (list.paths) restorePaths(list.paths);
 	showUnsaved();
 }
 
@@ -196,7 +162,7 @@ function showUnsaved() {
 	for (const a of state.tab === "settings" ? view.querySelectorAll(".set-nav a") : []) a.dataset.sec === view.dataset.sec ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); // a section change that redraws nothing
 	const also = $("#s-also");
 	if (!also) return;
-	const others = SECTIONS.filter((x) => found.has(x.id) && x.id !== view.dataset.sec && x.id !== "tier2"); // Save changes does not save the paths: Save paths does
+	const others = SECTIONS.filter((x) => found.has(x.id) && x.id !== view.dataset.sec);
 	also.hidden = !others.length;
 	also.innerHTML = others.length ? `Also saves: ${others.map((x) => `<a href="#settings/${x.id}">${esc(x.title)}</a>`).join(", ")}` : "";
 }
@@ -241,29 +207,12 @@ export async function leaveChoice(choice) {
 	const target = leaveTo;
 	if (target === null) return; // a second tap while the first save runs: the first one moves on (a stuck `leaving` would skip the next ask)
 	leaveTo = null;
-	if (choice === "save" && !(await saveBoth())) return closeSheet();
+	if (choice === "save" && !(await saveSettingsForm())) return closeSheet();
 	closeSheet();
 	leaving = true;
 	// The move (or Back) left one extra Settings entry in the history: it becomes the target, so Back is one press (#264).
 	history.replaceState(null, "", target || location.pathname + location.search);
 	dispatchEvent(new HashChangeEvent("hashchange"));
-}
-
-/** The sheet's Save: Save changes when a field changed, and the Tier 2 paths when they did, as the sheet named both (#264). A refused path stays on its section. */
-async function saveBoth() {
-	if (changedFields().length && !(await saveSettingsForm())) return false;
-	try {
-		if (!pathsChanged() || (await saveRiskMapForm())) return true;
-	} catch (e) {
-		carried = null; // no redraw follows a thrown save: the rows it carried would come back over newer ones (#286)
-		throw e;
-	}
-	// Show the refused paths on their section, in the entry the leave prompt held, not a new one; the redraw puts the carried rows back (#286).
-	const why = $("#rm-error")?.textContent; // the redraw empties the message under Save paths: the toast keeps the reason on screen
-	if (why) notify(why, true);
-	history.replaceState(null, "", "#settings/tier2");
-	dispatchEvent(new HashChangeEvent("hashchange"));
-	return false;
 }
 
 // A reload or a closed tab loses what you did not save: the browser asks first (#264).
@@ -287,27 +236,6 @@ function failOn(message, field) {
 	return false;
 }
 
-/** The button sends the Tier 2 paths of the scope on screen, and nothing else: the models above keep what they have. A row crew refuses stops it, with the reason on the row. */
-export async function saveRiskMapForm() {
-	const error = $("#rm-error");
-	error.textContent = "";
-	try {
-		const { paths, problem } = await riskPathsToSave();
-		if (problem) {
-			error.textContent = problem;
-			return false;
-		}
-		await api("/api/settings", { tier2Paths: paths, ...(state.riskScope ? { repo: state.riskScope } : {}) });
-		notify("Paths saved.");
-		redrawKeepingChanges(); // the page is drawn again from the server
-		return true;
-	} catch (e) {
-		if (e.auth) throw e;
-		error.textContent = e.message;
-		return false;
-	}
-}
-
 /** The button sends the flags and the models of the folder on screen, as one save. */
 export async function saveSettingsForm() {
 	const error = $("#s-error");
@@ -320,10 +248,9 @@ export async function saveSettingsForm() {
 	if (spend.error) return failOn(spend.error, "#s-spend-cap");
 	if (summary.error) return failOn(summary.error, "#s-summary");
 	try {
-		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
 		state.settingsShown = null;
-		if (pathsChanged()) carried = { fields: [], paths: { rows: pathRows(), add: $("#rm-add").value } }; // the page is drawn from what was saved, but Save changes does not save the paths (#264)
 		return true;
 	} catch (e) {
 		if (e.auth) throw e;
@@ -380,6 +307,12 @@ const rulesChange = () => rulesUpdate({
 });
 document.addEventListener("change", (ev) => ev.target.id === "s-approvals" && ($("#s-approvals-warn").hidden = approvalsWarning(ev.target.value).hidden));
 document.addEventListener("change", (ev) => ev.target.id === "s-issues" && ($("#s-ideas").disabled = !ev.target.checked)); // ideas are filed only with issues on (`resolveRunOptions`, #322)
+
+/** Tier 2 files (ADR 0034): Skip Tier 2 rules, its exceptions and your files and folders, each only when it changed. The switch and the exceptions are for all folders. */
+const tier2Change = () => ({
+	...(state.settingsScope ? {} : { ...changedSwitch("s-skip-tier2", "skipTier2"), ...tier2PathsChange($("#s-tier2-except").value, JSON.parse($("#s-tier2-except").dataset.initial), "skipTier2Except") }),
+	...tier2PathsChange($("#s-tier2-paths").value, JSON.parse($("#s-tier2-paths").dataset.initial)),
+});
 
 /** The Merge my PRs switch, only when it changed (#116): as autoAnswerChange. */
 /** The engine only when the person changed it, as the skips and Merge my PRs: a save of other settings never writes it (ADR 0024). */

@@ -851,6 +851,45 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		assert.equal(stopsOf(use("s1", "Bash", {}) + res("s1", "x", false) + use("s2", "Bash", {}) + res("s2", "y", false)).stops.length, 1, "one stop only");
 	});
 
+	test("an Edit whose old_string is not found counts as never ran when crew's gate would allow a Read of the same file; nothing else changes (#320)", () => {
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const use = (id: string, name: string, input: object) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+		const res = (id: string, content: unknown) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: true }] } });
+		const wrap = (m: string) => `<tool_use_error>${m}</tool_use_error>`;
+		const notFound = wrap("String to replace not found in file.\nString: x");
+		const input = { file_path: "/p/a.ts", old_string: "x", new_string: "y" };
+		const run = (stream: string, allows?: (tool: string, input: unknown) => boolean) => {
+			const c = new ClaudeJsonCollector({ allows });
+			const stops: string[] = [];
+			c.onStop = (why) => stops.push(why);
+			c.push(stream);
+			return { c, stops };
+		};
+		const seen: unknown[] = [];
+		const readOnly = (tool: string, i: unknown) => (seen.push([tool, i]), tool === "Read");
+		const ok = run(use("e1", "Edit", input) + res("e1", notFound), readOnly);
+		assert.deepEqual(ok.stops, [], "Edit refused, Read allowed: the call never ran (a Tier 2 file)");
+		assert.equal(ok.c.toolUses.size, 0);
+		assert.deepEqual(seen, [["Edit", input], ["Read", { file_path: "/p/a.ts" }]], "the Read check gets the file path only");
+		const stops = (stream: string, allows?: (tool: string, input: unknown) => boolean) => assert.match(run(stream, allows).stops[0] ?? "", /did not answer tool call/);
+		stops(use("e2", "Edit", input) + res("e2", notFound), () => false);
+		stops(use("e3", "Edit", input) + res("e3", notFound));
+		stops(use("e4", "Edit", input) + res("e4", notFound), (tool) => {
+			if (tool === "Read") throw new Error("rules broke");
+			return false;
+		});
+		stops(use("e5", "Edit", { old_string: "x" }) + res("e5", notFound), readOnly);
+		stops(use("e6", "Edit", { file_path: 7 }) + res("e6", notFound), readOnly);
+		for (const tool of ["Write", "NotebookEdit"]) stops(use("w", tool, input) + res("w", notFound), readOnly);
+		stops(use("r", "Read", input) + res("r", notFound), () => false);
+		stops(use("e7", "Edit", input) + res("e7", wrap("File has not been read yet. Read it first before writing to it.")), readOnly);
+		stops(use("e8", "Edit", input) + res("e8", wrap("Found 2 matches of the string to replace, but replace_all is false.")), readOnly);
+		stops(use("e9", "Edit", input) + res("e9", wrap("File does not exist.")), readOnly);
+		stops(use("e10", "Edit", input) + res("e10", `output: ${notFound}`), readOnly);
+		stops(use("e11", "Edit", input) + res("e11", wrap("x String to replace not found in file.")), readOnly);
+		stops(use("e12", "Edit", input) + res("e12", wrap("a <tool_use_error> String to replace not found in file.")), readOnly);
+	});
+
 	test("a hook that ran but failed is never a call that never ran, wrapper or not (#287)", () => {
 		const j = (o: object) => `${JSON.stringify(o)}\n`;
 		const use = (id: string) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }] } });
@@ -898,6 +937,26 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: state.file, FAKE_CLAUDE_SKIP: state.id })).runStep(req()), /did not answer tool call toolu_read-state before it ran/);
 		const bash = refused("bash-bad", "Bash", { command: "ls", timeout: "soon" });
 		assert.equal((await engine(fakeEnv({ FAKE_CLAUDE_STREAM: bash.file, FAKE_CLAUDE_SKIP: bash.id })).runStep(req())).toolCalls, 0, "Bash needs no gate re-check");
+	});
+
+	test("the engine: an Edit whose old_string is not found in a Tier 2 project file finishes the step; outside the project or in .env it stops it (#320)", async () => {
+		const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+		const refused = (name: string, input: object) => {
+			const id = `toolu_${name}`;
+			const file = join(s.dir, `${name}.jsonl`);
+			writeFileSync(file, [lines[0],
+				JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Edit", input }] } }),
+				JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "<tool_use_error>String to replace not found in file.\nString: demo</tool_use_error>", is_error: true }] } }),
+				...lines.slice(-2)].join("\n") + "\n");
+			return { id, file };
+		};
+		const tier2 = refused("nf-tier2", { file_path: join(s.project, "README.md"), old_string: "demo", new_string: "x" });
+		const result = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: tier2.file, FAKE_CLAUDE_SKIP: tier2.id })).runStep(req({ tier2Globs: ["README.md"] }));
+		assert.equal(result.toolCalls, 0, "the refused call never ran");
+		const outside = refused("nf-out", { file_path: join(s.dir, "outside.txt"), old_string: "a", new_string: "b" });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: outside.file, FAKE_CLAUDE_SKIP: outside.id })).runStep(req({ tier2Globs: ["README.md"] })), /did not answer tool call toolu_nf-out before it ran/);
+		const dotenv = refused("nf-env", { file_path: join(s.project, ".env"), old_string: "a", new_string: "b" });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: dotenv.file, FAKE_CLAUDE_SKIP: dotenv.id })).runStep(req({ tier2Globs: ["README.md"] })), /did not answer tool call toolu_nf-env before it ran/);
 	});
 
 	/** The order and shapes real 2.1.319 runs printed with --include-hook-events (Windows, phase 1): ids and text made up here. */

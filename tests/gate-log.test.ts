@@ -382,8 +382,9 @@ describe("round 2 minors", () => {
 
 	test("a refusal text that names an Object property has no rule of its own", () => {
 		const step: Step = { ...(job(ID).steps[0]), tier2Blocked: ["constructor"], refusalRules: { "web/x.txt": "tier2" } };
-		assert.doesNotMatch(tier2BlockNote(step) ?? "", /rule: function/);
-		assert.match(tier2BlockNote({ ...step, tier2Blocked: ["web/x.txt"] }) ?? "", /web\/x\.txt \(rule: tier2\)/);
+		const [j, home] = [job(ID, { riskMap: {} }), tempDir("crew-t2note-")];
+		assert.doesNotMatch(tier2BlockNote(step, j, home) ?? "", /rule: function/);
+		assert.match(tier2BlockNote({ ...step, tier2Blocked: ["web/x.txt"] }, j, home) ?? "", /web\/x\.txt \(rule: tier2\)/);
 	});
 });
 

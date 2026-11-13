@@ -23,7 +23,7 @@ const denied = (job: Job) => (job.answers ?? []).filter((x) => x.cause === "deny
 
 describe("deny and continue (#221, ruling 1)", () => {
 	test("job j202611081954g293 replayed: the work is committed, the check is denied, the review runs, no person is called", async () => {
-		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }] });
+		const m = makeJob({ rounds: [{ edit: true, asks: [UNCHECKED(CHECK)] }], start: { autoApprove: true } });
 		const job = await m.run();
 		assert.equal(job.status, "done", job.note ?? "(none)");
 		assert.equal(m.workers().length, 1, "no second worker round");
@@ -189,20 +189,20 @@ describe("deny and continue (#221, ruling 1)", () => {
 describe("the no-commit answer (#221, ruling 2)", () => {
 	test("no new commit, the branch has the job's commits, the worker says done: the review is next, not another worker round", async () => {
 		// Round 1 parks on a check a person approves with --once (CHECK has `$`-free quotes, but Jev rated it); round 2 finds the work done.
-		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { text: "README.md already ends with the line.\nTask: done" }] });
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { text: "README.md already ends with the line.\nTask: done" }] }); // the push is asked: with both approvals skipped, skip mode would deny round 1's command (ADR 0034)
 		let job = await m.run();
 		assert.equal(job.status, "needs_human", job.note ?? "(none)");
 		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
-		assert.equal(job.status, "done", job.note ?? "(none)");
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(m.workers().length, 2, "no third worker round");
 		assert.match(job.answers?.find((x) => x.cause === "done")?.text ?? "", /made no commit in round 2 and said the task is done/);
 	});
 
 	test("the issue's round 3: no new commit, a check refused as unchecked, the worker says done: denied, and the review is next", async () => {
-		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { asks: [UNCHECKED(CHECK2)], text: "Already there.\nTask: done" }] });
+		const m = makeJob({ rounds: [{ edit: true, asks: [{ command: CHECK, reason: "Jev: possibly destructive (40%)", jev: 0.4 }] }, { asks: [UNCHECKED(CHECK2)], text: "Already there.\nTask: done" }] }); // the push is asked, as above
 		let job = await m.run();
 		job = await m.crew.approve(job.id, undefined, undefined, undefined, false, true);
-		assert.equal(job.status, "done", job.note ?? "(none)");
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
 		assert.equal(m.workers().length, 2);
 		assert.deepEqual(denied(job).map((d) => d.command), [CHECK2]);
 		assert.match(denied(job)[0].text, /the worker said the task is done/);

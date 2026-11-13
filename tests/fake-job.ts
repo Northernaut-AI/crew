@@ -82,7 +82,7 @@ export function makeJob(o: { rounds: Round[]; replies?: Record<string, Reply[]>;
 	};
 	const store = new Store(home);
 	const crew = new Crew(store, engine, a as unknown as Actions, () => DEFAULTS, async () => ({ exitCode: 0, output: "" }));
-	const run = async () => crew.start("Add one line at the end of README.md", "/repo", o.start ?? { autoApprove: true });
+	const run = async () => crew.start("Add one line at the end of README.md", "/repo", o.start ?? { skipPlanApproval: true });
 	return { crew, store, calls, a, home, run, workers: () => calls.filter((c) => c.role === "worker") };
 }
 

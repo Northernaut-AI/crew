@@ -103,7 +103,7 @@ describe("a job's Tier 2 globs (#159)", () => {
 			assert.notEqual(job.repo, repo, "the job runs in its own worktree");
 			assert.doesNotMatch(readFileSync(join(job.repo, "risk-map.yml"), "utf8"), /secret/, "whose map is the committed one");
 			assert.equal(job.status, "awaiting_plan_approval");
-			assert.match(job.note ?? "", /plan touches Tier 2 \(secret\/a\.ts\)/, "crew's check used the main checkout's map");
+			assert.match(job.note ?? "", /plan touches file only a person may change \(secret\/a\.ts/, "crew's check used the main checkout's map");
 			assert.ok(engine.calls[0].tier2Globs?.includes("secret/**"), "and the gate got the same glob (CREW_TIER2_GLOBS)");
 		} finally {
 			process.env.CREW_HOME = saved;
