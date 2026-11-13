@@ -10,13 +10,14 @@ import { ORDER_SENTENCE } from "../src/house-rules.ts";
 import { allowedSkills, checkSkills, ClaudeEngine, claudeArgs, defaultClaudeCommand, claudeEnv, claudeModel, claudeSessionId, claudeTools, RouterEngine, unreadYaml } from "../src/engines/claude.ts";
 import { ClaudeJsonCollector, parseGateLog } from "../src/engines/claude-json.ts";
 import { copySkill } from "../src/engines/claude-skills.ts";
-import { gateMark, inputDigest, markedId } from "../src/engines/claude-gate.ts";
+import { gateMark, inputDigest, markedId, stepAllows } from "../src/engines/claude-gate.ts";
 import { type JevAccess, jevKey } from "../src/engines/jev.ts";
 import { FALLBACK_PATTERNS, fallbackReason } from "../src/flow-fallback.ts";
 import type { ClaudeSettings } from "../src/settings.ts";
 import { Store } from "../src/store.ts";
 import type { Engine, Job, StepRequest, StepResult } from "../src/types.ts";
 import { fakeClaudeSetup, STEP_STREAM } from "./fake-claude.ts";
+import * as gateRules from "./fixtures/gate-rules.ts";
 
 /**
  * #172: the Claude Code engine against a fake `claude` (tests/fake-claude.ts) that replays tests/fixtures/claude-2.1.319-step.jsonl, a
@@ -952,6 +953,9 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		};
 		const tier2 = refused("nf-tier2", { file_path: join(s.project, "README.md"), old_string: "demo", new_string: "x" });
 		const result = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: tier2.file, FAKE_CLAUDE_SKIP: tier2.id })).runStep(req({ tier2Globs: ["README.md"] }));
+		const allows = stepAllows(ran().env, gateRules);
+		assert.equal(allows("Edit", { file_path: join(s.project, "README.md"), old_string: "demo", new_string: "x" }), false, "the gate refuses Edit of the Tier 2 file: the step finishes through the #320 branch, not #287");
+		assert.equal(allows("Read", { file_path: join(s.project, "README.md") }), true, "the gate allows a Read of the Tier 2 file");
 		assert.equal(result.toolCalls, 0, "the refused call never ran");
 		const outside = refused("nf-out", { file_path: join(s.dir, "outside.txt"), old_string: "a", new_string: "b" });
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: outside.file, FAKE_CLAUDE_SKIP: outside.id })).runStep(req({ tier2Globs: ["README.md"] })), /did not answer tool call toolu_nf-out before it ran/);
