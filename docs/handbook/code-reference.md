@@ -629,6 +629,15 @@ Finds your own Claude Code skills, read-only (#346, ADR 0038). It reads `~/.clau
 | --- | --- |
 | `discoverClaudeSkills`, `FoundSkill` | The skills in `~/.claude/skills` (`user:<skill>`) and in each plugin at the `installPath` that `installed_plugins.json` names (`<plugin>:<skill>`; an older version folder beside it is not read), each with its source, its one-line description and, for a plugin skill, its `pluginDir`. What it cannot read or must not offer (a broken `installed_plugins.json`, a plugin name that is not safe, a `SKILL.md` over 1 MB, which is not read) is an entry with a `problem`: listed, never added. It never throws. |
 
+## src/engines/claude-allowlist.ts
+
+The one check of your Claude Code skills allowlist (#346, ADR 0038). The panel's save, each skill's status in Settings and the System tab's `Claude Code skills` row all call it, so they cannot disagree.
+
+| Name | Purpose |
+| --- | --- |
+| `dryRunAllowlist` | Runs what a step runs on the whole allowlist: `checkClaudeSettings`, `allowedSkills` (the folders) and `copyAllowedSkills` (a copy of each skill) into a temp folder it deletes, with `SKILL_TOOLS`. Returns the skill names; throws the first problem. A skill whose `allowed-tools` names a tool not every role has is refused with "not every role has <tool>". |
+| `SKILL_TOOLS` | The Claude Code tools every role with tools has, in common (`Read`, `Glob`, `Grep`, `Skill`). |
+
 ## src/engines/claude.ts
 
 The Claude Code engine (#172, #195, ADR 0021), opt-in with `engine: "claude"`, `--engine claude` or `CREW_ENGINE=claude`, local jobs only.
