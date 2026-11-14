@@ -246,11 +246,30 @@ export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): 
 
 /**
  * A job's config for its steps: `withJobModels`, then a Claude Code job's models as saved at its start (`startModels`, fix-INT1), so a
- * worker's edit of `.crew.json` in the job's tree cannot move a step from Claude Code to Pi, or change the proof the job was started with.
+ * worker's edit of `.crew.json` in the job's tree cannot move a step from Claude Code to Pi, or change the proof the job was started with;
+ * then the model picker's picks (`applyPicks`, ADR 0037).
  */
-export function jobConfig(cfg: CrewConfig, job: Pick<Job, "models" | "startModels">): CrewConfig {
+export function jobConfig(cfg: CrewConfig, job: Pick<Job, "models" | "startModels" | "picks">): CrewConfig {
 	const own = withJobModels(cfg, job.models);
-	return job.startModels ? validateConfig({ ...own, models: { ...own.models, ...job.startModels.models }, fallbacks: job.startModels.fallbacks ?? {} }, "the job's models at its start") : own;
+	return applyPicks(job.startModels ? validateConfig({ ...own, models: { ...own.models, ...job.startModels.models }, fallbacks: job.startModels.fallbacks ?? {} }, "the job's models at its start") : own, job);
+}
+
+/**
+ * The model picker's picks (ADR 0037) over the role models, never over the job's own `--model`. A picked role falls back to its own
+ * model; a pick of its own model at another level keeps its fallback (dropped if that is the picked model too). Idempotent.
+ */
+export function applyPicks(cfg: CrewConfig, job: Pick<Job, "models" | "picks">): CrewConfig {
+	const picked = (Object.entries(job.picks?.models ?? {}) as [Role, string][]).filter(([role]) => job.models?.[role] === undefined);
+	if (!picked.length) return cfg;
+	const models = { ...cfg.models };
+	const fallbacks: RoleModels = { ...cfg.fallbacks };
+	for (const [role, model] of picked) {
+		const own = models[role];
+		if (!sameModel(own, model)) fallbacks[role] = own;
+		else if (fallbacks[role] && sameModel(fallbacks[role], model)) delete fallbacks[role];
+		models[role] = model;
+	}
+	return validateConfig({ ...cfg, models, fallbacks }, "the model picker's picks");
 }
 
 /** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */

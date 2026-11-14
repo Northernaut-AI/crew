@@ -260,6 +260,11 @@ export interface Job {
 	models?: Partial<Record<Role, string>>;
 	/** A Claude Code job's models and fallbacks as its config had them at the start (fix-INT1): its steps run on these, never on a later `.crew.json` in its tree. */
 	startModels?: { models: Record<Role, string>; fallbacks?: Partial<Record<Role, string>> };
+	/**
+	 * The model picker's answer (ADR 0037), made once, at the job's first planner, worker or reviewer step: the roles it was asked
+	 * (`asked`), the models it picked from `modelChoices` with why, and what it got wrong (`problem`). `jobConfig` lays `models` on.
+	 */
+	picks?: { asked: Role[]; models: Partial<Record<Role, string>>; why: Partial<Record<Role, string>>; problem?: string };
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` (or the default sandbox, #186) at the job's first step; every container of the job uses these. */

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ALLOWED_TOOLS, DEFAULTS } from "../src/config.ts";
+import { ALLOWED_TOOLS, applyPicks, DEFAULTS, jobConfig } from "../src/config.ts";
 import { configModels } from "../src/gate-proof.ts";
 import { checkSettings } from "../src/settings.ts";
+import { parsePicks, pickedWhy, routableChoices } from "../src/model-picks.ts";
+import type { Job, Role } from "../src/types.ts";
 
 /** ADR 0037: the model picker. */
 
@@ -18,5 +20,75 @@ describe("the picker role", () => {
 		const models = configModels({ ...DEFAULTS, modelChoices: { reviewer: ["zai/glm-5.3:high", "openai/gpt-6-sol"] } });
 		assert.ok(models.includes("zai/glm-5.3:high"));
 		assert.ok(models.includes(DEFAULTS.models.picker));
+	});
+});
+
+const choices = { worker: ["anthropic/claude-haiku-5-5:medium", "anthropic/claude-sonnet-5-5:high"], reviewer: ["openai/gpt-6-sol", "zai/glm-5.3:high"] };
+const answer = (o: object) => "ok\n```crew-picks\n" + JSON.stringify(o) + "\n```\n";
+type Picks = NonNullable<Job["picks"]>;
+
+describe("the picks", () => {
+	test("keeps exact list entries only", () => {
+		const p = parsePicks(answer({ worker: { model: "anthropic/claude-haiku-5-5:medium", why: "one small file" }, reviewer: { model: "openai/gpt-6-sol", why: "x" } }), choices);
+		assert.deepEqual(p.models, { worker: "anthropic/claude-haiku-5-5:medium", reviewer: "openai/gpt-6-sol" });
+		assert.equal(p.why.worker, "one small file");
+		assert.equal(p.problem, undefined);
+		for (const spelling of ["anthropic/claude-haiku-5-5", "Anthropic/claude-haiku-5-5:medium", " anthropic/claude-haiku-5-5:medium"]) {
+			const q = parsePicks(answer({ worker: { model: spelling, why: "w" }, reviewer: { model: "openai/gpt-6-sol", why: "x" } }), choices);
+			assert.deepEqual(q.models, { reviewer: "openai/gpt-6-sol" }, spelling);
+			assert.match(q.problem ?? "", /worker/);
+		}
+	});
+
+	test("a role it was not asked, a missing role, no why: dropped, with a problem", () => {
+		const p = parsePicks(answer({ worker: { model: "anthropic/claude-sonnet-5-5:high", why: "" }, planner: { model: "a/b", why: "x" } }), choices);
+		assert.deepEqual(p.models, {});
+		assert.match(p.problem ?? "", /planner/);
+		assert.match(p.problem ?? "", /reviewer/);
+	});
+
+	test("no block, two blocks, bad JSON, not an object: no picks and a problem", () => {
+		for (const t of ["none", answer({}) + answer({}), "```crew-picks\n{oops\n```", "```crew-picks\n[1]\n```"]) {
+			const p = parsePicks(t, choices);
+			assert.deepEqual(p.models, {}, t);
+			assert.ok(p.problem, t);
+		}
+	});
+
+	test("routableChoices: not in CI, not twice, not over --model", () => {
+		const cfg = { modelChoices: choices };
+		assert.deepEqual(Object.keys(routableChoices(cfg, { models: { worker: "a/b" } })), ["reviewer"]);
+		assert.deepEqual(routableChoices(cfg, { ci: {} as Job["ci"] }), {});
+		assert.deepEqual(routableChoices(cfg, { picks: { asked: [], models: {}, why: {} } }), {});
+		assert.deepEqual(routableChoices({}, {}), {});
+	});
+
+	test("routableChoices: a claude job drops levels Claude Code refuses", () => {
+		const cfg = { modelChoices: { worker: ["anthropic/claude-haiku-5-5:minimal", "anthropic/claude-sonnet-5-5", "zai/glm-5.3:minimal"] } };
+		assert.deepEqual(routableChoices(cfg, { engine: "claude" }).worker, ["anthropic/claude-sonnet-5-5", "zai/glm-5.3:minimal"]); // zai runs on Pi
+		assert.equal(routableChoices(cfg, { engine: "pi" }).worker?.length, 3);
+		assert.deepEqual(routableChoices({ modelChoices: { worker: ["anthropic/a:off", "anthropic/b"] } }, { engine: "claude" }), {}, "one entry left: nothing to pick");
+	});
+
+	test("applyPicks: a pick wins over settings, never over --model; the fallback becomes the role's own model", () => {
+		const cfg = { ...DEFAULTS, fallbacks: { worker: "anthropic/claude-haiku-5-5:high" } };
+		const job: { picks: Picks } = { picks: { asked: ["worker"], models: { worker: "anthropic/claude-haiku-5-5:medium" }, why: { worker: "small" } } };
+		const out = applyPicks(cfg, job);
+		assert.equal(out.models.worker, "anthropic/claude-haiku-5-5:medium");
+		assert.equal(out.fallbacks?.worker, DEFAULTS.models.worker, "the old fallback was the picked model: it becomes the role's own, no error");
+		assert.deepEqual(applyPicks(out, job), out, "idempotent");
+		assert.equal(applyPicks(cfg, { ...job, models: { worker: "zai/glm-5.3" } }).models.worker, cfg.models.worker);
+		const same = applyPicks({ ...DEFAULTS, fallbacks: { worker: "zai/glm-5.3" } }, { picks: { asked: ["worker"], models: { worker: "anthropic/claude-sonnet-5-5:high" }, why: {} } });
+		assert.equal(same.fallbacks?.worker, "zai/glm-5.3", "a pick of the role's own model at another level keeps its fallback");
+		assert.equal(jobConfig(cfg, job).models.worker, "anthropic/claude-haiku-5-5:medium", "jobConfig lays the picks on");
+		assert.equal(applyPicks(cfg, {}), cfg);
+	});
+
+	test("pickedWhy says who chose", () => {
+		const job = { picks: { asked: ["worker", "reviewer"] as Role[], models: { worker: "w/1" }, why: { worker: "small" }, problem: "no pick for reviewer" } };
+		assert.match(pickedWhy(job, "worker", "w/1") ?? "", /chose it: small/);
+		assert.match(pickedWhy(job, "reviewer", "r/0") ?? "", /did not pick \(no pick for reviewer\)/);
+		assert.equal(pickedWhy(job, "planner", "p/0"), undefined);
+		assert.equal(pickedWhy({}, "worker", "w/1"), undefined);
 	});
 });

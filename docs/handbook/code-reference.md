@@ -357,6 +357,16 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | `dropCheckpoints` | A job that ended (done or cancelled) deletes its checkpoint refs; a failure goes in the note. |
 | `JUDGE_MAX_JEV`, `MAX_JUDGE_CALLS`, `JUDGE_TIMEOUT_MS` | 0.7, 3 calls, 2 minutes. |
 
+## src/model-picks.ts
+
+The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
+
+| Name | Purpose |
+| --- | --- |
+| `routableChoices` | The `modelChoices` lists still to pick for a job: none in CI, once it has picks, or for a role its `--model` names. A `claude` job drops entries Claude Code would run at `:off` or `:minimal`; a list left with fewer than two is no choice. |
+| `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. |
+| `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. |
+
 ## src/review-model.ts
 
 | Name | Purpose |
@@ -1234,7 +1244,8 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. `layers.sandbox` (settings `sandbox`, #186): `on` sets `DEFAULT_SANDBOX` (with `sandboxFrom: "settings"`) where `.crew.json` has no `sandbox`; `auto` or `off` goes to `sandboxDefault`; `sandboxDefault` and `sandboxFrom` keys in `.crew.json` are dropped. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
-| `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1). |
+| `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1); then the model picker's picks (`applyPicks`). |
+| `applyPicks` | The model picker's picks over the role models, never over `--model` (ADR 0037). A picked role falls back to its own model; a pick of its own model at another level keeps its fallback. Idempotent. |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `sameModel` | The same model, whatever its reasoning level (fallbacks, #181, the judge). |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
