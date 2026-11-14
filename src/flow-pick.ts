@@ -18,6 +18,8 @@ export async function pickModels(job: Job, cfg: CrewConfig, runStep: (prompt: st
 		job.picks = step.status === "done" ? { asked, ...parsePicks(step.output ?? "", choices) } : { asked, models: {}, why: {}, problem: `the picker step ended ${step.status}` };
 	} catch (e) {
 		job.picks = { asked, models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };
+		const cut = job.steps.findLast((s) => s.role === "picker" && s.status === "running");
+		if (cut) cut.status = "failed"; // the job goes on without it: never left as a running step (the panel lists those as live)
 	}
 	save();
 	return true;

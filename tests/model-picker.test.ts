@@ -54,6 +54,7 @@ describe("the model picker in a job", () => {
 			assert.equal(modelOf(c.engine.calls, "worker"), DEFAULTS.models.worker);
 			assert.match(job.steps.find((s) => s.role === "worker")?.modelWhy ?? "", /the model picker did not pick/);
 			assert.ok(job.picks?.problem);
+			assert.equal(job.steps.find((s) => s.role === "picker")?.status, reply === thrown ? "failed" : "done", "a picker step that threw never shows as running: the job went on without it");
 			assert.equal(roles(c.engine.calls).filter((r) => r === "picker").length, 1, "never asked twice");
 		}
 	});
