@@ -1046,6 +1046,7 @@ The base branch (#131), for `src/actions.ts`.
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
 | `planFixPrompt` | The message that goes on in the planner's session with the plan-shape errors (#231). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
+| `MAX_PICK_TASK`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the cheapest-model rule, the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
