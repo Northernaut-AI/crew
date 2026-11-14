@@ -357,6 +357,12 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | `dropCheckpoints` | A job that ended (done or cancelled) deletes its checkpoint refs; a failure goes in the note. |
 | `JUDGE_MAX_JEV`, `MAX_JUDGE_CALLS`, `JUDGE_TIMEOUT_MS` | 0.7, 3 calls, 2 minutes. |
 
+## src/flow-pick.ts
+
+| Name | Purpose |
+| --- | --- |
+| `pickModels` | The model picker's one step (ADR 0037), before a job's first planner, worker or reviewer step: nothing with no list left to pick; else the step, and its picks saved on the job. A failed step or a bad answer records `problem` and never stops the job. True when a step ran. |
+
 ## src/model-picks.ts
 
 The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.

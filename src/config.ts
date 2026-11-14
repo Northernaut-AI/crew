@@ -33,6 +33,8 @@ export interface CrewConfig {
 	houseRules?: string;
 	/** The model picker's lists (ADR 0037). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
 	modelChoices?: Partial<Record<Role, string[]>>;
+	/** A review may run on the model that wrote the code (#181 off, ADR 0037). From crew's settings only, never `.crew.json`. */
+	allowSameModelReview?: boolean;
 }
 
 /** A model per role, for the roles it names. */
