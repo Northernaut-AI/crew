@@ -78,6 +78,8 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	coach: ["read", "grep", "find", "ls"],
 	// Reads only: crew runs the gh reads itself and puts the issues and PRs in the prompt (#114), so it never needs bash or gh.
 	triager: ["read", "grep", "find", "ls"],
+	// None (ADR 0037): it answers from the task and the lists in its prompt, which keeps its step small.
+	picker: [],
 	// The reviewer's reads, and no more (ADR 0031): no `bash`, so the chat runs no command on the host, whatever the job's sandbox is.
 	chat: ["read", "grep", "find", "ls", ...ARC_TOOLS],
 };
@@ -92,6 +94,8 @@ export const DEFAULTS: CrewConfig = {
 		coach: "anthropic/claude-opus-5-5",
 		// New job's duplicate check (#114). Writes no code and reviews none; crew checks its answer.
 		triager: "anthropic/claude-sonnet-5-5",
+		// The model picker (ADR 0037): one short answer per job, so a small model at a low level.
+		picker: "anthropic/claude-haiku-5-5:low",
 		// The reviewer's model (ADR 0031): `layerModels` makes it follow the reviewer when no layer names `chat`.
 		chat: "openai/gpt-6-sol",
 	},
@@ -103,6 +107,7 @@ export const DEFAULTS: CrewConfig = {
 		reviewer: [...ALLOWED_TOOLS.reviewer],
 		coach: [...ALLOWED_TOOLS.coach],
 		triager: [...ALLOWED_TOOLS.triager],
+		picker: [...ALLOWED_TOOLS.picker],
 		chat: [...ALLOWED_TOOLS.chat],
 	},
 	maxReviewRounds: 3,
@@ -286,7 +291,7 @@ export function operatorModels(raw: string | undefined): Record<Role, string> | 
 	const bad = CI_ROLES.filter((r) => typeof m[r] !== "string" || !validModelName(m[r] as string));
 	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
 	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
-	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, chat: (m as Record<Role, string>).reviewer };
+	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, picker: DEFAULTS.models.picker, chat: (m as Record<Role, string>).reviewer };
 }
 
 /** The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. One rule for the CLI, the panel and the durable engine (#56). */

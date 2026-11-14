@@ -19,10 +19,11 @@ export type { Answer, AutoCause, AutoMergeState, Checkpoint, JudgeCall } from ".
 
 /**
  * `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists.
+ * `picker` (ADR 0037): with `modelChoices` in the settings, picks the planner's, worker's and reviewer's models once, at the job's first such step. No tools.
  * `chat` (#265, ADR 0031): answers a person's question about a repo or a job. It has a model and tools of its own in the settings, but its step runs as the `reviewer`
  * for the gate (src/chat.ts), and it is never a job step: no job's `steps` has one.
  */
-export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager" | "chat";
+export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager" | "picker" | "chat";
 
 export type JobStatus =
 	| "planning"

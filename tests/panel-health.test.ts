@@ -167,6 +167,9 @@ describe("panel health", () => {
 		assert.deepEqual(configuredProviders({ models: { ...all, worker: { model: "local-model", fallback: "xai/grok-5" } } }, false), ["openai", "xai"], "a bare name names no provider; its fallback counts");
 		assert.deepEqual(configuredProviders({ models: all, repos: { "/r": { models: { reviewer: "google/gemini-3-pro" } } } }, false), ["google", "openai"], "a folder's models on top of the global ones");
 		assert.deepEqual(configuredProviders({}, true), ["openai"], "the defaults; anthropic logs in through Claude Code");
+		const lists = { modelChoices: { reviewer: ["zai/glm-5.3:high", "google/gemini-3-pro"] } };
+		assert.deepEqual(configuredProviders({ models: all, ...lists }, false), ["anthropic", "google", "openai", "zai"], "with lists (ADR 0037): the picker's default model and every listed model");
+		assert.deepEqual(configuredProviders({ models: { ...all, picker: "openai/gpt-6-sol" }, ...lists }, false), ["google", "openai", "zai"], "the picker's own model, set in models");
 	});
 
 	test("a command that hangs is cut off by the exec timeout, not by the check", async () => {

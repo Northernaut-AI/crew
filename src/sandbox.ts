@@ -230,7 +230,7 @@ export async function prepareSandbox(job: Job, cfg: CrewConfig, docker: DockerCl
 	if (job.ci) return;
 	if (!job.sandboxCfg) {
 		// Decided once (review I2): a job decided off, or past its first step on the host, stays there, whatever `.crew.json` says now.
-		if (job.sandboxOff || pastFirstStep(job)) return;
+		if (job.sandboxOff || ranWork(job)) return;
 		if (!cfg.sandbox) return defaultSandbox(job, cfg, docker, engine);
 		job.sandboxCfg = { image: cfg.sandbox.image, network: cfg.sandbox.network };
 		if (cfg.sandboxFrom) job.sandboxFrom = cfg.sandboxFrom;
@@ -258,8 +258,8 @@ export async function whyNoSandbox(engine: Engine, repo: string, docker: DockerC
 	return "problem" in probe ? probe.problem : undefined;
 }
 
-/** A step other than the triager's (it has no bash) ran: the job's sandbox was decided. */
-const pastFirstStep = (job: Job) => job.steps.some((s) => s.role !== "triager");
+/** A step other than the triager's or the picker's (neither has bash, ADR 0037) ran: the job's sandbox was decided, and its setup finished. */
+export const ranWork = (job: Pick<Job, "steps">) => job.steps.some((s) => s.role !== "triager" && s.role !== "picker");
 
 /**
  * The default sandbox (#186), decided once, at a local job's first step (a triager step does not count: it has no bash): DEFAULT_SANDBOX

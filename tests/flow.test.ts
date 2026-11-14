@@ -1362,7 +1362,7 @@ describe("engine and config guards (review round 1)", () => {
 		const ops = { planner: "anthropic/claude-opus-5-5", reproducer: "anthropic/claude-sonnet-5-5", worker: "anthropic/claude-sonnet-5-5", reviewer: "anthropic/claude-sonnet-5-5" };
 		assert.equal(operatorModels(undefined), undefined, "not set: today's behaviour");
 		const models = operatorModels(JSON.stringify(ops))!;
-		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, chat: ops.reviewer }, "same model is fine for the operator (#170); the coach and the triager do not run in CI; the chat follows the reviewer (ADR 0031)");
+		assert.deepEqual(models, { ...ops, coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, picker: DEFAULTS.models.picker, chat: ops.reviewer }, "same model is fine for the operator (#170); the coach, the triager and the picker (ADR 0037) do not run in CI; the chat follows the reviewer (ADR 0031)");
 		for (const bad of ["", "nope", "[]", "null", JSON.stringify({ ...ops, planner: "-x" }), JSON.stringify({ ...ops, worker: undefined }), JSON.stringify({ ...ops, planner: "x & calc" }), JSON.stringify({ ...ops, coach: "a/b" }), JSON.stringify({ ...ops, extra: "a/b" })]) {
 			assert.throws(() => operatorModels(bad), /CREW_MODELS/, bad);
 		}
