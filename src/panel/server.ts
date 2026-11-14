@@ -21,6 +21,7 @@ import { resumeLists } from "./list-command.ts";
 import { riskMap, saveAnswer } from "./risk-map.ts";
 import { gateView, replacedNotes, rulesView, saveChecked } from "./rules-save.ts";
 import { chatApi, chatChecked } from "./chat-api.ts";
+import { claudeSkillsApi, saveClaudeSkills } from "./claude-skills-api.ts";
 import { houseRulesApi, SETTINGS_BODY_MAX } from "./house-rules-api.ts";
 import { listPrecedents, removePrecedent } from "../decisions.ts";
 import { summaryReport } from "../calls.ts";
@@ -198,11 +199,11 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 			const q = path === "/api/events" ? (url.searchParams.get("token") ?? undefined) : undefined;
 			if (!sameToken(given, token) && !sameToken(q, token)) return sendJson(res, 401, { error: "token required" });
 		} else return sendJson(res, 405, { error: "method not allowed" });
-		const rules = houseRulesApi(req.method, path, url.searchParams, home) ?? chatApi(req.method, path, url.searchParams, home); // after the token: the rules view and the Import button (#272), a folder's chat (#265)
+		const rules = houseRulesApi(req.method, path, url.searchParams, home) ?? chatApi(req.method, path, url.searchParams, home) ?? claudeSkillsApi(req.method, path, home); // after the token: the rules view and the Import button (#272), a folder's chat (#265), your Claude Code skills (#346)
 		if (rules) return sendJson(res, rules.status, rules.body);
 
 		if (req.method === "POST") {
-			if (!["/api/actions", "/api/settings", "/api/decisions", "/api/archive"].includes(path)) return sendJson(res, 404, { error: "not found" });
+			if (!["/api/actions", "/api/settings", "/api/decisions", "/api/archive", "/api/claude-skills"].includes(path)) return sendJson(res, 404, { error: "not found" });
 			let body: Record<string, unknown>;
 			try {
 				body = JSON.parse(await readBody(req, path === "/api/settings" ? SETTINGS_BODY_MAX : path === "/api/archive" ? ARCHIVE_BODY_MAX : undefined));
@@ -221,6 +222,10 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				} catch (e) {
 					return sendJson(res, 400, { error: e instanceof Error ? e.message : "error" });
 				}
+			}
+			if (path === "/api/claude-skills") { // the only write path for claude.* (#346, ADR 0038): names only, checked before the save
+				const r = saveClaudeSkills(home, body);
+				return sendJson(res, r.status, r.body);
 			}
 			if (path === "/api/settings") {
 				try {

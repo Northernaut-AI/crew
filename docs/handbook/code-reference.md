@@ -1817,6 +1817,16 @@ Moved from `src/panel/data.ts` for its file limit (#268).
 | --- | --- |
 | `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. A PR carries `hold` (the `crew:hold` label is on it), which the job thread's Merge shows as a reason. |
 
+## src/panel/claude-skills-api.ts
+
+The panel's Skills and plugins section (#346, ADR 0038): the one write path for `claude.*`. The browser sends names only.
+
+| Name | Purpose |
+| --- | --- |
+| `claudeSkillsView`, `SkillRow`, `AllowlistRow` | What the section shows: every skill discovery found, with `added`, `status` and the `problem` of a refusal (the dry run of the current allowlist plus that entry), and `newer` for a plugin saved from another folder; and each name in the allowlist as `ok`, `refused` or `missing`. |
+| `claudeSkillsApi` | `GET /api/claude-skills`, after the panel's token check. Undefined for another path. |
+| `saveClaudeSkills`, `SkillsSaved`, `SkillsAnswer` | `POST /api/claude-skills`: `add`, `remove` and `update` by name; a name discovery did not find, a path or an unknown key is `400`. Each added entry is tried on the whole next list through `dryRunAllowlist` and skipped with its reason when it fails; the result is checked once more before `saveSettings`, so nothing a step would refuse is saved. |
+
 ## src/panel/health.ts
 
 | Name | Purpose |

@@ -92,7 +92,7 @@ export interface CrewSettings extends OwnerRules {
 	houseRules?: string;
 	/** What one answer of the thread chat may spend, in USD (#265, ADR 0031, src/chat.ts): above 0, at most MAX_CHAT_BUDGET_USD. Absent: DEFAULT_CHAT_BUDGET_USD. Only here, never in `.crew.json`. */
 	chatBudget?: number;
-	/** Your own Claude Code plugins and skills for `claude` steps (#195, ADR 0021). Set by hand in `settings.json`; never from `.crew.json` or the panel. */
+	/** Your own Claude Code plugins and skills for `claude` steps (#195, ADR 0021). Set in `settings.json` or by the panel's Skills and plugins section (ADR 0038); never from `.crew.json`. */
 	claude?: ClaudeSettings;
 }
 
