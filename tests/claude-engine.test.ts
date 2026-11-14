@@ -461,6 +461,23 @@ describe("ClaudeEngine (#172)", () => {
 		}
 	});
 
+	test("a step with no crew tools (the picker, the judge) loads no skills, so no skill's allowed-tools can refuse it (#356)", async () => {
+		const dir = join(s.dir, "s-toolless");
+		mkdirSync(join(dir, "fixer"), { recursive: true });
+		writeFileSync(join(dir, "fixer", "SKILL.md"), "---\nname: fixer\ndescription: d\nallowed-tools: Read\n---\n# fixer\n");
+		await assert.rejects(engine().runStep(req({ role: "triager", tools: ["grep"], skillsDir: dir })), /beyond this step's tools \(Read\)/, "a step with tools still checks them");
+		await engine().runStep(req({ role: "picker", tools: [], skillsDir: dir }));
+		const { args, plugin } = ran();
+		assert.equal(value(args, "--tools"), "");
+		assert.deepEqual(Object.keys(plugin).filter((f) => f.includes("skills/")), [], "no skill copied");
+		const system = readFileSync(value(args, "--append-system-prompt-file"), "utf8");
+		assert.match(system, /Your tools: none\./);
+		assert.doesNotMatch(system, /Skill tool/);
+		// Your allowlisted skills are not read either: a name crew cannot find does not refuse a tool-less step.
+		await engine(fakeEnv(), { claude: { skills: ["user:nowhere"] } }).runStep(req({ role: "picker", tools: [], skillsDir: dir }));
+		await assert.rejects(engine(fakeEnv(), { claude: { skills: ["user:nowhere"] } }).runStep(req({ skillsDir: dir, tools: ["read"] })), /nowhere/);
+	});
+
 	test("skills that could run code past the gate refuse the step: a folder in the project, hooks or allowed-tools", async () => {
 		const skills = (dir: string, front: string) => {
 			mkdirSync(join(dir, "fixer"), { recursive: true });
@@ -1063,6 +1080,12 @@ describe("the Claude Code engine's arguments and the router (#172)", () => {
 		assert.deepEqual(claudeTools(["read", "grep", "find", "ls"]), ["Read", "Glob", "Grep", "Skill"]);
 		assert.deepEqual(claudeTools(["bash", "mcp__arc__search_components"]), ["Bash", "Skill"]);
 		for (const t of ["mcp__other__x", "webfetch", "Agent"]) assert.throws(() => claudeTools([t]), /no crew mapping/, t);
+	});
+
+	test("a step with no crew tools gets no Claude Code tool, not even Skill (#356)", () => {
+		assert.deepEqual(claudeTools([]), []);
+		const args = claudeArgs({ session: "s", resume: false, model: "anthropic/claude-haiku-5-5:low", tools: [], dir: "/tmp/x", budgetUsd: 1 });
+		assert.equal(value(args, "--tools"), "", "Claude Code reads an empty --tools as no tools");
 	});
 
 	test("a path with a quote, or a budget that is no number, is refused before anything runs", () => {
