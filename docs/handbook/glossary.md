@@ -20,6 +20,7 @@
 | **Known-bad commit** | The result of the first worker round that the reviewer rejected. |
 | **Known-good commit** | The commit that the final review approved. |
 | **Logbook** | The job files in `~/.crew/jobs`. |
+| **Model picker** | The `picker` role (ADR 0037): with `modelChoices` in `settings.json`, one tool-less step per job picks the planner's, worker's and reviewer's models from your lists. |
 | **Must-fix item** | A `[must]` item in a review. |
 | **northernaut-pi** | Pi with the shared permission gate, skills and prompts. |
 | **Operator** | The person or system that runs and pays for a CI job. |
