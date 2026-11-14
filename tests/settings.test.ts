@@ -436,6 +436,23 @@ describe("modelChoices: the lists the model picker may choose from (ADR 0037)", 
 		const lists = { reviewer: ["openai/gpt-6-sol", "zai/glm-5.3:high"] };
 		assert.deepEqual(updateSettings({ modelChoices: lists }, { fileIssues: false }).modelChoices, lists);
 	});
+
+	test("a panel save sets them for all folders, also with repo; empty clears; a bad list saves nothing (#352)", () => {
+		const lists = { worker: ["anthropic/claude-haiku-5-5:medium", "anthropic/claude-sonnet-5-5:high"] };
+		assert.deepEqual(updateSettings({ modelChoices: { reviewer: ["a/b", "a/c"] } }, { modelChoices: lists }).modelChoices, lists);
+		const folder = updateSettings({}, { modelChoices: lists, repo: "/r", models: {} });
+		assert.deepEqual(folder.modelChoices, lists);
+		assert.equal(folder.repos, undefined);
+		assert.equal("modelChoices" in updateSettings({ modelChoices: lists }, { modelChoices: {} }), false);
+		assert.throws(() => updateSettings({}, { modelChoices: { worker: ["a/b"] } }), /two models or more/);
+	});
+});
+
+test("a panel save sets allowSameModelReview; off removes the key (#352)", () => {
+	assert.equal(updateSettings({}, { allowSameModelReview: true }).allowSameModelReview, true);
+	assert.equal("allowSameModelReview" in updateSettings({ allowSameModelReview: true }, { allowSameModelReview: false }), false);
+	assert.equal(updateSettings({ allowSameModelReview: true }, { fileIssues: false }).allowSameModelReview, true);
+	assert.throws(() => updateSettings({}, { allowSameModelReview: "yes" } as never), /allowSameModelReview must be true or false/);
 });
 
 test("allowSameModelReview comes from settings only (ADR 0037)", () => {

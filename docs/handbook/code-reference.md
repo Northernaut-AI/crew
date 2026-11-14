@@ -1084,6 +1084,7 @@ The model keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `isPlainObject` | An object that is not an array or null. |
 | `checkModels` | `models` as written: an object of role to a model setting (`checkModelSetting`), for a known role. |
 | `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. |
+| `applyModelChoices` | A panel save of `modelChoices` and `allowSameModelReview` (#352): always for all folders, also with `repo`. An empty object clears the lists; `false` removes the switch. |
 
 ## src/settings.ts
 
@@ -1974,6 +1975,16 @@ The list of stops on Settings, Approvals and merge (ADR 0036). Pure: the save an
 | `headlessSection` | Headless mode, at the top of the page, with what on and off do. Disabled in a folder scope. |
 | `stopRowsSection` | One switch for each row of `STOPS`, by group, and Run the repo's tests here. With headless mode on the rows are disabled and a note says why. |
 | `askForChanges` | The `askFor` a save sends: only the row switches that changed, or undefined. |
+
+## src/panel/ui/model-choices.js
+
+Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `settings.js` reads the fields and sends the change.
+
+| Name | Purpose |
+| --- | --- |
+| `PICK_ROLES`, `MAX_MODEL_CHOICES` | The roles the picker picks for and the most models one list may have. A test keeps them equal to `src/config.ts` and `src/settings-models.ts`. |
+| `modelChoicesSection` | One list per role (one model on each line) and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: both are for all folders. |
+| `modelChoicesChange` | What **Save changes** sends: all lists as one `modelChoices` object, only when one changed, never from a folder scope. A list of one model or more than 6 is an error that names the list. |
 
 ## src/panel/ui/merge.js
 
