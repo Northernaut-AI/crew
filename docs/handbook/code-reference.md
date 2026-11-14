@@ -84,7 +84,7 @@ src/
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -2179,6 +2179,20 @@ Pure markup and decisions for the **House rules** section of Settings (#272). Th
 ## src/panel/ui/house-rules-edit.js
 
 The buttons of that section: the count as you type, **Import** (a tap only; it puts the text in the box and saves nothing), **Save** and **Remove the override**, each with its own `POST`.
+
+## src/panel/ui/claude-skills.js
+
+Pure markup and decisions for the **Skills and plugins** section of Settings (#346, ADR 0038). Every text that came from a folder (a name, a description, a reason) is shown only through `esc`.
+
+| Name | Purpose |
+| --- | --- |
+| `skillsSection`, `skillsBody` | The section: the fixed copy ("Claude Code engine only…"), then, once loaded, your allowlist with each name's status and Remove, the plugin updates, Import all, the search box (no `id`, so it never counts as Not saved) and the list. `skillsSection(undefined)` is the page before it loads. |
+| `skillsList`, `filterSkills` | The found skills the search matches (name and description, in any letter case), each with its source, a status chip with the reason of a refusal, and Add or Remove (a refused row has no Add). |
+| `importSummary`, `importSheet`, `resultNote` | What Import all would do (names to add, how many are added already, each refused row with its reason), the sheet that says "Add N. Already added: M. Skipped: K" before Confirm, and the toast after a save, which repeats the server's skipped list. |
+
+## src/panel/ui/claude-skills-edit.js
+
+The buttons of that section. It reads `GET /api/claude-skills` only when the section opens (a `MutationObserver` on the page), and writes only through `POST /api/claude-skills`, by names: **Add**, **Remove**, **Update** and **Import all** (a sheet first, then Confirm). The search filters as you type and changes no setting. **Save changes** never sends this section.
 
 ## src/panel/ui/settings.js
 

@@ -14,6 +14,7 @@ export const SECTIONS = [
 	{ id: "spend", title: "Spending cap", intro: "One limit on what all jobs together may spend.", doc: "panel/spending-cap" },
 	{ id: "rules", title: "Rules", intro: "The commands that run without asking, and what crew and the permission gate ask you for, refuse or allow.", doc: "panel/rules" },
 	{ id: "house-rules", title: "House rules", intro: "Your own rules, added to every step after the repo's AGENTS.md. One set for all folders, and a folder can have its own.", doc: "panel/house-rules" },
+	{ id: "skills", title: "Skills and plugins", intro: "Your own Claude Code skills that steps may use: find, search, add, remove and import them.", doc: "panel/skills-and-plugins" },
 	{ id: "earlier", title: "Your earlier answers", intro: "Commands you allowed or refused for a folder. Remove one and crew asks again.", doc: "panel/your-earlier-answers" },
 ];
 
@@ -34,6 +35,7 @@ const ICONS = {
 	spend: `<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.5-.9-1.6-1.4-2.8-1.4-1.6 0-2.8.9-2.8 2.1 0 2.9 5.6 1.4 5.6 4.2 0 1.2-1.2 2.1-2.8 2.1-1.3 0-2.4-.6-2.9-1.5M12 6.3v1.5M12 16.2v1.5"/>`,
 	rules: `<path d="M4 6h16M4 12h10M4 18h7"/><path d="m15 17 2 2 4-4"/>`,
 	"house-rules": `<path d="M4 11 12 4l8 7v9H4z"/><path d="M10 20v-5h4v5"/>`,
+	skills: `<path d="m12 3.5 2.4 5 5.4.7-4 3.7 1 5.4-4.8-2.7-4.8 2.7 1-5.4-4-3.7 5.4-.7z"/>`,
 	earlier: `<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>`,
 	logs: `<path d="M5 4h11l3 3v13H5z"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4"/>`,
 	improve: `<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><path d="m8 12 2.5 2.5L16 9"/>`,
@@ -50,6 +52,12 @@ export const learnMore = (doc, about) => `<a href="/docs#${esc(doc)}" target="_b
 
 const on = (b) => (b ? "on" : "off");
 
+/** The skills row's value: how many of your Claude Code skills are allowed (`claude.skills`, ADR 0038). */
+const skillsLine = (settings) => {
+	const n = settings.claude?.skills?.length ?? 0;
+	return n ? `${n} skill${n === 1 ? "" : "s"} allowed` : "None";
+};
+
 /**
  * Each section's current value, in a few words. `v`: the values the section pages show (the scope on screen).
  * @param {{ skips: { plan: boolean, push: boolean }, merge: boolean, auto: boolean, listMode?: boolean, skipTier2?: boolean, summaryMinutes: number, settings: Record<string, unknown>, engineLabel: string, ownModels: number, spendLine: string, answers: number, rulesLine: string, houseRulesLine: string }} v
@@ -65,6 +73,7 @@ export function sectionValues(v) {
 		spend: v.spendLine,
 		rules: v.rulesLine,
 		"house-rules": v.houseRulesLine,
+		skills: skillsLine(s),
 		earlier: v.answers ? `${v.answers} answer${v.answers === 1 ? "" : "s"}` : "None yet",
 	};
 }

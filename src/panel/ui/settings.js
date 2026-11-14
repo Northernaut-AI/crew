@@ -10,6 +10,8 @@ import "/riskmap-edit.js";
 import { approvalsWarning, askSection, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
 import "/house-rules-edit.js";
+import { skillsSection } from "/claude-skills.js";
+import "/claude-skills-edit.js";
 import { DEFAULT_SUMMARY_MINUTES, FOR_ALL_FOLDERS, layersSection, precedentsSection, summaryUpdate } from "/layers.js";
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
 import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet, state, view } from "/core.js";
@@ -92,6 +94,7 @@ export async function settingsScreen() {
 		${part("approvals answers issues models spend rules", `<p id="s-error" class="bad-text" role="alert"></p>
 		<div class="row save-row"><button class="btn primary" data-save-settings>Save changes</button><p id="s-also" class="muted" aria-live="polite" hidden></p></div>`)}
 		${part("house-rules", houseRulesSection(houseRules, scope))}
+		${part("skills", `<div id="sk-root">${skillsSection(undefined)}</div>`)}
 		${part("earlier", precedentsSection(precedents))}
 		${part("rules", `<h3>Commands</h3>
 		<div class="group">

@@ -107,7 +107,18 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings [data-part] { display: none; }
 #view[data-sec="home"] [data-part~="home"], #view[data-sec="approvals"] [data-part~="approvals"], #view[data-sec="answers"] [data-part~="answers"],
 #view[data-sec="issues"] [data-part~="issues"], #view[data-sec="models"] [data-part~="models"], #view[data-sec="spend"] [data-part~="spend"],
-#view[data-sec="rules"] [data-part~="rules"], #view[data-sec="house-rules"] [data-part~="house-rules"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
+#view[data-sec="rules"] [data-part~="rules"], #view[data-sec="house-rules"] [data-part~="house-rules"], #view[data-sec="skills"] [data-part~="skills"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
+/* ---- Skills and plugins (#346): a list of rows, each with its text and one button; the search box is a plain field. ---- */
+.sk-list { list-style: none; margin: 0.5rem 0 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.sk-row { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.7rem 0.75rem 0.7rem 1rem; }
+.sk-row + .sk-row { border-top: 1px solid var(--line); }
+.sk-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sk-name { font-weight: 600; }
+.sk-row .btn { flex: none; min-height: var(--tap); }
+.sk-why, .sk-desc, .sk-count { margin: 0.25rem 0 0; font-size: 0.875rem; }
+.sk-count { margin: 0.5rem 0 0; }
+.sk-skipped { margin: 0.5rem 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+[data-sk-search] { margin-top: 0.75rem; }
 .rules-parts { margin: 0.5rem 0 0; padding-left: 1.25rem; }
 .rules-part { margin: 0.6rem 0; overflow-wrap: anywhere; }
 .rules-part pre { max-height: 14rem; }
