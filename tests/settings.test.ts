@@ -407,3 +407,44 @@ test("tier2: ask, proposal or skip; the panel may set it; only proposal is saved
 	assert.deepEqual(resolveRunOptions({ tier2: "proposal" }, {}, true), { tier2: "proposal" });
 	assert.deepEqual(resolveRunOptions({ tier2: "skip" }, {}, true), {}, "skip is for board passes");
 });
+
+describe("modelChoices: the lists the model picker may choose from (ADR 0037)", () => {
+	test("two to six distinct names for planner, worker or reviewer", () => {
+		const ok = { modelChoices: { worker: ["anthropic/claude-haiku-5-5:medium", "anthropic/claude-sonnet-5-5:high"] } };
+		assert.deepEqual(checkSettings(ok).modelChoices, ok.modelChoices);
+		assert.throws(() => checkSettings({ modelChoices: { worker: ["anthropic/claude-sonnet-5-5"] } }), /use models\.worker for one model/);
+		assert.throws(() => checkSettings({ modelChoices: { coach: ["a/b", "a/c"] } }), /modelChoices: no role coach/);
+		assert.throws(() => checkSettings({ modelChoices: { worker: ["a/b", "a/b"] } }), /twice/);
+		assert.throws(() => checkSettings({ modelChoices: { worker: ["a/b", "-x"] } }), /invalid model name/);
+		assert.throws(() => checkSettings({ modelChoices: { worker: Array.from({ length: 7 }, (_, i) => `a/m${i}`) } }), /at most 6/);
+		assert.throws(() => checkSettings({ modelChoices: ["a/b"] }), /modelChoices must be an object/);
+		assert.throws(() => checkSettings({ modelChoices: { worker: "a/b" } }), /modelChoices: worker must be a list/);
+		assert.throws(() => checkSettings({ repos: { [resolve("/w/app")]: { modelChoices: { worker: ["a/b", "a/c"] } } } }), /cannot be set for one folder/);
+	});
+
+	test("reaches the config from settings only, never from .crew.json", () => {
+		const home = tempDir("crew-choices-");
+		const repo = tempDir("crew-choices-repo-");
+		const fromSettings = { worker: ["anthropic/claude-haiku-5-5:medium", "anthropic/claude-sonnet-5-5:high"] };
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ modelChoices: fromSettings }));
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ modelChoices: { worker: ["x/y", "x/z"] } }));
+		assert.deepEqual(settingsConfigFor(home)(repo).modelChoices, fromSettings);
+		assert.equal(loadConfig(repo).modelChoices, undefined);
+	});
+
+	test("a panel save keeps the lists", () => {
+		const lists = { reviewer: ["openai/gpt-6-sol", "zai/glm-5.3:high"] };
+		assert.deepEqual(updateSettings({ modelChoices: lists }, { fileIssues: false }).modelChoices, lists);
+	});
+});
+
+test("allowSameModelReview comes from settings only (ADR 0037)", () => {
+	assert.equal(checkSettings({ allowSameModelReview: true }).allowSameModelReview, true);
+	assert.throws(() => checkSettings({ allowSameModelReview: "yes" }), /allowSameModelReview must be true or false/);
+	const home = tempDir("crew-same-");
+	const repo = tempDir("crew-same-repo-");
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ allowSameModelReview: true }));
+	writeFileSync(join(repo, ".crew.json"), JSON.stringify({ allowSameModelReview: true }));
+	assert.equal(settingsConfigFor(home)(repo).allowSameModelReview, true);
+	assert.equal(loadConfig(repo).allowSameModelReview, undefined, "a worker can write .crew.json");
+});

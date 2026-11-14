@@ -190,7 +190,7 @@ export function prBody(job: Job): string {
 		...(job.skipMergeApproval ? ["Merge approval skipped: crew merges this PR itself, with no person approving, when every check passed and the review approved this commit. If it does not, the job page says why (ADR 0028)."] : []),
 		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, its head is the commit crew pushed, a check succeeded and none failed or runs, and no stop applies (ADR 0012).`] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
-		...(job.sameModelReview ? ["The review used the same model that wrote the code, at a higher reasoning level: no other model was set (#181)."] : []),
+		...(job.sameModelReview === "allowed" ? ["The review used the same model that wrote the code: allowSameModelReview is on (#181 off)."] : job.sameModelReview ? ["The review used the same model that wrote the code, at a higher reasoning level: no other model was set (#181)."] : []),
 		"",
 		"<details><summary>Plan</summary>",
 		"",
@@ -340,7 +340,7 @@ export { allowedFor, stepRequest } from "./step-request.ts"; // moved for its fi
 export function recordStep(job: Job, step: Step, result: StepResult): void {
 	step.status = "done";
 	step.output = result.text;
-	if (step.role !== "triager") addFindings(job, result.text); // the triager read anyone's issue text: only its verdict is used (#114)
+	if (step.role !== "triager" && step.role !== "picker") addFindings(job, result.text); // the triager read anyone's issue text, the picker anyone's task: only the verdict and the picks are used (#114, #355)
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	for (const k of ["blocked", "tier2Blocked", "crewStateBlocked"] as const) if (result[k]?.length) step[k] = [...new Set([...(step[k] ?? []), ...result[k]])];

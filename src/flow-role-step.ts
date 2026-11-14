@@ -1,16 +1,25 @@
 import { dirname } from "node:path";
-import type { CrewConfig } from "./config.ts";
+import { applyPicks, type CrewConfig, PICK_ROLES } from "./config.ts";
 import { beforeGrantsFor, envReaderFor, secretReaderFor } from "./decisions.ts";
 import { markEnvReaders, warnUnchecked } from "./flow-asks.ts";
 import { usePrecedents } from "./flow-auto.ts";
 import { runWithFallback } from "./flow-fallback.ts";
+import { pickModels } from "./flow-pick.ts";
 import { allowedFor } from "./flow-steps.ts";
 import { fileEnhancementsNow } from "./issues.ts";
 import { cancelRequested } from "./job-lock.ts";
+import { pickedWhy } from "./model-picks.ts";
 import { stepModel } from "./review-model.ts";
 import { type DockerCli, prepareSandbox } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, Engine, Job, Role, Step } from "./types.ts";
+
+/** A new step: its model (`stepModel`), and why, when #181 or the model picker chose it (#181's reason wins: it changed the model). */
+function newStep(job: Job, role: Role, cfg: CrewConfig): Step {
+	const chosen = stepModel(job, role, cfg);
+	const why = chosen.modelWhy ?? pickedWhy(job, role, chosen.model);
+	return { role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, model: chosen.model, ...(why ? { modelWhy: why } : {}), status: "running", startedAt: new Date().toISOString(), cost: 0 };
+}
 
 /** What one role step needs from the dispatcher. */
 export interface RoleStepDeps {
@@ -29,14 +38,19 @@ export interface RoleStepDeps {
 export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
 	const existing = job.steps.find((s) => s.role === role && s.round === job.round);
 	if (existing?.status === "done") return existing;
+	if (!existing && PICK_ROLES.includes(role)) {
+		const picked = await pickModels(job, cfg, (p) => roleStep(d, job, "picker", cfg, p), () => d.store.save(job)); // once per job (ADR 0037)
+		if (picked && cancelRequested(d.store.dir, job.id)) throw new Error("the job was stopped while the model picker ran"); // the loop's catch returns the job
+		cfg = applyPicks(cfg, job); // the caller's config can be from before the picks
+	}
 	const followUp = existing?.status === "running" ? existing.planFix?.prompt : undefined;
-	await prepareSandbox(job, cfg, d.docker, d.engine);
-	warnUnchecked(job, allowedFor(job), d.engine.jev !== false); // #69: now that the sandbox settings are known
+	if (role !== "picker") {
+		// The picker has no tools: no sandbox for it, and a sandbox error must not use up the job's one pick (ADR 0037).
+		await prepareSandbox(job, cfg, d.docker, d.engine);
+		warnUnchecked(job, allowedFor(job), d.engine.jev !== false); // #69: now that the sandbox settings are known
+	}
 	const resume = existing?.status === "running";
-	const step: Step = existing ?? {
-		role, round: job.round, sessionId: `${job.id}-${role}-r${job.round}`, ...stepModel(job, role, cfg),
-		status: "running", startedAt: new Date().toISOString(), cost: 0,
-	};
+	const step: Step = existing ?? newStep(job, role, cfg);
 	if (!existing) {
 		if (role === "worker" || role === "reproducer") step.headBefore = (await d.actions.head(job.repo)).sha;
 		job.steps.push(step);

@@ -74,7 +74,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew resume [<job>] [--cost-cap <usd> [--cap-only]]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
                                       also while it runs or waits (a running job takes it at its next check, with no second run);
                                       --cap-only: only save the cap, never run the job (the panel's Change cost cap)
-  crew log <job> [planner|reproducer|worker|reviewer|coach|triager]   show step outputs
+  crew log <job> [planner|reproducer|worker|reviewer|coach|triager|picker]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
   crew chat <job> [--] "<question>" | crew chat --repo <path> [--] "<question>"   one read-only answer about a job or a folder, saved in its chat; costs a few cents, counted toward the spending cap

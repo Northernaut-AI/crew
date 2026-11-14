@@ -31,6 +31,10 @@ export interface CrewConfig {
 	sandboxFrom?: "settings";
 	/** The user's house rules for this job's steps (#272, ADR 0030). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
 	houseRules?: string;
+	/** The model picker's lists (ADR 0037). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
+	modelChoices?: Partial<Record<Role, string[]>>;
+	/** A review may run on the model that wrote the code (#181 off, ADR 0037). From crew's settings only, never `.crew.json`. */
+	allowSameModelReview?: boolean;
 }
 
 /** A model per role, for the roles it names. */
@@ -76,6 +80,8 @@ export const ALLOWED_TOOLS: Record<Role, readonly string[]> = {
 	coach: ["read", "grep", "find", "ls"],
 	// Reads only: crew runs the gh reads itself and puts the issues and PRs in the prompt (#114), so it never needs bash or gh.
 	triager: ["read", "grep", "find", "ls"],
+	// None (ADR 0037): it answers from the task and the lists in its prompt, which keeps its step small.
+	picker: [],
 	// The reviewer's reads, and no more (ADR 0031): no `bash`, so the chat runs no command on the host, whatever the job's sandbox is.
 	chat: ["read", "grep", "find", "ls", ...ARC_TOOLS],
 };
@@ -90,6 +96,8 @@ export const DEFAULTS: CrewConfig = {
 		coach: "anthropic/claude-opus-5-5",
 		// New job's duplicate check (#114). Writes no code and reviews none; crew checks its answer.
 		triager: "anthropic/claude-sonnet-5-5",
+		// The model picker (ADR 0037): one short answer per job, so a small model at a low level.
+		picker: "anthropic/claude-haiku-5-5:low",
 		// The reviewer's model (ADR 0031): `layerModels` makes it follow the reviewer when no layer names `chat`.
 		chat: "openai/gpt-6-sol",
 	},
@@ -101,6 +109,7 @@ export const DEFAULTS: CrewConfig = {
 		reviewer: [...ALLOWED_TOOLS.reviewer],
 		coach: [...ALLOWED_TOOLS.coach],
 		triager: [...ALLOWED_TOOLS.triager],
+		picker: [...ALLOWED_TOOLS.picker],
 		chat: [...ALLOWED_TOOLS.chat],
 	},
 	maxReviewRounds: 3,
@@ -223,6 +232,8 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 	delete cfg.sandboxDefault;
 	delete cfg.sandboxFrom;
 	delete cfg.houseRules; // a worker's `.crew.json` cannot give the steps rules (#272)
+	delete cfg.modelChoices; // nor the model picker's lists (ADR 0037)
+	delete cfg.allowSameModelReview; // nor turn #181 off
 	if (layers.sandbox === "on" && !cfg.sandbox) Object.assign(cfg, { sandbox: { ...DEFAULT_SANDBOX }, sandboxFrom: "settings" }); // as a `.crew.json` sandbox: Docker missing fails the job
 	else if (layers.sandbox && layers.sandbox !== "on") cfg.sandboxDefault = layers.sandbox;
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
@@ -238,11 +249,30 @@ export function withJobModels(cfg: CrewConfig, models: RoleModels | undefined): 
 
 /**
  * A job's config for its steps: `withJobModels`, then a Claude Code job's models as saved at its start (`startModels`, fix-INT1), so a
- * worker's edit of `.crew.json` in the job's tree cannot move a step from Claude Code to Pi, or change the proof the job was started with.
+ * worker's edit of `.crew.json` in the job's tree cannot move a step from Claude Code to Pi, or change the proof the job was started with;
+ * then the model picker's picks (`applyPicks`, ADR 0037).
  */
-export function jobConfig(cfg: CrewConfig, job: Pick<Job, "models" | "startModels">): CrewConfig {
+export function jobConfig(cfg: CrewConfig, job: Pick<Job, "models" | "startModels" | "picks">): CrewConfig {
 	const own = withJobModels(cfg, job.models);
-	return job.startModels ? validateConfig({ ...own, models: { ...own.models, ...job.startModels.models }, fallbacks: job.startModels.fallbacks ?? {} }, "the job's models at its start") : own;
+	return applyPicks(job.startModels ? validateConfig({ ...own, models: { ...own.models, ...job.startModels.models }, fallbacks: job.startModels.fallbacks ?? {} }, "the job's models at its start") : own, job);
+}
+
+/**
+ * The model picker's picks (ADR 0037) over the role models, never over the job's own `--model`. A picked role falls back to its own
+ * model; a pick of its own model at another level keeps its fallback (dropped if that is the picked model too). Idempotent.
+ */
+export function applyPicks(cfg: CrewConfig, job: Pick<Job, "models" | "picks">): CrewConfig {
+	const picked = (Object.entries(job.picks?.models ?? {}) as [Role, string][]).filter(([role]) => job.models?.[role] === undefined);
+	if (!picked.length) return cfg;
+	const models = { ...cfg.models };
+	const fallbacks: RoleModels = { ...cfg.fallbacks };
+	for (const [role, model] of picked) {
+		const own = models[role];
+		if (!sameModel(own, model)) fallbacks[role] = own;
+		else if (fallbacks[role] && sameModel(fallbacks[role], model)) delete fallbacks[role];
+		models[role] = model;
+	}
+	return validateConfig({ ...cfg, models, fallbacks }, "the model picker's picks");
 }
 
 /** A model name crew passes to Pi. Never a flag: Pi reads the value as an argument. */
@@ -264,6 +294,8 @@ export function parseModelArgs(args: string[]): RoleModels | undefined {
 export const CI_ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer"];
 /** Roles one job's `--model` can name: a CI job's, and the triager of a New job's duplicate check (#114). */
 export const JOB_ROLES: Role[] = [...CI_ROLES, "triager"];
+/** Roles the model picker may pick a model for (ADR 0037). */
+export const PICK_ROLES: Role[] = ["planner", "worker", "reviewer"];
 
 /**
  * CI only: CREW_MODELS, JSON `{planner, reproducer, worker, reviewer}` set by whoever runs crew (never the repo).
@@ -281,7 +313,7 @@ export function operatorModels(raw: string | undefined): Record<Role, string> | 
 	const bad = CI_ROLES.filter((r) => typeof m[r] !== "string" || !validModelName(m[r] as string));
 	const unknown = Object.keys(m).filter((k) => !CI_ROLES.includes(k as Role));
 	if (bad.length || unknown.length) throw new Error(`CREW_MODELS needs a valid model name for each of ${CI_ROLES.join(", ")} and nothing else (bad: ${[...bad, ...unknown].join(", ")})`);
-	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, chat: (m as Record<Role, string>).reviewer };
+	return { ...(m as Record<Role, string>), coach: DEFAULTS.models.coach, triager: DEFAULTS.models.triager, picker: DEFAULTS.models.picker, chat: (m as Record<Role, string>).reviewer };
 }
 
 /** The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. One rule for the CLI, the panel and the durable engine (#56). */

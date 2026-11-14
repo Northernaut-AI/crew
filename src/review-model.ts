@@ -25,6 +25,10 @@ export function stepModel(job: Pick<Job, "steps" | "sameModelReview">, role: Rol
 	const writers = [...new Set(job.steps.filter((s) => s.role === "worker").map((s) => s.model))];
 	const writer = writers.find((w) => sameModel(w, model));
 	if (!writer) return { model };
+	if (cfg.allowSameModelReview) {
+		job.sameModelReview = "allowed";
+		return { model, modelWhy: `the worker wrote this code on ${writer}, the reviewer's model; allowSameModelReview is on, so the review runs on it (#181 off)` };
+	}
 	const others: [string | undefined, string][] = [[cfg.fallbacks?.reviewer, "the reviewer's fallback"], [cfg.models.planner, "the planner's model"], [cfg.fallbacks?.planner, "the planner's fallback"], [cfg.fallbacks?.worker, "the worker's fallback"]];
 	const other = others.find(([m]) => m && !writers.some((w) => sameModel(w, m)));
 	if (other) return { model: other[0]!, modelWhy: `the worker wrote this code on ${writer}, the reviewer's model: this review runs on ${other[1]}, ${other[0]} (#181)` };

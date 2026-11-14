@@ -364,8 +364,9 @@ export const runsOnClaudeCode = (model: string): boolean => model.startsWith("an
  */
 export const LIVE_CHECK_FAILED = /crew stopped the step|crew refuses (its|the step's) result|stream was larger than 5 MB/;
 
-/** Every model a job's roles may run on: their own and their fallbacks (the judge's is one of these, src/flow-judge.ts). */
-export const configModels = (cfg: Pick<CrewConfig, "models" | "fallbacks">): string[] => [...Object.values(cfg.models), ...Object.values(cfg.fallbacks ?? {})].filter((m): m is string => !!m);
+/** Every model a job's roles may run on: their own, their fallbacks (the judge's is one of these, src/flow-judge.ts) and every model the picker may pick (ADR 0037). */
+export const configModels = (cfg: Pick<CrewConfig, "models" | "fallbacks" | "modelChoices">): string[] =>
+	[...Object.values(cfg.models), ...Object.values(cfg.fallbacks ?? {}), ...Object.values(cfg.modelChoices ?? {}).flat()].filter((m): m is string => !!m);
 
 /** Every model a job's steps ran on, their fallbacks' included. */
 export const stepModels = (job: Pick<Job, "steps">): string[] => job.steps.flatMap((s) => [s.model, ...(s.fallbackFrom ? [s.fallbackFrom.model] : []), ...(s.fallbackFailed ?? []).map((f) => f.model)]);
