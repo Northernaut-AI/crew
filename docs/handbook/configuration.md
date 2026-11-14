@@ -31,6 +31,8 @@ Agents also read the repo's `AGENTS.md`, `risk-map.yml` and `product-pack.yml` w
 | `skipPushApproval` | `true` with a proven gate | New local jobs push and open a PR on an approving review with no person, unless the change is on [the stop list](#the-stop-list). Same proof as above. `false`: a person approves every push. See [Run without approval](#run-without-approval). |
 | `skipTier2` | `false` | **Skip Tier 2 rules** (ADR 0034): your own new jobs (a New job, or an issue whose GitHub author is your gh login) may change the built-in list's files and your `tier2Paths` with no person asked. Read once at the job's start. Never secret files (`.env*`, `.npmrc`), the gate's Always files (`risk-map.yml`, `.pi/**`, `product-pack.yml`), Claude Code's config or a repo's own `risk-map.yml` entries: those still stop for you. Never a CI, fix, list run or board job for an issue someone else wrote. Lowers a guard on purpose. The panel can change it, for all folders. See [When a plan touches Tier 2](#when-a-plan-touches-tier-2). |
 | `skipTier2Except` | none | The exceptions to `skipTier2`, for all folders (ADR 0034): globs, written as `tier2Paths`, that still ask you in a job that skips Tier 2 rules. Crew keeps them in its checks and sends them to the gate in `CREW_TIER2_GLOBS` for such a job; your approve at their stop frees them for that job. They count with the global `tier2Paths` against the 83 globs the settings may have. An empty list removes the key. The panel sets it (**Exceptions: still ask me for these**). |
+| `modelChoices` | none | The lists the model picker picks from, for `planner`, `worker` and `reviewer` (ADR 0037). See [Let the AI pick models](#let-the-ai-pick-models). Never read from `.crew.json`. |
+| `allowSameModelReview` | `false` | `true`: a review may run on the model that wrote the code, as you set it or as the picker chose it. Crew no longer moves it to another model (#181 off, ADR 0037); the step's model reason and the PR body say so. Lowers a guard on purpose: the review is the only check before crew pushes with no person (`skipPushApproval`) and merges (`autoMerge`), and a review on the writer's model tends to agree with it. Never read from `.crew.json`. |
 | `autoMerge` | `true` | Crew merges a PR it opened with no person once its checks are green, and opens a revert PR when its merge turns the base red (#116, #189, ADR 0024). It needs the same proof of the gate. `false` turns it off. See [Auto merge](#auto-merge). Never read from `.crew.json`. The panel can change it (**Merge my PRs**). |
 | `repos.<folder>.autoMerge` | the global value | `autoMerge` for one folder. It beats the global value. The panel sets it when **Applies to** names the folder. |
 | `autoApprove` | none | Both skips at once. An old settings file has it (`false` turns both off). The panel replaces it with the two skips when you save. |
@@ -120,9 +122,37 @@ The later row wins, for each role:
 | 2 | `settings.json` `models` | You, for all folders |
 | 3 | `.crew.json` `models` | The repo |
 | 4 | `settings.json` `repos.<folder>.models` | You, for one folder |
-| 5 | `crew run --model <role>=<model>` | You, for one job |
+| 5 | The model picker's pick, with `modelChoices` set | The picker, once per job ([Let the AI pick models](#let-the-ai-pick-models)) |
+| 6 | `crew run --model <role>=<model>` | You, for one job |
 
-`CREW_MODELS` replaces rows 1 to 4. Crew reads rows 1 to 4 each time a command moves a job, so a change reaches the next step of a running job. The job keeps row 5.
+`CREW_MODELS` replaces rows 1 to 4, and a CI job has no row 5. Crew reads rows 1 to 4 each time a command moves a job, so a change reaches the next step of a running job. The job keeps rows 5 and 6.
+
+### Let the AI pick models
+
+With `modelChoices` in `settings.json`, an AI picks the model and the reasoning level of the planner, the worker and the reviewer for each job, from lists you set (ADR 0037):
+
+```json
+{
+  "modelChoices": {
+    "planner": ["anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5:high"],
+    "worker": ["anthropic/claude-haiku-5-5:medium", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5:high"],
+    "reviewer": ["openai/gpt-6-sol", "zai/glm-5.3:high"]
+  }
+}
+```
+
+| Rule | What it means |
+| --- | --- |
+| One step per job | Before the job's first planner, worker or reviewer step, one `picker` step reads the task (its first 4000 characters) and the lists. It has no tools. Its cost counts in the job's cost and cap. Later steps, rounds and a go-on use the saved picks: crew never asks again. |
+| The picker's model | `models.picker`, default `anthropic/claude-haiku-5-5:low`. Set it, with a fallback, like any role. A model that is not `anthropic/` runs on Pi in a Claude Code job too, which keeps the step smallest there. |
+| Only your lists | A pick counts only when it is exactly an entry of the role's list, level included. Each list has 2 to 6 entries; for one model, use `models.<role>`. A role with no list keeps its model. |
+| Your `--model` wins | A role that `crew run --model` names is not picked. When it names every listed role, no picker step runs. |
+| A bad answer | The roles keep their own models and the job goes on. Each step's model reason (`modelWhy`, on the job page) says what the picker got wrong. |
+| A picked role's fallback | The role's own model. When the pick is the role's own model at another level, its fallback stays. |
+| Claude Code engine | In a `claude` job, list entries that run on Claude Code with `:off` or `:minimal` are left out: Claude Code refuses those levels. |
+| Where | `settings.json` only, for all folders: never `.crew.json`, which a worker can write. Never in CI. The panel cannot edit the lists yet. |
+
+A review still runs on another model than the one that wrote the code (#181) unless you turn that off with `allowSameModelReview`.
 
 ### Fallback models
 

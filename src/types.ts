@@ -19,10 +19,11 @@ export type { Answer, AutoCause, AutoMergeState, Checkpoint, JudgeCall } from ".
 
 /**
  * `triager` (#114): reads the repo's issues and PRs that crew lists, before a New job starts, and answers whether the work exists.
+ * `picker` (ADR 0037): with `modelChoices` in the settings, picks the planner's, worker's and reviewer's models once, at the job's first such step. No tools.
  * `chat` (#265, ADR 0031): answers a person's question about a repo or a job. It has a model and tools of its own in the settings, but its step runs as the `reviewer`
  * for the gate (src/chat.ts), and it is never a job step: no job's `steps` has one.
  */
-export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager" | "chat";
+export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager" | "picker" | "chat";
 
 export type JobStatus =
 	| "planning"
@@ -259,6 +260,11 @@ export interface Job {
 	models?: Partial<Record<Role, string>>;
 	/** A Claude Code job's models and fallbacks as its config had them at the start (fix-INT1): its steps run on these, never on a later `.crew.json` in its tree. */
 	startModels?: { models: Record<Role, string>; fallbacks?: Partial<Record<Role, string>> };
+	/**
+	 * The model picker's answer (ADR 0037), made once, at the job's first planner, worker or reviewer step: the roles it was asked
+	 * (`asked`), the models it picked from `modelChoices` with why, and what it got wrong (`problem`). `jobConfig` lays `models` on.
+	 */
+	picks?: { asked: Role[]; models: Partial<Record<Role, string>>; why: Partial<Record<Role, string>>; problem?: string };
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` (or the default sandbox, #186) at the job's first step; every container of the job uses these. */
@@ -307,8 +313,8 @@ export interface Job {
 	branchTips?: Record<string, string>;
 	/** The judge's model calls in this job (#208: at most MAX_JUDGE_CALLS). */
 	judgeCalls?: number;
-	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
-	sameModelReview?: true;
+	/** #181: a review ran on the model that wrote the code: `true`, as no other was set; `"allowed"`, as `allowSameModelReview` is on (ADR 0037). The PR body says so. */
+	sameModelReview?: true | "allowed";
 	/** A person approved something in this job (`crew approve`): crew never merges its PR on its own (#116). */
 	personApproved?: true;
 	/** A Claude Code step of this job failed its live hook check (#195), or a Pi step was refused for its markers (#309): no proof of the gate (ADR 0024). */

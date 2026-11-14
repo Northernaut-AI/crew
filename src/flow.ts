@@ -20,7 +20,7 @@ import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, needsFiling, withoutFindings } from "./issues.ts";
 import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
-import { dockerCli, nestedGitDirs, prepareSandbox, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
+import { dockerCli, nestedGitDirs, prepareSandbox, ranWork, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
 import { goesOnBy, goOnWhileOff, type StopId } from "./flow-go-on.ts";
@@ -238,7 +238,7 @@ export class Crew {
 				switch (job.status) {
 					case "planning": {
 						// No step yet, so setup may never have finished: a crash, or a job from before setup failures cancelled it.
-						if (!job.steps.some((s) => s.role !== "triager")) {
+						if (!ranWork(job)) {
 							const { branch } = await this.actions.head(job.repo);
 							if (branch !== job.branch) return this.stop(job, "cancelled", `branch setup never finished (on ${branch || "a detached HEAD"}); refusing to plan here`);
 							const merge = job.mergeBase && !job.syncMerge ? await startSync(this.actions, job, job.mergeBase, dirname(this.store.dir)) : undefined; // a conflict fix starts its merge (#94), also after a crash: never planned without it

@@ -350,18 +350,34 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
 | `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment (crew's and the gate's readers, `envReaderFor`, #217), it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
 | `judgePrompt` | The judge's prompt, data only and fenced: the task, the plan, the diff, the commands with Jev's rating, and up to 20 of the person's earlier answers; a grant given in the sandbox only for a step in a sandbox with no network (`inSandboxNoNetwork`, fix round 2 N2). |
-| `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
+| `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. With the job's model picks laid on (ADR 0037). |
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
 | `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
 | `LayerCtx` | What the judge needs from the dispatcher. |
 | `dropCheckpoints` | A job that ended (done or cancelled) deletes its checkpoint refs; a failure goes in the note. |
 | `JUDGE_MAX_JEV`, `MAX_JUDGE_CALLS`, `JUDGE_TIMEOUT_MS` | 0.7, 3 calls, 2 minutes. |
 
+## src/flow-pick.ts
+
+| Name | Purpose |
+| --- | --- |
+| `pickModels` | The model picker's one step (ADR 0037), before a job's first planner, worker or reviewer step: nothing with no list left to pick; else the step, and its picks saved on the job. A failed step or a bad answer records `problem` and never stops the job. True when a step ran. |
+
+## src/model-picks.ts
+
+The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
+
+| Name | Purpose |
+| --- | --- |
+| `routableChoices` | The `modelChoices` lists still to pick for a job: none in CI, once it has picks, once a work step ran (`ranWork`: lists added later never move a running job), or for a role its `--model` names. A `claude` job drops entries Claude Code would run at `:off` or `:minimal`; a list left with fewer than two is no choice. |
+| `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. |
+| `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. |
+
 ## src/review-model.ts
 
 | Name | Purpose |
 | --- | --- |
-| `stepModel` | A new step's model (#181): a reviewer on the model of a worker step of the job runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, with why (`modelWhy`); with none, on the same model at a higher level, and the job's PR body says so (`sameModelReview`). |
+| `stepModel` | A new step's model (#181): a reviewer on the model of a worker step of the job runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, with why (`modelWhy`); with none, on the same model at a higher level, and the job's PR body says so (`sameModelReview`). With `allowSameModelReview` (ADR 0037) it keeps the writer's model and the PR body says #181 is off. |
 | `higherLevel` | `:high`, or one level above the model's own. |
 
 ## src/calls.ts
@@ -761,6 +777,7 @@ The Docker sandbox for local jobs. See `docs/adr/0002-local-sandbox.md`.
 
 | Name | Purpose |
 | --- | --- |
+| `ranWork` | A step other than the triager's or the picker's ran (neither has bash): the job's sandbox was decided and its setup finished (ADR 0037). |
 | `DockerCli`, `dockerCli` | The Docker commands crew uses: the type, and the real one. |
 | `GitMount`, `gitMount` | How the read-only `.git` is mounted: the type, and the check that finds it. |
 | `sandboxRunArgs` | The arguments of `docker run`. |
@@ -1035,6 +1052,7 @@ The base branch (#131), for `src/actions.ts`.
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
 | `planFixPrompt` | The message that goes on in the planner's session with the plan-shape errors (#231). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
+| `MAX_PICK_TASK`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the cheapest-model rule, the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
@@ -1055,6 +1073,17 @@ The user's house rules (#272, ADR 0030). Prompt text only: they cannot widen the
 | `resolveHouseRules` | A folder's own text (an empty one too) over the global text. |
 | `houseRulesBlock` | The block a step gets: a heading, the order sentence and the rules, or undefined with no rules. The Pi engine writes it to a file for `--append-system-prompt`, the durable engine to a section, the Claude Code engine to `system.md`. Never for the judge (`noContext`). |
 | `applyHouseRules` | One scope's new value from a save: an empty global text removes the key, an empty folder text stays (no rules there), `null` removes a folder's override. |
+
+## src/settings-models.ts
+
+The model keys of crew's settings, out of `src/settings.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_MODEL_CHOICES` | The most entries one `modelChoices` list may have (6). |
+| `isPlainObject` | An object that is not an array or null. |
+| `checkModels` | `models` as written: an object of role to a model setting (`checkModelSetting`), for a known role. |
+| `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. |
 
 ## src/settings.ts
 
@@ -1222,12 +1251,14 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `repoConfig` | Reads `.crew.json`, with no checks. |
 | `loadConfig` | Returns the defaults, merged with the settings, `.crew.json` and the operator's models. `layers.sandbox` (settings `sandbox`, #186): `on` sets `DEFAULT_SANDBOX` (with `sandboxFrom: "settings"`) where `.crew.json` has no `sandbox`; `auto` or `off` goes to `sandboxDefault`; `sandboxDefault` and `sandboxFrom` keys in `.crew.json` are dropped. |
 | `withJobModels` | Puts a job's own models over a config, and checks the result. A role it names has no fallback. |
-| `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1). |
+| `jobConfig` | A job's config for its steps: `withJobModels`, then a Claude Code job's models and fallbacks as saved at its start (`startModels`), so a worker's edit of `.crew.json` cannot move a step to Pi or change the proof (fix-INT1); then the model picker's picks (`applyPicks`). |
+| `applyPicks` | The model picker's picks over the role models, never over `--model` (ADR 0037). A picked role falls back to its own model; a pick of its own model at another level keeps its fallback. Idempotent. |
 | `validModelName` | Is this a model name that crew can pass to Pi? |
 | `sameModel` | The same model, whatever its reasoning level (fallbacks, #181, the judge). |
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
 | `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
+| `PICK_ROLES` | The roles the model picker may pick a model for: planner, worker, reviewer (ADR 0037). |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
 | `DEFAULT_CHAT_BUDGET_USD`, `MAX_CHAT_BUDGET_USD` | What one chat answer may spend by default ($0.05) and at most ($5): the bounds of `chatBudget` in settings (#265). |
@@ -1413,7 +1444,7 @@ Proof that a run's steps get the northernaut-pi gate (#188, ADR 0024). The gate 
 | `gateProven` | Not crew-plain, plain `pi`, the gate's files installed where Pi loads them (fix round 4), the gate's own package source in Pi's settings (Northernaut-AI/northernaut-pi on GitHub, in any spelling Pi takes, host and owner in any case; a source that only ends in `northernaut-pi` is another package), and every filter that applies keeps the gate's file `extensions/permission-gate.ts`, with Pi's own rules and globs: every entry of that source (not only the first) and its `extensions` filter (`pi config` writes `-extensions/permission-gate.ts` there), every local path entry that is the gate's install folder or a folder whose `package.json` names `northernaut-pi` (a local path crew cannot resolve is no proof), the top-level `extensions` of Pi's settings and of the `.pi/settings.json` in the folder where the steps run, for the files they load (as in Pi, never a package's files: a person's own globs keep the proof; another path to the gate's file that they load and turn off outranks the package and is no proof). A real entry in that `.pi/settings.json` is proof only as an `autoload: false` change of a personal one that does not turn the gate off: any other loads the gate from inside the job's tree. A glob crew cannot read (braces, classes, extglobs), or a spelling of the source crew cannot read, is no proof. Unknown is no proof. The skips' default and auto merge (with the job's own tree) need it. |
 | `jobGateProven` | The proof on the job's engine (ADR 0024, combined branch): Pi and durable, `gateProven`; Claude Code, crew's own hook, proven by phase 1's live check on each Claude Code step, unless a step failed it (`gateUnseen`); a model that is not `anthropic/*` (`runsOnClaudeCode`) runs on Pi and needs `gateProven` too. `crew run`, `afterBranch`, auto merge and the panel's default skips (`defaultGateProven`) use it. |
 | `sandboxBashProven` | `gateProven` with `extensions/sandbox-bash.ts` among the package's files that must load (#186 review C1): false for crew-plain, a `CREW_PI` of your own, a filter in Pi's settings or in the repo's `.pi/settings.json` that drops sandbox-bash, or a source crew cannot read. `PiEngine` refuses a sandboxed step without it, and the default sandbox falls back to the host. A static proof: another package that registers its own `bash` is past it. | `sandboxExtensionArgs` gives a sandboxed step's `--no-extensions` and `-e` arguments for exactly the gate and sandbox-bash of the package Pi's personal settings name (undefined when no such folder has both files). The static proof stays as the early message; the load marker (`src/pi-markers.ts`) is the proof at run time.
-| `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks included) and of its steps (their fallbacks included). |
+| `runsOnClaudeCode`, `LIVE_CHECK_FAILED`, `configModels`, `stepModels` | RouterEngine's rule for the models it runs on Claude Code; the refusals of the live hook check (src/engines/claude-json.ts), which set `gateUnseen` in `runWithFallback`; the models of a job's config (fallbacks and the model picker's lists included, ADR 0037) and of its steps (their fallbacks included). |
 | `filterKeepsGate` | Pi's `applyPatterns` for the gate's file in a package entry: absent all, `[]` none, plain globs select, then every `!glob` drops, `+path` adds back, `-path` drops, whatever their order (what `pi config` writes). |
 | `gitRepoOf` | A package source as Pi reads it: a git repo (host, `owner/repo`), `other` (npm, or a local path), or undefined for a git spelling crew does not read. |
 | `piGlob` | One glob as Pi's minimatch reads it (case-sensitive; `*`, `?` and `**` never match a name that starts with a dot; a last `**` takes at least one name), for `*`, `**`, `?` and plain text; undefined for other syntax. |
@@ -1778,7 +1809,7 @@ Moved from `src/panel/data.ts` for its file limit (#268).
 | `gatePackageInstalled` | Is the northernaut-pi package in Pi's settings? |
 | `realExec` | Runs a command with no shell, for at most 5 seconds. A spawn that throws at once (a `.cmd` on Windows, #227) is a failed result, never a rejection. |
 | `mcpServerNames` | Names only, never values. |
-| `configuredProviders` | The providers of the models jobs run with by `settings.json`, for the Provider logins row (#212): each role's model and fallback after the global models, and after each folder's on top (`layerModels`), so a default every role replaces is not asked; a name with no `provider/` part is skipped; no `.crew.json`. With the Claude Code engine, `anthropic` is left out. |
+| `configuredProviders` | The providers of the models jobs run with by `settings.json`, for the Provider logins row (#212): each role's model and fallback after the global models, and after each folder's on top (`layerModels`), so a default every role replaces is not asked; a name with no `provider/` part is skipped; no `.crew.json`. The picker's model counts, with every `modelChoices` entry, only when the lists are set (ADR 0037). With the Claude Code engine, `anthropic` is left out. |
 | `checkHealth` | Runs all [System checks](panel.md#system-tab). The gate row is warn when the installed gate is older than ab2a368 (`missingGateRules`). |
 | `gateRulesFile` | The gate rules file crew loads (`gateRulesSource`), or nothing. The Permission gate and Claude Code gate rules checks name its source and commit (`git rev-parse`), and every other copy (an installed or local-path package, the dev checkout) whose commit differs, which crew does not use; a warning when the source is older than the dev checkout or crew's pin (`rulesAgeProblem`). |
 | `sandboxCheck` | The System tab's `sandbox` row (#186), as a job's first step decides: "off: set in Settings" for settings `off`; a warn "off: the Claude Code engine cannot use the sandbox" when new jobs start on another engine than Pi, or "off: crew cannot see northernaut-pi's sandbox-bash extension in Pi's settings" when `sandboxBashProven` fails for Pi's folder (review M2), both with no Docker call; else `probeDocker` (the jobs' own probe): "on (Docker <version>)", or a warn "off: <problem>". Each "off" is a fail when settings say `on`. |

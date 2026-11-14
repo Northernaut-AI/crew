@@ -190,7 +190,7 @@ export function prBody(job: Job): string {
 		...(job.skipMergeApproval ? ["Merge approval skipped: crew merges this PR itself, with no person approving, when every check passed and the review approved this commit. If it does not, the job page says why (ADR 0028)."] : []),
 		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, its head is the commit crew pushed, a check succeeded and none failed or runs, and no stop applies (ADR 0012).`] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
-		...(job.sameModelReview ? ["The review used the same model that wrote the code, at a higher reasoning level: no other model was set (#181)."] : []),
+		...(job.sameModelReview === "allowed" ? ["The review used the same model that wrote the code: allowSameModelReview is on (#181 off)."] : job.sameModelReview ? ["The review used the same model that wrote the code, at a higher reasoning level: no other model was set (#181)."] : []),
 		"",
 		"<details><summary>Plan</summary>",
 		"",

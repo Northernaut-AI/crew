@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
-import { ALLOWED_TOOLS, checkModelSetting, type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
+import { type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
+import { checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
 import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor, retireAskNames } from "./owner-rules.ts";
 import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
@@ -50,6 +51,10 @@ export interface CrewSettings extends OwnerRules {
 	tier2?: Tier2Mode;
 	/** For every repo, under each repo's `.crew.json`. A role's model, or `{ model, fallback }` (#117). */
 	models?: ModelSettings;
+	/** The model picker's lists (ADR 0037): with one, a job's first planner, worker or reviewer step picks their models. Never in `.crew.json`. */
+	modelChoices?: Partial<Record<Role, string[]>>;
+	/** A review may run on the model that wrote the code (#181 off, ADR 0037): the only check before an unattended push gets weaker. Absent: off. */
+	allowSameModelReview?: boolean;
 	/**
 	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml (or the built-in list, with none: they only add, #153).
 	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
@@ -139,7 +144,7 @@ export interface SettingsUpdate extends OwnerRules {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -149,7 +154,6 @@ export type Tier2Mode = (typeof TIER2_MODES)[number];
 const checkTier2 = (v: unknown) => {
 	if (v !== undefined && !TIER2_MODES.includes(v as Tier2Mode)) throw new Error(`tier2 must be one of ${TIER2_MODES.join(", ")}`);
 };
-const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 export const settingsFile = (home: string) => join(home, "settings.json");
 export { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine };
@@ -163,17 +167,6 @@ export const repoEntry = (settings: CrewSettings, folder: string, platform: Node
 	const key = repoKey(settings, folder, platform);
 	return key === undefined ? undefined : settings.repos?.[key];
 };
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-
-function checkModels(v: unknown, where: string): ModelSettings {
-	if (!isPlainObject(v)) throw new Error(`${where} must be an object of role: model`);
-	for (const [role, model] of Object.entries(v)) {
-		if (!ROLES.includes(role as Role)) throw new Error(`${where}: no role named ${role}`);
-		checkModelSetting(role, model, where);
-	}
-	return v as ModelSettings;
-}
 
 /** A cap a typo cannot turn into no cap: a finite number above 0, at most MAX_SPEND_CAP_USD. A window only with a cap: alone it would do nothing. */
 function checkSpend(v: Record<string, unknown>): void {
@@ -190,7 +183,7 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 	if (!isPlainObject(raw)) throw new Error("settings must be an object");
 	const v = retireAskNames(raw); // a file from before ADR 0033: never asks less
 	if (v.askFor !== undefined) checkAskFor(v.askFor);
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
@@ -202,6 +195,7 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 	if (v.houseRules !== undefined) checkHouseRules(v.houseRules);
 	const claude = v.claude === undefined ? undefined : checkClaudeSettings(v.claude, platform);
 	if (v.models !== undefined) checkModels(v.models, "models");
+	if (v.modelChoices !== undefined) checkModelChoices(v.modelChoices);
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.skipTier2Except !== undefined) checkGlobs(v.skipTier2Except, "skipTier2Except");
 	if (v.skipTier2Except !== undefined) cleanGlobs([...new Set([...((v.tier2Paths as string[] | undefined) ?? []), ...(v.skipTier2Except as string[])])], "skipTier2Except with tier2Paths"); // both go to the gate (#145)
@@ -394,6 +388,6 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 		const s = readSettings(home);
 		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
 		const houseRules = houseRulesFor(s, base);
-		return houseRules ? { ...cfg, houseRules } : cfg;
+		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(s.modelChoices ? { modelChoices: s.modelChoices } : {}), ...(s.allowSameModelReview ? { allowSameModelReview: true } : {}) };
 	};
 }

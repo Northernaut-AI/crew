@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { budgetStop, remainingUsd, reserveBudget } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
 import { jobTier2Globs } from "./ci-checks.ts";
-import { type CrewConfig, sameModel } from "./config.ts";
+import { applyPicks, type CrewConfig, sameModel } from "./config.ts";
 import { envReaderFor, type EnvReader, listPrecedents, personOnly, recordDecisions } from "./decisions.ts";
 import type { StepError } from "./engine.ts";
 import { shownCommand } from "./engines/durable-gate.ts";
@@ -49,8 +49,12 @@ export interface LayerCtx {
 	runTests: TestRunner;
 }
 
-/** The judge's model and why: the reviewer's when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level. */
-export function judgeModel(cfg: CrewConfig): { model: string; why: string } {
+/**
+ * The judge's model and why: the reviewer's when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher
+ * level. With the job's model picks laid on (ADR 0037): the loop's config can be from before the picker ran.
+ */
+export function judgeModel(base: CrewConfig, job: Pick<Job, "models" | "picks"> = {}): { model: string; why: string } {
+	const cfg = applyPicks(base, job);
 	const { worker, reviewer } = cfg.models;
 	if (!sameModel(reviewer, worker)) return { model: reviewer, why: "the reviewer's model" };
 	const fallback = cfg.fallbacks?.reviewer;
@@ -132,7 +136,7 @@ export async function judgeGrant(ctx: LayerCtx, job: Job, step: Step): Promise<b
 	const over = budgetStop(job, ctx.store);
 	const left = remainingUsd(job, ctx.store);
 	if (over || left <= 0) return say(`the judge was not asked: ${over ?? "no budget left"}`);
-	const { model, why } = judgeModel(ctx.cfg);
+	const { model, why } = judgeModel(ctx.cfg, job);
 	const call: JudgeCall = { model, modelWhy: why, commands: pending.map((p) => p.command), reason: "", cost: 0 };
 	step.judge = call;
 	const from = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;

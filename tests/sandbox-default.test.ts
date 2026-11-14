@@ -135,6 +135,9 @@ describe("the default sandbox (#186)", () => {
 		const triaged = job({ steps: [{ role: "triager", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0 }] });
 		await prepareSandbox(triaged, auto, docker);
 		assert.deepEqual(triaged.sandboxCfg, DEFAULT_SANDBOX, "a triager step has no bash: the planner is still the first step");
+		const picked = job({ steps: [{ role: "picker", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0 }] });
+		await prepareSandbox(picked, auto, docker);
+		assert.deepEqual(picked.sandboxCfg, DEFAULT_SANDBOX, "a picker step has no tools (ADR 0037): the planner is still the first step");
 	});
 
 	test("an engine or profile that cannot use the sandbox, or a container that cannot start: the host, with the reason", async () => {

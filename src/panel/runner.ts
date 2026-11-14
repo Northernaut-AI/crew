@@ -17,7 +17,7 @@ import { approvalsArgs, costCapArgs, modelArgs } from "./run-args.ts";
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
 const RUN_ID = /^r[a-z0-9]{12,24}$/;
-const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"];
+const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager", "picker"];
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench", "chat"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
