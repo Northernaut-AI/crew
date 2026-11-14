@@ -4,6 +4,8 @@ import { ALLOWED_TOOLS, applyPicks, DEFAULTS, jobConfig } from "../src/config.ts
 import { configModels } from "../src/gate-proof.ts";
 import { checkSettings } from "../src/settings.ts";
 import { parsePicks, pickedWhy, routableChoices } from "../src/model-picks.ts";
+import { stepModel } from "../src/review-model.ts";
+import { prBody } from "../src/flow-steps.ts";
 import type { Job, Role } from "../src/types.ts";
 
 /** ADR 0037: the model picker. */
@@ -90,5 +92,27 @@ describe("the picks", () => {
 		assert.match(pickedWhy(job, "reviewer", "r/0") ?? "", /did not pick \(no pick for reviewer\)/);
 		assert.equal(pickedWhy(job, "planner", "p/0"), undefined);
 		assert.equal(pickedWhy({}, "worker", "w/1"), undefined);
+	});
+});
+
+describe("allowSameModelReview: #181 off when the owner says so", () => {
+	const W = "anthropic/claude-sonnet-5-5";
+	const writer = () => ({ id: "j1", task: "t", repo: "/r", branch: "crew/j1", round: 2, status: "reviewing", costTotal: 0, costCap: 5, steps: [{ role: "worker", round: 1, sessionId: "s", model: W, status: "done", startedAt: "", cost: 0 }] }) as unknown as Job;
+	const cfg = { ...DEFAULTS, models: { ...DEFAULTS.models, reviewer: W }, fallbacks: { reviewer: "zai/glm-5.3" } };
+
+	test("on: the reviewer keeps the worker's model, and the PR body says so", () => {
+		const job = writer();
+		const r = stepModel(job, "reviewer", { ...cfg, allowSameModelReview: true });
+		assert.equal(r.model, W);
+		assert.match(r.modelWhy ?? "", /allowSameModelReview is on, so the review runs on it \(#181 off\)/);
+		assert.equal(job.sameModelReview, "allowed");
+		assert.match(prBody(job), /The review used the same model that wrote the code: allowSameModelReview is on \(#181 off\)\./);
+		assert.doesNotMatch(prBody(job), /higher reasoning level/);
+	});
+
+	test("off (absent): #181 moves the review as before", () => {
+		const job = writer();
+		assert.equal(stepModel(job, "reviewer", cfg).model, "zai/glm-5.3");
+		assert.equal(job.sameModelReview, undefined);
 	});
 });

@@ -233,6 +233,7 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 	delete cfg.sandboxFrom;
 	delete cfg.houseRules; // a worker's `.crew.json` cannot give the steps rules (#272)
 	delete cfg.modelChoices; // nor the model picker's lists (ADR 0037)
+	delete cfg.allowSameModelReview; // nor turn #181 off
 	if (layers.sandbox === "on" && !cfg.sandbox) Object.assign(cfg, { sandbox: { ...DEFAULT_SANDBOX }, sandboxFrom: "settings" }); // as a `.crew.json` sandbox: Docker missing fails the job
 	else if (layers.sandbox && layers.sandbox !== "on") cfg.sandboxDefault = layers.sandbox;
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);

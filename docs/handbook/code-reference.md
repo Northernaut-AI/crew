@@ -377,7 +377,7 @@ The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
 
 | Name | Purpose |
 | --- | --- |
-| `stepModel` | A new step's model (#181): a reviewer on the model of a worker step of the job runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, with why (`modelWhy`); with none, on the same model at a higher level, and the job's PR body says so (`sameModelReview`). |
+| `stepModel` | A new step's model (#181): a reviewer on the model of a worker step of the job runs on the reviewer's fallback, else the planner's model or fallback, else the worker's fallback, with why (`modelWhy`); with none, on the same model at a higher level, and the job's PR body says so (`sameModelReview`). With `allowSameModelReview` (ADR 0037) it keeps the writer's model and the PR body says #181 is off. |
 | `higherLevel` | `:high`, or one level above the model's own. |
 
 ## src/calls.ts

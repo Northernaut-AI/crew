@@ -313,8 +313,8 @@ export interface Job {
 	branchTips?: Record<string, string>;
 	/** The judge's model calls in this job (#208: at most MAX_JUDGE_CALLS). */
 	judgeCalls?: number;
-	/** #181: a review ran on the model that wrote the code, as no other was set; the PR body says so. */
-	sameModelReview?: true;
+	/** #181: a review ran on the model that wrote the code: `true`, as no other was set; `"allowed"`, as `allowSameModelReview` is on (ADR 0037). The PR body says so. */
+	sameModelReview?: true | "allowed";
 	/** A person approved something in this job (`crew approve`): crew never merges its PR on its own (#116). */
 	personApproved?: true;
 	/** A Claude Code step of this job failed its live hook check (#195), or a Pi step was refused for its markers (#309): no proof of the gate (ADR 0024). */

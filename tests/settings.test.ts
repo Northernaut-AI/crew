@@ -437,3 +437,14 @@ describe("modelChoices: the lists the model picker may choose from (ADR 0037)", 
 		assert.deepEqual(updateSettings({ modelChoices: lists }, { fileIssues: false }).modelChoices, lists);
 	});
 });
+
+test("allowSameModelReview comes from settings only (ADR 0037)", () => {
+	assert.equal(checkSettings({ allowSameModelReview: true }).allowSameModelReview, true);
+	assert.throws(() => checkSettings({ allowSameModelReview: "yes" }), /allowSameModelReview must be true or false/);
+	const home = tempDir("crew-same-");
+	const repo = tempDir("crew-same-repo-");
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ allowSameModelReview: true }));
+	writeFileSync(join(repo, ".crew.json"), JSON.stringify({ allowSameModelReview: true }));
+	assert.equal(settingsConfigFor(home)(repo).allowSameModelReview, true);
+	assert.equal(loadConfig(repo).allowSameModelReview, undefined, "a worker can write .crew.json");
+});

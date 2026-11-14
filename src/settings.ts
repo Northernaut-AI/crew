@@ -53,6 +53,8 @@ export interface CrewSettings extends OwnerRules {
 	models?: ModelSettings;
 	/** The model picker's lists (ADR 0037): with one, a job's first planner, worker or reviewer step picks their models. Never in `.crew.json`. */
 	modelChoices?: Partial<Record<Role, string[]>>;
+	/** A review may run on the model that wrote the code (#181 off, ADR 0037): the only check before an unattended push gets weaker. Absent: off. */
+	allowSameModelReview?: boolean;
 	/**
 	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml (or the built-in list, with none: they only add, #153).
 	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
@@ -142,7 +144,7 @@ export interface SettingsUpdate extends OwnerRules {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -386,6 +388,6 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 		const s = readSettings(home);
 		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
 		const houseRules = houseRulesFor(s, base);
-		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(s.modelChoices ? { modelChoices: s.modelChoices } : {}) };
+		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(s.modelChoices ? { modelChoices: s.modelChoices } : {}), ...(s.allowSameModelReview ? { allowSameModelReview: true } : {}) };
 	};
 }
