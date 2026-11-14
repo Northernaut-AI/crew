@@ -963,10 +963,10 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
-| `benchTotals` | The totals of one side; the touches only over the jobs known on both sides. |
+| `benchTotals` | The totals of one side; the touches only over the jobs known on both sides; `pickerCost`, the model picker's share of the cost (#354). |
 | `testsWhere` | Where a replay runs the job's tests, as the job ran them: `sandbox` (`sandboxCfgOf` gives it a sandbox), `host`, or no tests. |
 | `Bench` | The run. Each job replays with its own sandbox decision: in a container with its saved `sandboxCfg` (checked first by `noSandbox`: the engine, `sandboxBashProven`, `probeDocker`), else on the host, whatever today's config says (#186 review I5). Each step's allowed list, repo scripts and sandbox grants are built with `allowedFor` and `inSandboxNoNetwork` on the replay's own state (#245), so a host replay gets no allowed list (a host job that opted in to crew's test run keeps it), and `scriptShell` goes with the repo's script commands, as in the job flow (#260). Methods: `run`, `replay`, `noSandbox`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
-| `formatBench` | What `crew bench` prints: each job now and before, and the totals. |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost (#354). |
 
 ## src/git-guard.ts
 
