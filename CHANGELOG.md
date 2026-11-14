@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- Settings, Models: **Let the AI pick models** edits `modelChoices` (one list per role for the planner, the worker and the reviewer, 2 to 6 models each) and **Let a review use the writer's model** sets `allowSameModelReview`, with its risk on the on line (#352). Both are for all folders; a folder scope shows them disabled. A panel save before this change accepted `allowSameModelReview` and dropped it with no error; now it is saved. Service worker cache `crew-panel-v49`. `Tier 2: src/settings.ts, src/settings-models.ts`.
 - CODEOWNERS: `@oecer` is a code owner of every file, beside `@furkanemirsefa`. `Tier 2: .github/CODEOWNERS`.
 - Docs: `AGENTS.md`, `CONTRIBUTING.md` and `SECURITY.md` say that where the owner turned a stop off in crew's settings (ADR 0036), no person approves it, and an agent may change any file of this repo, the engine, the gate rules and Tier 2 files included. Only crew's own state stays closed, by the gate's refusal. The ADR rule stays, written in the same PR.
 - Settings, Rules: **The rules in force** no longer lists Tier 2 paths (#344). **All Tier 2 paths** under Approvals and merge is the one list of them: it shows the globs in force for the scope, so it no longer disagrees with a folder that has a `risk-map.yml`, and it holds your own paths. The Rules page says where they are. The Tier 2 stop row stays. Service worker cache `crew-panel-v47`.

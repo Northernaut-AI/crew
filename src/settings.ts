@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 import { type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
-import { checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
+import { applyModelChoices, checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
 import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor, retireAskNames } from "./owner-rules.ts";
 import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
@@ -117,6 +117,7 @@ export interface SettingsUpdate extends OwnerRules {
 	skipPushApproval?: boolean;
 	skipTier2?: boolean;
 	headless?: boolean; runTests?: boolean; askFor?: AskFor; // always global (ADR 0036); askFor merges row by row
+	modelChoices?: Partial<Record<Role, string[]>>; allowSameModelReview?: boolean; // always global (ADR 0037, #352); the lists are replaced whole
 	/** Replaces the exceptions to Skip Tier 2 rules; always global. Empty clears them. */
 	skipTier2Except?: string[];
 	autoApprove?: boolean;
@@ -280,7 +281,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
@@ -315,6 +316,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
 	if (update.repoScriptCommands !== undefined) next.repoScriptCommands = update.repoScriptCommands; // inside the gate, after its checks: the panel can already grant a refused command
 	if (update.summaryMinutes !== undefined) next.summaryMinutes = update.summaryMinutes; // when the panel shows the calls that can wait (#182)
+	applyModelChoices(next, update); // the panel is the owner's (ADR 0036); allowSameModelReview lowers a guard, and the page states its risk
 	if (update.tier2 !== undefined) {
 		checkTier2(update.tier2);
 		if (update.tier2 === "ask") delete next.tier2;
