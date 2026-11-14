@@ -19,7 +19,7 @@ export function checkModels(v: unknown, where: string): ModelSettings {
 	return v as ModelSettings;
 }
 
-/** `modelChoices` (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to MAX_MODEL_CHOICES distinct names crew can pass to Pi. One name is `models.<role>`. */
+/** `modelChoices` (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to MAX_MODEL_CHOICES distinct names crew can pass to Pi. A list of one is refused, with a message that points to `models.<role>`. */
 export function checkModelChoices(v: unknown): Partial<Record<Role, string[]>> {
 	if (!isPlainObject(v)) throw new Error("modelChoices must be an object of role: [models]");
 	for (const [role, list] of Object.entries(v)) {
