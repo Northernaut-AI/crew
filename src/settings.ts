@@ -106,6 +106,7 @@ export interface RepoSettings extends OwnerRules {
 	autoMerge?: boolean;
 	/** This folder's house rules, replacing the global ones here; an empty text means none (#272). */
 	houseRules?: string;
+	modelChoices?: Partial<Record<Role, string[]>>; // this folder's picker lists: each replaces the global list of its role (#353)
 }
 
 export const SPEND_WINDOWS = ["day", "month", "total"] as const;
@@ -211,7 +212,8 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 		for (const [repo, entry] of Object.entries(v.repos)) {
 			if (!isLocalPath(repo)) throw new Error(`repos: ${repo} must be an absolute local path without ..`);
 			if (!isPlainObject(entry)) throw new Error(`repos: ${repo} must be an object`);
-			for (const key of Object.keys(entry)) if (![...OWNER_KEYS, "models", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge", "houseRules"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			for (const key of Object.keys(entry)) if (![...OWNER_KEYS, "models", "modelChoices", "tier2Paths", "tier2Exclude", "autoAnswer", "autoMerge", "houseRules"].includes(key)) throw new Error(`repos: ${key} cannot be set for one folder`);
+			if (entry.modelChoices !== undefined) checkModelChoices(entry.modelChoices, `repos: ${repo}: `);
 			for (const key of ["autoAnswer", "autoMerge"]) if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error(`repos: ${repo}: ${key} must be true or false`);
 			checkOwnerRules(entry, `repos: ${repo}: `);
 			if (entry.houseRules !== undefined) checkHouseRules(entry.houseRules, `repos: ${repo}: houseRules`);
@@ -390,6 +392,7 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 		const s = readSettings(home);
 		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
 		const houseRules = houseRulesFor(s, base);
-		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(s.modelChoices ? { modelChoices: s.modelChoices } : {}), ...(s.allowSameModelReview ? { allowSameModelReview: true } : {}) };
+		const modelChoices = { ...s.modelChoices, ...repoEntry(s, base)?.modelChoices }; // a folder's list replaces its role's global one (#353)
+		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(Object.keys(modelChoices).length ? { modelChoices } : {}), ...(s.allowSameModelReview ? { allowSameModelReview: true } : {}) };
 	};
 }

@@ -1083,7 +1083,7 @@ The model keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `MAX_MODEL_CHOICES` | The most entries one `modelChoices` list may have (6). |
 | `isPlainObject` | An object that is not an array or null. |
 | `checkModels` | `models` as written: an object of role to a model setting (`checkModelSetting`), for a known role. |
-| `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. |
+| `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. `prefix` (`repos: <folder>: `) goes before each message for a folder's lists (#353). |
 | `applyModelChoices` | A panel save of `modelChoices` and `allowSameModelReview` (#352): always for all folders, also with `repo`. An empty object clears the lists; `false` removes the switch. |
 
 ## src/settings.ts

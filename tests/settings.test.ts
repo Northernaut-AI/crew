@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 import { DEFAULTS, loadConfig, operatorModels, parseModelArgs, validateConfig, withJobModels } from "../src/config.ts";
 import { checkSettings, folderKey, globProblem, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS, readSettings, repoEntry, repoKey, resolveRunOptions, saveSettings, settingsConfigFor, settingsFile, updateSettings } from "../src/settings.ts";
 import { gateTier2Globs } from "../src/ci-checks.ts";
+import { configModels } from "../src/gate-proof.ts";
 import { ALWAYS_TIER2, CREW_ALWAYS_TIER2, DEFAULT_TIER2, dropCovered } from "../src/tier2-lists.ts";
 import { globMatcher } from "./fixtures/gate-rules.ts";
 import { proofOnlySkips } from "../src/run-options.ts";
@@ -419,7 +420,26 @@ describe("modelChoices: the lists the model picker may choose from (ADR 0037)", 
 		assert.throws(() => checkSettings({ modelChoices: { worker: Array.from({ length: 7 }, (_, i) => `a/m${i}`) } }), /at most 6/);
 		assert.throws(() => checkSettings({ modelChoices: ["a/b"] }), /modelChoices must be an object/);
 		assert.throws(() => checkSettings({ modelChoices: { worker: "a/b" } }), /modelChoices: worker must be a list/);
-		assert.throws(() => checkSettings({ repos: { [resolve("/w/app")]: { modelChoices: { worker: ["a/b", "a/c"] } } } }), /cannot be set for one folder/);
+		const app = resolve("/w/app");
+		assert.deepEqual(checkSettings({ repos: { [app]: { modelChoices: { worker: ["a/b", "a/c"] } } } }).repos?.[app]?.modelChoices, { worker: ["a/b", "a/c"] }, "a folder may have its own lists (#353)");
+		assert.throws(() => checkSettings({ repos: { [app]: { modelChoices: { worker: ["a/b"] } } } }), /repos: .*app: modelChoices: worker needs two models or more/);
+		assert.throws(() => checkSettings({ repos: { [app]: { modelChoices: { coach: ["a/b", "a/c"] } } } }), /repos: .*app: modelChoices: no role coach/);
+	});
+
+	test("a folder's lists replace the global list role by role; .crew.json still sets none; the gate proof sees them (#353)", () => {
+		const home = tempDir("crew-choices-folder-");
+		const app = tempDir("crew-choices-app-");
+		const other = tempDir("crew-choices-other-");
+		const [W, R, W2, P] = [["a/w1", "a/w2"], ["a/r1", "a/r2"], ["b/w3", "b/w4"], ["c/p1", "c/p2"]];
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ modelChoices: { worker: W, reviewer: R }, repos: { [app]: { modelChoices: { worker: W2, planner: P } } } }));
+		writeFileSync(join(app, ".crew.json"), JSON.stringify({ modelChoices: { worker: ["x/y", "x/z"] } }));
+		assert.deepEqual(settingsConfigFor(home)(app).modelChoices, { worker: W2, reviewer: R, planner: P });
+		assert.deepEqual(settingsConfigFor(home)(other).modelChoices, { worker: W, reviewer: R });
+		for (const m of [...W2, ...P, ...R]) assert.ok(configModels(settingsConfigFor(home)(app)).includes(m), m);
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ repos: { [app]: { modelChoices: { worker: W2 } } } }));
+		assert.deepEqual(settingsConfigFor(home)(app).modelChoices, { worker: W2 }, "a folder's lists with no global ones");
+		assert.equal(settingsConfigFor(home)(other).modelChoices, undefined);
+		assert.deepEqual(updateSettings(readSettings(home), { repo: app, models: { worker: "a/w1" } }).repos?.[app]?.modelChoices, { worker: W2 }, "a panel save of the folder keeps its lists");
 	});
 
 	test("reaches the config from settings only, never from .crew.json", () => {

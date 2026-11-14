@@ -19,18 +19,22 @@ export function checkModels(v: unknown, where: string): ModelSettings {
 	return v as ModelSettings;
 }
 
-/** `modelChoices` (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to MAX_MODEL_CHOICES distinct names crew can pass to Pi. A list of one is refused, with a message that points to `models.<role>`. */
-export function checkModelChoices(v: unknown): Partial<Record<Role, string[]>> {
-	if (!isPlainObject(v)) throw new Error("modelChoices must be an object of role: [models]");
+/**
+ * `modelChoices` (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to MAX_MODEL_CHOICES distinct names crew can pass to Pi. A list of one is refused, with a message that points to `models.<role>`.
+ * `prefix` goes before each message: `repos: <folder>: ` for a folder's lists (#353).
+ */
+export function checkModelChoices(v: unknown, prefix = ""): Partial<Record<Role, string[]>> {
+	const at = `${prefix}modelChoices`;
+	if (!isPlainObject(v)) throw new Error(`${at} must be an object of role: [models]`);
 	for (const [role, list] of Object.entries(v)) {
-		if (!PICK_ROLES.includes(role as Role)) throw new Error(`modelChoices: no role ${role} (only ${PICK_ROLES.join(", ")})`);
-		if (!Array.isArray(list) || !list.every((m) => typeof m === "string")) throw new Error(`modelChoices: ${role} must be a list of model names`);
-		if (list.length < 2) throw new Error(`modelChoices: ${role} needs two models or more: use models.${role} for one model`);
-		if (list.length > MAX_MODEL_CHOICES) throw new Error(`modelChoices: ${role} has ${list.length} models, at most ${MAX_MODEL_CHOICES}`);
+		if (!PICK_ROLES.includes(role as Role)) throw new Error(`${at}: no role ${role} (only ${PICK_ROLES.join(", ")})`);
+		if (!Array.isArray(list) || !list.every((m) => typeof m === "string")) throw new Error(`${at}: ${role} must be a list of model names`);
+		if (list.length < 2) throw new Error(`${at}: ${role} needs two models or more: use models.${role} for one model`);
+		if (list.length > MAX_MODEL_CHOICES) throw new Error(`${at}: ${role} has ${list.length} models, at most ${MAX_MODEL_CHOICES}`);
 		const bad = list.find((m) => !validModelName(m));
-		if (bad !== undefined) throw new Error(`modelChoices: ${role}: invalid model name ${bad}`);
+		if (bad !== undefined) throw new Error(`${at}: ${role}: invalid model name ${bad}`);
 		const twice = list.find((m, i) => list.indexOf(m) !== i);
-		if (twice !== undefined) throw new Error(`modelChoices: ${role} names ${twice} twice`);
+		if (twice !== undefined) throw new Error(`${at}: ${role} names ${twice} twice`);
 	}
 	return v as Partial<Record<Role, string[]>>;
 }

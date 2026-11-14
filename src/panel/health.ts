@@ -94,12 +94,13 @@ async function jevFrom(exec: Exec, env: Record<string, string | undefined>): Pro
  */
 export function configuredProviders(settings: CrewSettings, claude: boolean): string[] {
 	const stacks = [[settings.models], ...Object.values(settings.repos ?? {}).map((r) => [settings.models, r.models])];
-	const picks = !!settings.modelChoices; // the picker runs only with lists, and may run a job on any of them (ADR 0037)
+	const lists = [settings.modelChoices, ...Object.values(settings.repos ?? {}).map((r) => r.modelChoices)].flatMap((c) => Object.values(c ?? {}).flat()); // a folder's too (#353)
+	const picks = lists.length > 0; // the picker runs only with lists, and may run a job on any of them (ADR 0037)
 	const used = (byRole: Partial<Record<string, string>>) => Object.entries(byRole).filter(([role]) => picks || role !== "picker").map(([, m]) => m);
 	const models = [...stacks.flatMap((layers) => {
 		const { models, fallbacks } = layerModels(DEFAULTS.models, layers, "settings.json");
 		return [...used(models), ...used(fallbacks)];
-	}), ...Object.values(settings.modelChoices ?? {}).flat()];
+	}), ...lists];
 	return [...new Set(models.flatMap((m) => (m?.includes("/") ? [m.split("/")[0]] : [])))].filter((p) => !(claude && p === "anthropic")).sort();
 }
 
