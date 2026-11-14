@@ -80,7 +80,7 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew chat <job> [--] "<question>" | crew chat --repo <path> [--] "<question>"   one read-only answer about a job or a folder, saved in its chat; costs a few cents, counted toward the spending cap
   crew retro [--since <date>] [--jobs <n>] [--repo <folder>] [--json] [--file <key,key> --repo <folder> [--yes]]   repeating problems across past jobs (plain rules, no model), worst first;
                                       --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
-  crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
+  crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--picker] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
   crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed

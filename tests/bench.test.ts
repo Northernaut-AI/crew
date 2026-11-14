@@ -390,6 +390,90 @@ describe("crew bench (#178, ADR 0025)", () => {
 		assert.equal(u.engine.calls.length, 0);
 	});
 
+	describe("--picker: the model picker against fixed models (#354, ADR 0037)", () => {
+		const [A, B, C] = ["openai/w-a", "openai/w-b", "zai/r-c"];
+		const picks = (o: object) => `\`\`\`crew-picks\n${JSON.stringify(o)}\n\`\`\``;
+		const lists = (modelChoices: CrewConfig["modelChoices"], more: Partial<CrewConfig> = {}): CrewConfig => ({ ...DEFAULTS, modelChoices, ...more });
+
+		test("one picker step with no tools before the planner; its pick runs the worker; its cost is in the job's cost and in pickerCost", async () => {
+			const s = setUp({ picker: [picks({ worker: { model: B, why: "a bigger change" } })], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
+			const run = await s.bench.run([s.job], 5, { picker: true });
+			assert.equal(run.status, "done", run.note ?? "(none)");
+			assert.deepEqual(s.engine.calls.map((c) => c.role), ["picker", "planner", "worker", "reviewer"]);
+			assert.deepEqual(s.engine.calls[0].tools, []);
+			assert.equal(s.engine.calls[0].model, DEFAULTS.models.picker);
+			assert.equal(s.engine.calls.find((c) => c.role === "worker")?.model, B);
+			const j = run.jobs[0];
+			assert.equal(run.picker, true);
+			assert.equal(j.picks?.models.worker, B);
+			assert.equal(j.models.worker, B, "the models the replay ran");
+			assert.deepEqual([j.bench.pickerCost, j.bench.cost, run.totals?.bench.pickerCost], [0.2, 0.8, 0.2]);
+			assert.match(formatBench(run), /picker on/);
+			assert.match(formatBench(run), /picks:  worker openai\/w-b \(a bigger change\)/);
+			assert.match(formatBench(run), /total now: .*, picker \$0\.20/);
+			s.clean();
+		});
+
+		test("an unusable answer keeps the role models and says why; the job still replays", async () => {
+			const s = setUp({ picker: ["no block"], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
+			const run = await s.bench.run([s.job], 5, { picker: true });
+			assert.equal(run.jobs[0].status, "ok");
+			assert.equal(s.engine.calls.find((c) => c.role === "worker")?.model, DEFAULTS.models.worker);
+			assert.equal(run.jobs[0].picks?.problem, "no crew-picks block");
+			assert.match(formatBench(run), /picks:  none \(no crew-picks block\)/);
+			s.clean();
+		});
+
+		test("no list for the job, or no --picker: no picker step, the fixed models", async () => {
+			const none = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+			const run = await none.bench.run([none.job], 5, { picker: true });
+			assert.deepEqual(none.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+			assert.equal(run.jobs[0].picks, undefined);
+			const off = setUp({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
+			const fixed = await off.bench.run([off.job], 5);
+			assert.deepEqual(off.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+			assert.equal(fixed.picker, undefined);
+			none.clean();
+			off.clean();
+		});
+
+		test("the review moves off a picked model that wrote the code (#181), unless allowSameModelReview", async () => {
+			for (const allow of [false, true]) {
+				const s = setUp({ picker: [picks({ worker: { model: B, why: "w" }, reviewer: { model: B, why: "r" } })], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B], reviewer: [B, C] }, allow ? { allowSameModelReview: true } : {}));
+				await s.bench.run([s.job], 5, { picker: true });
+				const reviewer = s.engine.calls.find((c) => c.role === "reviewer")?.model;
+				if (allow) assert.equal(reviewer, B);
+				else assert.notEqual(reviewer, B);
+				s.clean();
+			}
+		});
+
+		test("the cap and a changed checkout still end the run when they hit at the picker step", async () => {
+			const capped = setUp({ picker: [picks({ worker: { model: B, why: "w" } })], planner: [PLAN6] }, {}, lists({ worker: [A, B] }));
+			const over = await capped.bench.run([capped.job], 0.4, { picker: true });
+			assert.equal(over.status, "over_budget");
+			assert.deepEqual(capped.engine.calls.map((c) => c.role), ["picker"]);
+			const evil = setUp({ picker: [(req) => (writeFileSync(join(evil.dir, "evil.txt"), "x"), { text: "no block", cost: 0.1 })], planner: [PLAN6] }, {}, lists({ worker: [A, B] }));
+			const failed = await evil.bench.run([evil.job, evil.job], 5, { picker: true });
+			assert.equal(failed.status, "failed");
+			assert.match(failed.note ?? "", /changed the real repo/);
+			assert.deepEqual(evil.engine.calls.map((c) => c.role), ["picker"], "not swallowed: no planner ran");
+			capped.clean();
+			evil.clean();
+		});
+
+		test("crew bench --picker needs lists in settings.json, and says so before it spends", async () => {
+			const s = setUp({});
+			const lines: string[] = [];
+			const make = { bench: async () => s.bench };
+			await assert.rejects(benchMain(["--picker"], s.store, { out: () => {}, err: () => {} }, make), /--picker needs modelChoices in settings\.json/);
+			writeFileSync(join(s.home, "settings.json"), JSON.stringify({ repos: { [s.dir]: { modelChoices: { worker: [A, B] } } } }));
+			assert.equal(await benchMain(["--picker"], s.store, { out: (l) => lines.push(l), err: assert.fail }, make), 0);
+			assert.match(lines.join("\n"), /with the model picker/);
+			await assert.rejects(benchMain(["--go"], s.store, { out: () => {}, err: () => {} }, make), /takes --jobs <id,...>, --last <n>, --cost-cap <usd>, --picker, --yes and --json/);
+		});
+	});
+
 	test("crew bench prints the estimate and spends nothing without --yes; a step may not start it", async () => {
 		const s = setUp({});
 		const lines: string[] = [];

@@ -348,7 +348,7 @@ One read-only answer (#265, ADR 0031). With a job, crew reads the job (task, pla
 ## crew bench
 
 ```
-crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--yes] [--json]
+crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--picker] [--yes] [--json]
 ```
 
 Runs finished jobs again with today's skills, prompts, models and engine, to measure a change (a skill, a prompt, a model, a Pi upgrade, `CREW_ENGINE`) before it ships (#178, ADR 0025). Without `--yes` it prints the jobs, the estimate (what they cost when they ran) and the cap, and spends nothing. A crew step cannot start it (see [Security](security.md)).
@@ -362,12 +362,14 @@ Each job runs in a scratch worktree at its start commit, in `<CREW_HOME>/trials`
 - It removes each worktree and its `bench/` branch, also when a step fails. A run that was killed (Ctrl-C) cannot: the next `crew bench` removes the trials that such a run recorded in its file (each trial is recorded before its worktree exists), and marks that run failed. A branch goes only while its tip is the commit the run recorded; a branch with any other commit stays, and the note says so. Crew never removes a branch only because its name starts with `bench/`: your own `bench/...` branches are safe. A job whose folder is gone is that job's error; the others run.
 - The cap is crew improve's (see [crew improve](improve.md#limits)): a step starts only with `STEP_RESERVE_USD` left, a failed step counts `FAILED_STEP_ESTIMATE_USD`. It does not start while the spending cap for all jobs is reached, and its spend is not counted in it.
 - The run is saved in `<CREW_HOME>/bench/<id>.json`, so you can compare two runs. Steps cannot write there.
+- **The model picker against fixed models** (#354): run the same jobs twice, `crew bench --jobs a,b,c --yes` and `crew bench --jobs a,b,c --picker --yes`, and compare the two `total now` lines. By ADR 0027's rule the picker wins only on approvals, rounds or touches, with no more than 25% extra cost (the picker's own cost included). In both runs the review moves off the model that wrote the code (#181), as in a job.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--jobs <id,...>` | none | These jobs, in this order. Each must be done (or waiting at the push) with an APPROVE, local, with a plan and a start commit. |
 | `--last <n>` | 5 | The newest `n` such jobs (1 to 50). Not with `--jobs`. |
 | `--cost-cap <usd>` | $5 (`IMPROVE_CAP_USD`) | The cap of this run, at most `MAX_COST_CAP_USD`. |
+| `--picker` | off | Ask the model picker first (#354, ADR 0037), as a job does: one `picker` step before the planner, where `modelChoices` gives the job lists (global or its folder's). Its picks run the roles; its cost is in the job's and shown as `picker $x`. Refused with no lists in `settings.json`. |
 | `--yes` | off | Spend: run the jobs. |
 | `--json` | off | The run record as JSON. |
 

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { spendingLeftUsd } from "./budget.ts";
 import { settingsTier2Globs } from "./ci-checks.ts";
-import type { CrewConfig } from "./config.ts";
+import { applyPicks, type CrewConfig } from "./config.ts";
 import { envReaderFor, jobRepo, precedentsFor } from "./decisions.ts";
 import { allowedFor, runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
 import { isFinished, RealRepoTouched } from "./improve/index.ts";
@@ -12,7 +12,9 @@ import { withoutFindings } from "./issues.ts";
 import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
-import { plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import { parsePicks, routableChoices } from "./model-picks.ts";
+import { pickerPrompt, plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
+import { stepModel } from "./review-model.ts";
 import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, sandboxCfgOf, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
 import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
@@ -53,6 +55,8 @@ export interface BenchSide {
 	rounds: number;
 	touches?: number;
 	cost: number;
+	/** The model picker's step (`--picker`, #354): its cost, also in `cost`. */
+	pickerCost?: number;
 }
 
 export interface BenchJob {
@@ -75,6 +79,8 @@ export interface BenchJob {
 	notComparable?: string;
 	/** Why its worktree or branch could not be removed. */
 	cleanup?: string;
+	/** With `--picker`: the picker's answer, as a job saves it (`problem`: why it picked nothing or less). */
+	picks?: Job["picks"];
 }
 
 export interface BenchTotals {
@@ -87,6 +93,7 @@ export interface BenchTotals {
 	touches: number;
 	touchesKnown: number;
 	cost: number;
+	pickerCost: number;
 }
 
 export interface BenchRun extends TrialSpend {
@@ -96,6 +103,8 @@ export interface BenchRun extends TrialSpend {
 	createdAt: string;
 	status: "running" | "done" | "over_budget" | "failed";
 	engine: string;
+	/** `crew bench --picker` (#354): each job asked the model picker first, where it has lists. */
+	picker?: true;
 	/** The jobs' own cost, printed before the run. */
 	estimateUsd: number;
 	jobs: BenchJob[];
@@ -129,7 +138,7 @@ export function benchTotals(sides: BenchSide[], known: BenchSide[]): BenchTotals
 	return {
 		jobs: sides.length, approved: sides.filter((s) => s.verdict === "APPROVE").length, testsRun: sides.filter((s) => s.testsPassed !== undefined).length,
 		testsPassed: sides.filter((s) => s.testsPassed).length, rounds: sum(sides, (s) => s.rounds), touches: sum(known, (s) => s.touches!), touchesKnown: known.length,
-		cost: Math.round(sum(sides, (s) => s.cost) * 10_000) / 10_000,
+		cost: Math.round(sum(sides, (s) => s.cost) * 10_000) / 10_000, pickerCost: Math.round(sum(sides, (s) => s.pickerCost ?? 0) * 10_000) / 10_000,
 	};
 }
 
@@ -148,11 +157,14 @@ export function testsWhere(job: Job): "host" | "sandbox" | undefined {
 	return sandboxCfgOf(job) ? "sandbox" : "host";
 }
 
+/** The role models a replay runs; the reviewer's as a job step gets it (#181, `stepModel`): off the worker's, unless `allowSameModelReview`. */
+const rolesOf = (c: CrewConfig): BenchJob["models"] => ({ planner: c.models.planner, worker: c.models.worker, reviewer: stepModel({ steps: [{ role: "worker", round: 1, sessionId: "", model: c.models.worker, status: "done", startedAt: "", cost: 0 }] }, "reviewer", c).model });
+
 /** A new job record for the replay's prompts: the task and what crew read at the job's start, none of the person's later answers. */
 function replayJob(j: Job, cwd: string, branch: string, base: string, cap: number, tests: boolean): Job {
 	const box = sandboxCfgOf(j);
 	return {
-		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base,
+		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base, ...(j.engine ? { engine: j.engine } : {}),
 		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
 		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(box ? { sandboxCfg: box } : {}), ...(j.sandboxFrom ? { sandboxFrom: j.sandboxFrom } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
 	};
@@ -185,15 +197,15 @@ export class Bench {
 		this.dir = join(store.dir, "..", "bench");
 	}
 
-	/** Replays `jobs` under `cap`; the run is saved after each job, in `<CREW_HOME>/bench/<id>.json`. */
-	async run(jobs: Job[], cap: number): Promise<BenchRun> {
-		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", pid: process.pid, engine: this.engineName, estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
+	/** Replays `jobs` under `cap`; the run is saved after each job, in `<CREW_HOME>/bench/<id>.json`. `picker`: ask the model picker first (#354). */
+	async run(jobs: Job[], cap: number, o: { picker?: boolean } = {}): Promise<BenchRun> {
+		const run: BenchRun = { id: `b${newJobId().slice(1)}`, createdAt: new Date().toISOString(), status: "running", pid: process.pid, engine: this.engineName, ...(o.picker ? { picker: true as const } : {}), estimateUsd: sum(jobs.map(originalSide), (s) => s.cost), jobs: [], costTotal: 0, costCap: cap, failedStepCost: 0 };
 		this.save(run);
 		await this.sweep(run);
 		try {
 			for (const job of jobs) {
 				if (run.costTotal + STEP_RESERVE_USD > run.costCap) throw new BudgetExceeded(run);
-				await this.replay(run, job);
+				await this.replay(run, job, !!o.picker);
 				this.save(run);
 			}
 			run.status = "done";
@@ -212,11 +224,12 @@ export class Bench {
 	}
 
 	/** One job's replay, pushed to `run.jobs` before its first step. A cap or a changed checkout ends the whole run (thrown, after the cleanup). */
-	private async replay(run: BenchRun, job: Job): Promise<void> {
+	private async replay(run: BenchRun, job: Job, picker: boolean): Promise<void> {
 		const repo = jobRepo(job);
 		const base = startCommit(job)!;
 		const cfg = this.configFor(repo, repo);
-		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: { planner: cfg.models.planner, worker: cfg.models.worker, reviewer: cfg.models.reviewer }, engine: job.engine ?? this.engineName, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
+		let use = cfg; // the role models: the picks laid on, with --picker
+		const r: BenchJob = { jobId: job.id, task: job.task.split("\n")[0].slice(0, 120), base, models: rolesOf(cfg), engine: job.engine ?? this.engineName, status: "ok", touches: {}, bench: { rounds: 0, cost: 0 }, original: originalSide(job) };
 		run.jobs.push(r);
 		const engine = await this.engineFor(job);
 		const sandbox = sandboxCfgOf(job); // the job's own decision: in its container, or on the host
@@ -248,9 +261,9 @@ export class Bench {
 			const granted = [...repoScripts, ...precedentsFor(home, job, await envReaderFor(cwd), inSandboxNoNetwork(view)).granted]; // sandbox grants with no network only (N3)
 			const tier2 = settingsTier2Globs(repo, home);
 			const rows = await trialRules(view, home, repo); // the owner's command rows, as a job step gets them (#313)
-			const step = async (role: "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
+			const step = async (role: "picker" | "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
 				const res = await trials.step(run, () => spent(run), {
-					role, sessionId: `${name}-${role}-r${t.round}`, model: cfg.models[role], tools: cfg.tools[role], prompt, cwd, resume: false,
+					role, sessionId: `${name}-${role}-r${t.round}`, model: role === "picker" ? cfg.models.picker : rolesOf(use)[role]!, tools: cfg.tools[role], prompt, cwd, resume: false,
 					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(repoScripts.length ? { scriptShell: true } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}), ...rows,
 				}, sandbox);
 				r.bench.cost += res.cost;
@@ -260,6 +273,19 @@ export class Bench {
 				return res;
 			};
 			const stop = (c: TouchCause) => ((r.status = "stopped"), (r.stop = c), touch(c));
+			const choices = picker ? routableChoices(cfg, t) : {}; // as the job flow's picker step (src/flow-pick.ts), but the cap and a changed checkout still end the run
+			const asked = Object.keys(choices) as Role[];
+			if (asked.length) {
+				try {
+					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview));
+					[t.picks, r.bench.pickerCost] = [{ asked, ...parsePicks(res.text, choices) }, res.cost];
+				} catch (e) {
+					if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
+					t.picks = { asked, models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };
+				}
+				[r.picks, use] = [t.picks, applyPicks(cfg, t)];
+				r.models = rolesOf(use);
+			}
 			const thePlan = (await step("planner", plannerPrompt(t))).text;
 			const planStop = skipsPlan(job) ? listPlanStop(t, thePlan, home, true) : undefined; // the stop list on a plan no person reads (#188)
 			if (!skipsPlan(job) || planStop) touch(planStop ? stopCause({ status: "awaiting_plan_approval", note: planStop }) : "plan");
@@ -353,15 +379,17 @@ export class Bench {
 }
 
 const side = (s: BenchSide) => `${s.verdict ?? "no verdict"}, tests ${s.testsPassed === undefined ? "not run" : s.testsPassed ? "passed" : "failed"}, ${s.rounds} round${s.rounds === 1 ? "" : "s"}, touches ${s.touches ?? "unknown"}, $${s.cost.toFixed(2)}`;
-const totalLine = (t: BenchTotals) => `${t.approved}/${t.jobs} approved, tests passed ${t.testsPassed}/${t.testsRun}, ${t.rounds} rounds, ${t.touches} touches (${t.touchesKnown} jobs known), $${t.cost.toFixed(2)}`;
+const totalLine = (t: BenchTotals) => `${t.approved}/${t.jobs} approved, tests passed ${t.testsPassed}/${t.testsRun}, ${t.rounds} rounds, ${t.touches} touches (${t.touchesKnown} jobs known), $${t.cost.toFixed(2)}${t.pickerCost ? `, picker $${t.pickerCost.toFixed(2)}` : ""}`;
+const pickLine = (p: NonNullable<Job["picks"]>) => `${Object.entries(p.models).map(([role, m]) => `${role} ${m} (${p.why[role as Role] ?? ""})`).join("; ") || "none"}${p.problem ? ` (${p.problem})` : ""}`;
 
 /** What `crew bench` prints at the end. */
 export function formatBench(run: BenchRun): string {
 	return [
-		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.note ? `  (${run.note})` : ""}`,
+		`${run.id}  ${run.status}  $${run.costTotal.toFixed(2)}/$${run.costCap}  engine ${run.engine}${run.picker ? "  picker on" : ""}${run.note ? `  (${run.note})` : ""}`,
 		...run.jobs.flatMap((j) => [
 			`  ${j.jobId}  ${j.engine ?? run.engine}  ${j.status}${j.stop ? ` (${j.stop})` : ""}${j.error ? `: ${j.error}` : ""}${j.notComparable ? `; ${j.notComparable}` : ""}  ${j.task}`,
 			`    now:    ${side(j.bench)}${Object.keys(j.touches).length ? ` [${Object.entries(j.touches).map(([c, n]) => `${c} ${n}`).join(", ")}]` : ""}`,
+			...(j.picks ? [`    picks:  ${pickLine(j.picks)}`] : []),
 			`    before: ${side(j.original)}`,
 			...(j.cleanup ? [`    cleanup failed: ${j.cleanup}`] : []),
 		]),

@@ -32,5 +32,8 @@ Risk: the review is the only check before crew pushes with no person (`skipPushA
 ## Consequences
 - Each job with the mode on pays for one small step, counted in its cost and its cap.
 - The picker's choice is only as good as its model and the lists. A bad pick makes a weak worker or a costly one. The owner watches `modelWhy` and cost per job.
-- `crew bench` cannot measure the picker yet; per-folder lists and the panel's Settings tab come later.
+- `crew bench` cannot measure the picker yet (it can since #354: `crew bench --picker`); per-folder lists and the panel's Settings tab come later. (The Settings tab came with #352; per-folder lists with #353: `repos.<folder>.modelChoices`, settings only, each replacing its role's global list.)
 - The name is "picker": `RouterEngine` already names the split between Claude Code and Pi.
+
+## Update (2026-11-14, #356: no Skill tool for a step with no tools)
+A step whose role has no crew tools (the picker, and the judge of ADR 0023) runs on Claude Code with `--tools ""` (Claude Code's "no tools") and loads no skills: not crew's role skills, not your allowlisted ones. Why: Claude Code steps always got the Skill tool, so a picker step loaded every role skill, and one whose `allowed-tools` named more than `Skill` made crew refuse the step. Every pick failed and jobs ran on the role models.

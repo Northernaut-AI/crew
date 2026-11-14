@@ -76,11 +76,11 @@ export function claudeModel(model: string): { name: string; effort?: string } {
 	return { name: m[1], ...(level ? { effort: level } : {}) };
 }
 
-/** Claude Code's `--tools` for a role's crew tools, plus `Skill`. Never Agent, WebFetch, WebSearch, Config, PowerShell or MCP. A tool with no mapping is refused. */
+/** Claude Code's `--tools` for a role's crew tools, plus `Skill`; none at all for a role with none (the picker, the judge: #356). Never Agent, WebFetch, WebSearch, Config, PowerShell or MCP. A tool with no mapping is refused. */
 export function claudeTools(tools: readonly string[]): string[] {
 	const unknown = tools.filter((t) => !CLAUDE_TOOLS[t] && !(ARC_TOOLS as readonly string[]).includes(t));
 	if (unknown.length) throw new Error(`Refusing tools Claude Code has no crew mapping for: ${unknown.join(", ")}`);
-	return [...new Set([...tools.flatMap((t) => CLAUDE_TOOLS[t] ?? []), "Skill"])];
+	return tools.length ? [...new Set([...tools.flatMap((t) => CLAUDE_TOOLS[t] ?? []), "Skill"])] : [];
 }
 
 /** The path flags: their value is checked as a path (SAFE_PATH), every other argument as SAFE_ARG. */
@@ -115,7 +115,7 @@ export function claudeArgs(o: { session: string; resume: boolean; model: string;
 		"--exclude-dynamic-system-prompt-sections", "--max-budget-usd", (Math.floor(o.budgetUsd * 100) / 100).toFixed(2),
 		...(o.resume ? ["--resume", claudeSessionId(o.session)] : ["--session-id", claudeSessionId(o.session)]),
 	];
-	const bad = args.find((a, i) => !(PATH_FLAGS.has(args[i - 1]) ? SAFE_PATH.test(a) : SAFE_ARG.test(a.replace(/,/g, ""))));
+	const bad = args.find((a, i) => !(PATH_FLAGS.has(args[i - 1]) ? SAFE_PATH.test(a) : SAFE_ARG.test(a.replace(/,/g, "")) || (a === "" && args[i - 1] === "--tools"))); // "": no tools at all
 	if (bad) throw new Error(`Refusing unsafe argument for claude: ${bad}`);
 	return args;
 }
@@ -216,10 +216,10 @@ export class ClaudeEngine implements Engine {
 		const login = claudeLoginHint(this.configDir);
 		if (!this.env.ANTHROPIC_API_KEY && hasClaudeLogin(this.configDir) === false) throw new Error(login);
 		const source = req.skillsDir ?? join(this.piRepo, "skills");
-		const names = skillNames(source);
+		const names = req.tools.length ? skillNames(source) : []; // no tools, no Skill tool: no skills to load (#356)
 		checkSkills(source, [], req.cwd); // where the skills come from, before anything is written; their files: on the copy (prepare)
 		// Your allowlisted skills (#195): where each comes from, checked before anything is written; their files: on the copy (prepare).
-		const extra = allowedSkills(this.claude ?? readSettings(this.home).claude, { cwd: req.cwd, home: this.home, userHome: this.userHome });
+		const extra = req.tools.length ? allowedSkills(this.claude ?? readSettings(this.home).claude, { cwd: req.cwd, home: this.home, userHome: this.userHome }) : [];
 		const log = join(dir, "gate-log.jsonl");
 		// Checked before anything is written: the arguments, and the environment's refusals.
 		const argsFor = (again: boolean) => claudeArgs({ session: req.sessionId, resume: again, model: req.model, tools: req.tools, dir, budgetUsd: req.budgetUsd! });
@@ -292,11 +292,11 @@ export class ClaudeEngine implements Engine {
 		const mine = copyAllowedSkills(extra, join(plugin, "skills"), PLUGIN, tools, names); // copied and checked the same way (#195)
 		const skills = [...names.map((n) => `${PLUGIN}:${n}`), ...mine.names];
 		writeFileSync(join(dir, "system.md"), [
-			`You run as the ${req.role} step of a crew job, inside crew's permission gate. Your tools: ${claudeTools(req.tools).join(", ")}.`,
+			`You run as the ${req.role} step of a crew job, inside crew's permission gate. Your tools: ${tools.join(", ") || "none"}.`,
 			"The gate refuses other tools, commands that send work outside, crew's own files, Tier 2 files and paths outside the project. If it refuses a call, do not try variants of it: say so in your report.",
 			...(req.noContext ? [] : ["Read the project's AGENTS.md first when it has one: its house rules apply."]), // never for the judge (#208)
 			...(req.noContext ? [] : [houseRulesBlock(req.houseRules)].flatMap((block) => block ?? [])), // after AGENTS.md, never for the judge (#272)
-			`When the task says to use a skill (\"read its SKILL.md\"), load it with the Skill tool by its full name: ${skills.join(", ") || "none"}.`,
+			...(tools.length ? [`When the task says to use a skill (\"read its SKILL.md\"), load it with the Skill tool by its full name: ${skills.join(", ") || "none"}.`] : []),
 			...names.map((n) => `- ${PLUGIN}:${n}: ${describeSkill(join(source, n, "SKILL.md"))}`),
 			...mine.lines,
 		].join("\n"));
