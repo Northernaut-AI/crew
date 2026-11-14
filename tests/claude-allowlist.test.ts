@@ -23,6 +23,11 @@ describe("dryRunAllowlist (#346)", () => {
 		assert.throws(() => dryRunAllowlist({ skills: ["user:mine"] }, f), /not every role has Bash/);
 	});
 
+	test("the reason names the skill, not the temp copy that was checked", () => {
+		const f = fixture("---\nname: mine\ndescription: d\nallowed-tools: Bash\n---\n");
+		assert.throws(() => dryRunAllowlist({ skills: ["user:mine"] }, f), (e: Error) => e.message.startsWith("the skill user:mine names `allowed-tools`") && !e.message.includes("crew-skills-check-"));
+	});
+
 	test("a skill with allowed-tools: Read passes: every role has Read", () => {
 		const f = fixture("---\nname: mine\ndescription: d\nallowed-tools: Read, Grep\n---\n");
 		assert.deepEqual(dryRunAllowlist({ skills: ["user:mine"] }, f), ["user:mine"]);

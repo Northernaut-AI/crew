@@ -28,7 +28,9 @@ export function dryRunAllowlist(claude: ClaudeSettings | undefined, o: { home: s
 		copyAllowedSkills(skills, dir, "crew-roles", SKILL_TOOLS, []);
 		return skills.map((s) => s.name);
 	} catch (e) {
-		const why = e instanceof Error ? e.message : String(e);
+		// The temp copy is gone when the reason is read: a path into it ("the skill x (/tmp/crew-skills-check-1/x/SKILL.md)") tells nothing.
+		const inCopy = new RegExp(` \\(${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^)]*\\)`, "g");
+		const why = (e instanceof Error ? e.message : String(e)).replace(inCopy, "");
 		// A role-by-role reason: the step's own message names "this step's tools", which here is every role's.
 		throw new Error(why.replace(/beyond this step's tools \(([^)]*)\); refusing the step/, `beyond the tools every role has (${SKILL_TOOLS.join(", ")}): not every role has $1`));
 	} finally {
