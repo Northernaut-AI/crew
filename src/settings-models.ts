@@ -39,9 +39,9 @@ export function checkModelChoices(v: unknown, prefix = ""): Partial<Record<Role,
 	return v as Partial<Record<Role, string[]>>;
 }
 
-type PickerSettings = { modelChoices?: Partial<Record<Role, string[]>>; allowSameModelReview?: boolean };
+type PickerSettings = { modelChoices?: Partial<Record<Role, string[]>>; modelPicker?: boolean; allowSameModelReview?: boolean };
 
-/** A panel save of the model picker's keys (#352): always for all folders, also with `repo`. An empty object clears the lists; off removes the switch, the default. */
+/** A panel save of the model picker's keys (#352): always for all folders, also with `repo`. An empty object clears the lists. Each switch stores only its non-default value. */
 export function applyModelChoices(next: PickerSettings, update: PickerSettings): void {
 	if (update.modelChoices !== undefined) {
 		const lists = checkModelChoices(update.modelChoices);
@@ -50,4 +50,6 @@ export function applyModelChoices(next: PickerSettings, update: PickerSettings):
 	}
 	if (update.allowSameModelReview !== undefined) next.allowSameModelReview = update.allowSameModelReview; // a non-boolean is refused by checkSettings
 	if (next.allowSameModelReview === false) delete next.allowSameModelReview;
+	if (update.modelPicker !== undefined) next.modelPicker = update.modelPicker; // off keeps the lists, so on brings them back
+	if (next.modelPicker === true) delete next.modelPicker;
 }

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- Settings, Models: **Let the AI pick models** has an on/off switch, `modelPicker` in `settings.json`. Off turns the picker off for every folder and keeps the lists; on (the default) uses them again. Each role's list is now a card of model and reasoning menus, with **Add model** and **Remove**, in place of a text box. The role rows and New job's rows use the same model menu, grouped by provider, and stay text fields when Pi lists no models. A role's description and **Fallback, if this model cannot run** show on the page again, not behind an info button. Service worker cache `crew-panel-v50`. `Tier 2: src/settings.ts, src/settings-models.ts`.
 - Docs: `allowSameModelReview` applies to `--ci` jobs too, on purpose: one setting, one meaning (#357). `ci-mode.md` and `configuration.md` say so. No code change.
 - Settings, Models: **Let the AI pick models** edits `modelChoices` (one list per role for the planner, the worker and the reviewer, 2 to 6 models each) and **Let a review use the writer's model** sets `allowSameModelReview`, with its risk on the on line (#352). Both are for all folders; a folder scope shows them disabled. A panel save before this change accepted `allowSameModelReview` and dropped it with no error; now it is saved. Service worker cache `crew-panel-v49`. `Tier 2: src/settings.ts, src/settings-models.ts`.
 - CODEOWNERS: `@oecer` is a code owner of every file, beside `@furkanemirsefa`. `Tier 2: .github/CODEOWNERS`.

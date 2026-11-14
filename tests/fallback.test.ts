@@ -241,10 +241,13 @@ describe("the models screen's fallback picker (#117)", () => {
 	test("a second model and reasoning per role, labelled, with the role's fallback filled in", () => {
 		const html = modelRows("s", ["worker"], { worker: { model: "anthropic/a:high", fallback: "zai/b:low" } }, {}, {}, true);
 		assert.match(html, /<label for="s-workerfb-model" class="col-label"><span class="sr">worker <\/span>Fallback model<\/label>/);
-		assert.match(html, /id="s-workerfb-model" class="field" list="model-choices" value="zai\/b" placeholder="None" aria-describedby="s-workerfb-help"/);
+		assert.match(html, /id="s-workerfb-model" class="field" value="zai\/b" placeholder="None" aria-describedby="s-workerfb-sum"/);
 		assert.match(html, /<label for="s-workerfb-level" class="col-label"><span class="sr">worker <\/span>Fallback reasoning<\/label>/);
 		assert.match(html, /<option value="low" selected>low<\/option>/);
-		assert.match(html, /id="s-worker-model" class="field" list="model-choices" value="anthropic\/a"/);
+		assert.match(html, /id="s-worker-model" class="field" value="anthropic\/a"/);
+		const menu = modelRows("s", ["worker"], { worker: { model: "anthropic/a:high", fallback: "zai/b:low" } }, { worker: "anthropic/d" }, {}, true, ["anthropic/c", "zai/e"]);
+		assert.match(menu, /<select id="s-worker-model" class="field" [^>]*><option value="">Default: anthropic\/d<\/option><optgroup label="anthropic"><option value="anthropic\/a" selected>anthropic\/a<\/option><option value="anthropic\/c">anthropic\/c<\/option><\/optgroup><optgroup label="zai"><option value="zai\/e">zai\/e<\/option><\/optgroup><\/select>/, "with Pi's list: a menu by provider, the saved model in it");
+		assert.match(menu, /<select id="s-workerfb-model" class="field" aria-describedby="s-workerfb-sum"><option value="">None<\/option><optgroup label="zai"><option value="zai\/b" selected>/);
 		assert.doesNotMatch(modelRows("nj", ["worker"], {}, {}, {}), /fb-model/, "New job has none: one job's model has no fallback");
 		assert.match(modelRows("s", ["worker"], { worker: { model: "x/y", fallback: '"><script>' } }, {}, {}, true), /value="&quot;&gt;&lt;script&gt;"/, "escaped");
 	});

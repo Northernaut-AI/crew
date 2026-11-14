@@ -234,16 +234,17 @@ describe("new job notice", () => {
 		assert.match(html, /id="s-worker-model"/);
 		assert.match(html, /value="a\/b"/);
 		assert.match(html, /<option value="high" selected>/);
-		assert.match(html, /placeholder="x\/&lt;y&gt;"/);
+		assert.match(html, /placeholder="Default: x\/&lt;y&gt;"/);
+		assert.match(modelRows("s", ["worker"], {}, { worker: "x/<y>" }, {}, false, ["a/b"]), /<option value="">Default: x\/&lt;y&gt;<\/option>/, "with a menu, the empty choice names it");
 		assert.match(html, /<label for="s-worker-model"/);
 		assert.match(html, /<label for="s-worker-level"/);
 	});
 
 	test("a row says what its role does in one short line, tied to its field for a screen reader", () => {
 		const html = modelRows("s", ["worker", "planner"], {}, {}, { worker: { does: "Writes <code>" } });
-		assert.match(html, /id="s-worker-help"[^>]*>Writes &lt;code&gt;</);
-		assert.match(html, /id="s-worker-model"[^>]*aria-describedby="s-worker-help"/);
-		assert.doesNotMatch(html, /s-planner-help/, "no text, no empty line and no dangling reference");
+		assert.match(html, /id="s-worker-does"[^>]*>Writes &lt;code&gt;</);
+		assert.match(html, /id="s-worker-model"[^>]*aria-describedby="s-worker-does"/);
+		assert.doesNotMatch(html, /s-planner-does/, "no text, no empty line and no dangling reference");
 		for (const [role, info] of Object.entries(ROLE_INFO as Record<string, { does: string }>)) assert.ok(info.does.length <= 50, `${role}: keep it to one short line`);
 	});
 
@@ -266,7 +267,7 @@ describe("new job notice", () => {
 		assert.equal(info.reviewer.suggest[1][1], "zai/glm-5.3:high", "the choice for an account with no Radius balance");
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
 		assert.deepEqual(JSON.parse(/const ROLES = (\[.*?\]);/.exec(js)![1]).sort(), Object.keys(info).sort());
-		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO, true\)/, "Settings has the fallback fields (#117)");
+		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO, true, modelChoices\)/, "Settings has the fallback fields (#117)");
 		assert.doesNotMatch(js, /different vendor/i);
 	});
 

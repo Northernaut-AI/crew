@@ -53,35 +53,53 @@ function suggestion(prefix, role, [label, model], current) {
 	return `<p>${esc(label)}: ${shown} <button type="button" class="link" data-use-model="${esc(model)}" data-use-field="${prefix}-${role}" aria-label="Use ${esc(name)} for ${esc(role)}">Use</button></p>`;
 }
 
-const levelOptions = (level, none) => `<option value="">${none}</option>${REASONING_LEVELS.map((l) => `<option value="${l}"${l === level ? " selected" : ""}>${l}</option>`).join("")}`;
+export const levelOptions = (level, none) => `<option value="">${none}</option>${REASONING_LEVELS.map((l) => `<option value="${l}"${l === level ? " selected" : ""}>${l}</option>`).join("")}`;
 
-/** The fallback fields of a row (#117), folded until one is set: ids `<prefix>-<role>fb-model` and `-level`, so a suggestion's Use button can fill them too. */
-function fallbackFields(prefix, role, fallback) {
+const TYPE_ATTRS = `autocapitalize="off" autocorrect="off" spellcheck="false"`;
+
+/**
+ * A model menu: Pi's models in groups by provider (each shows its full name: two providers can share a model name), and the saved one even when Pi does not list it. `blank`: the empty choice's text.
+ * With no list from Pi, a text field: a name can still be typed. `attrs`: more attributes, as a string.
+ */
+export function modelSelect(id, value, models, blank, attrs = "") {
+	const idAttr = id ? ` id="${id}"` : "";
+	if (!models.length) return `<input${idAttr} class="field" value="${esc(value)}" placeholder="${esc(blank)}" ${attrs} ${TYPE_ATTRS}>`;
+	const groups = new Map();
+	for (const m of new Set([...(value ? [value] : []), ...models])) {
+		const provider = m.includes("/") ? m.slice(0, m.indexOf("/")) : "other";
+		groups.set(provider, [...(groups.get(provider) ?? []), m]);
+	}
+	const opts = [...groups].map(([p, ms]) => `<optgroup label="${esc(p)}">${ms.map((m) => `<option value="${esc(m)}"${m === value ? " selected" : ""}>${esc(m)}</option>`).join("")}</optgroup>`).join("");
+	return `<select${idAttr} class="field" ${attrs}><option value="">${esc(blank)}</option>${opts}</select>`;
+}
+
+/** The fallback fields of a row (#117), folded until one is set (ids end in -sum and -does, not -help: info.js would move the text into a popover): ids `<prefix>-<role>fb-model` and `-level`, so a suggestion's Use button can fill them too. */
+function fallbackFields(prefix, role, fallback, models) {
 	const f = splitModel(fallback);
 	const key = `${prefix}-${role}fb`;
-	return `<details class="role-fb"${f.id ? " open" : ""}><summary id="${key}-help">Fallback, if this model cannot run</summary>
+	return `<details class="role-fb"${f.id ? " open" : ""}><summary id="${key}-sum">Fallback, if this model cannot run</summary>
 			<div class="role-fb-fields"><div><label for="${key}-model" class="col-label"><span class="sr">${esc(role)} </span>Fallback model</label>
-			<input id="${key}-model" class="field" list="model-choices" value="${esc(f.id)}" placeholder="None" aria-describedby="${key}-help" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+			${modelSelect(`${key}-model`, f.id, models, "None", `aria-describedby="${key}-sum"`)}</div>
 			<div><label for="${key}-level" class="col-label"><span class="sr">${esc(role)} </span>Fallback reasoning</label>
 			<select id="${key}-level" class="field">${levelOptions(f.level, "Default")}</select></div></div></details>`;
 }
 
 /**
- * One row per role: what it does, a model field (with the shared `model-choices` list), a reasoning list and its suggestions. A blank
+ * One row per role: what it does, a model menu (`models`: Pi's list, `modelSelect`), a reasoning list and its suggestions. A blank
  * model shows what it inherits. `withFallback` (Settings): a second model and reasoning per role, for when the first cannot run (#117).
  */
-export function modelRows(prefix, roles, values = {}, inherited = {}, info = {}, withFallback = false) {
+export function modelRows(prefix, roles, values = {}, inherited = {}, info = {}, withFallback = false, models = []) {
 	const rows = roles.map((role) => {
 		const own = ownModel(values[role]);
 		const { id, level } = splitModel(own.model);
 		const { does, suggest = [] } = info[role] ?? {};
 		return `<div class="model-row${withFallback ? " has-fb" : ""}">
-			<div class="role-name"><b>${esc(role)}</b>${does ? `<p id="${prefix}-${role}-help">${esc(does)}</p>` : ""}</div>
+			<div class="role-name"><b>${esc(role)}</b>${does ? `<p id="${prefix}-${role}-does">${esc(does)}</p>` : ""}</div>
 			<div class="role-model"><label for="${prefix}-${role}-model" class="col-label"><span class="sr">${esc(role)} </span>Model</label>
-			<input id="${prefix}-${role}-model" class="field" list="model-choices" value="${esc(id)}" placeholder="${esc(inherited[role] ?? "From settings")}"${does ? ` aria-describedby="${prefix}-${role}-help"` : ""} autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+			${modelSelect(`${prefix}-${role}-model`, id, models, inherited[role] ? `Default: ${inherited[role]}` : "From settings", does ? `aria-describedby="${prefix}-${role}-does"` : "")}</div>
 			<div class="role-level"><label for="${prefix}-${role}-level" class="col-label"><span class="sr">${esc(role)} </span>Reasoning</label>
 			<select id="${prefix}-${role}-level" class="field">${levelOptions(level, "Inherit")}</select></div>
-			${withFallback ? fallbackFields(prefix, role, own.fallback) : ""}
+			${withFallback ? fallbackFields(prefix, role, own.fallback, models) : ""}
 			${suggest.length ? `<div class="role-suggest">${suggest.map((s) => suggestion(prefix, role, s, own.model)).join("")}</div>` : ""}
 		</div>`;
 	});

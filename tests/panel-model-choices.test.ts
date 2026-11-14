@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { PICK_ROLES as SERVER_ROLES } from "../src/config.ts";
 import { MAX_MODEL_CHOICES as SERVER_MAX } from "../src/settings-models.ts";
-import { MAX_MODEL_CHOICES, modelChoicesChange, modelChoicesSection, PICK_ROLES } from "../src/panel/ui/model-choices.js";
+import { countLine, MAX_MODEL_CHOICES, modelChoicesChange, modelChoicesSection, PICK_ROLES, pickRow } from "../src/panel/ui/model-choices.js";
 import { sectionValues } from "../src/panel/ui/settings-sections.js";
 
 /** A stand-in for settings.js' switch row: enough to see the id, the risk line and the state. */
@@ -18,19 +18,43 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		assert.equal(MAX_MODEL_CHOICES, SERVER_MAX);
 	});
 
-	test("one labelled list per role with the saved names, and the switch with its risk line", () => {
-		const html = modelChoicesSection({ modelChoices: { worker: ["a/b", "a/c:high"] }, allowSameModelReview: true }, "", row);
-		for (const r of PICK_ROLES) assert.ok(html.includes(`<label for="s-choices-${r}">`), r);
-		assert.match(html, /id="s-choices-worker"[^>]*data-initial="\[&quot;a\/b&quot;,&quot;a\/c:high&quot;\]"[^>]*>a\/b\na\/c:high<\/textarea>/);
+	test("one card per role with a menu row per saved model and Add model, the on/off switch, and the review switch with its risk line", () => {
+		const html = modelChoicesSection({ modelChoices: { worker: ["a/b", "a/c:high"] }, allowSameModelReview: true }, "", row, ["a/b", "z/y"]);
+		for (const r of PICK_ROLES) assert.match(html, new RegExp(`id="s-pick-${r}" data-choice-role="${r}"[^]*?id="s-choices-${r}-add" data-choice-add>`), r);
+		assert.match(html, /id="s-choices-worker" hidden data-initial="\[&quot;a\/b&quot;,&quot;a\/c:high&quot;\]">a\/b\na\/c:high<\/textarea>/, "the hidden list Save changes reads");
+		assert.equal(html.match(/aria-label="Worker model \d"/g)?.length, 2);
+		assert.match(html, /<select class="field" aria-label="Worker model 2" data-choice-model><option value="">Choose a model<\/option><optgroup label="a"><option value="a\/c" selected>a\/c<\/option><option value="a\/b">a\/b<\/option>/, "a saved model Pi does not list is still in its menu");
+		assert.match(html, /aria-label="Worker model 2 reasoning" data-choice-level>[^]*<option value="high" selected>/);
+		assert.match(html, /aria-label="Remove Worker model 1"/);
+		assert.match(html, /id="s-picker" checked data-initial="1"/, "lists and no off: the switch is on");
 		assert.match(html, /<p class="warn">[^<]*only check before an unattended push or merge/);
 		assert.match(html, /id="s-same-review" checked data-initial="1"/);
 		assert.doesNotMatch(html, /disabled/);
 	});
 
+	test("the switch: off when the settings turn it off (the lists stay on the page) or when there is no list; a full list has no Add", () => {
+		const lists = { worker: ["a/b", "a/c"] };
+		const off = modelChoicesSection({ modelChoices: lists, modelPicker: false }, "", row);
+		assert.match(off, /id="s-picker" data-initial="0"/);
+		assert.match(off, /a\/b\na\/c<\/textarea>/);
+		assert.match(modelChoicesSection({}, "", row), /id="s-picker" data-initial="0"/);
+		const full = modelChoicesSection({ modelChoices: { worker: Array.from({ length: MAX_MODEL_CHOICES }, (_, i) => `a/m${i}`) } }, "", row);
+		assert.match(full, /id="s-choices-worker-add" data-choice-add disabled/);
+	});
+
+	test("a row with no list from Pi is a text field; the count line says what the list does", () => {
+		assert.match(pickRow("worker", 1, "x/y:low", []), /<input class="field" value="x\/y" placeholder="Choose a model" aria-label="Worker model 1" data-choice-model/);
+		assert.equal(countLine(0), "Not used: the model above runs");
+		assert.equal(countLine(1), "Add one more model");
+		assert.equal(countLine(3), "The AI picks from 3");
+	});
+
 	test("a folder scope shows them disabled: they are for all folders", () => {
 		const html = modelChoicesSection({}, "/r", row);
-		for (const r of PICK_ROLES) assert.match(html, new RegExp(`id="s-choices-${r}"[^>]* disabled`), r);
+		for (const r of PICK_ROLES) assert.match(html, new RegExp(`id="s-choices-${r}-add" data-choice-add disabled`), r);
+		assert.match(modelChoicesSection({ modelChoices: { worker: ["a/b", "a/c"] } }, "/r", row), /data-choice-model disabled[^]*data-choice-level disabled[^]*data-choice-remove aria-label="Remove Worker model 1" disabled/);
 		assert.match(html, /id="s-same-review" disabled/);
+		assert.match(html, /id="s-picker" disabled/);
 		assert.match(html, /choose All folders under Applies to/);
 	});
 
@@ -43,8 +67,8 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 
 	test("one model, or more than the limit, names the list and says what to do", () => {
 		const one = modelChoicesChange([box("reviewer", "a/b\na/b")], "");
-		assert.equal(one.field, "#s-choices-reviewer");
-		assert.match(one.error ?? "", /reviewer list needs two models or more.*reviewer row/);
+		assert.equal(one.field, "#s-choices-reviewer-add");
+		assert.match(one.error ?? "", /reviewer list needs two models or more\. Add one, or remove it and set the model in the reviewer row/);
 		const many = modelChoicesChange([box("worker", Array.from({ length: 7 }, (_, i) => `a/m${i}`).join("\n"))], "");
 		assert.match(many.error ?? "", /worker list has 7 models: at most 6/);
 	});
@@ -52,9 +76,13 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 	test("the Models row says when the AI picks; the page wires the section and its save", () => {
 		const v = { skips: { plan: false, push: false }, merge: true, engineLabel: "Pi", ownModels: 0, settings: { modelChoices: { worker: ["a/b", "a/c"] } } };
 		assert.equal(sectionValues(v as never).models, "Default models · AI picks from your lists");
+		assert.equal(sectionValues({ ...v, settings: { ...v.settings, modelPicker: false } } as never).models, "Default models", "off: it does not say so");
 		const read = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-		assert.match(read("settings.js"), /modelChoicesSection\(settings, scope, switchRow\)/);
+		assert.match(read("settings.js"), /modelChoicesSection\(settings, scope, switchRow, modelChoices\)/);
 		assert.match(read("settings.js"), /\.\.\.choices\.update/);
-		assert.ok(read("sw.js").includes('"/model-choices.js"'));
+		assert.match(read("settings.js"), /changedSwitch\("s-picker", "modelPicker"\)/);
+		assert.match(read("settings.js"), /drawPickRows\(\); \/\/ the picker's rows/, "a redraw shows the lists it put back");
+		assert.match(read("settings.css"), /\.picker:not\(:has\(#s-picker:checked\)\) \.pick-lists \{ display: none; \}/, "off folds the lists away");
+		assert.ok(read("sw.js").includes('"/model-choices.js", "/model-choices-edit.js"'));
 	});
 });
