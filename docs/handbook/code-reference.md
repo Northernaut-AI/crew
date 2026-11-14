@@ -1056,6 +1056,17 @@ The user's house rules (#272, ADR 0030). Prompt text only: they cannot widen the
 | `houseRulesBlock` | The block a step gets: a heading, the order sentence and the rules, or undefined with no rules. The Pi engine writes it to a file for `--append-system-prompt`, the durable engine to a section, the Claude Code engine to `system.md`. Never for the judge (`noContext`). |
 | `applyHouseRules` | One scope's new value from a save: an empty global text removes the key, an empty folder text stays (no rules there), `null` removes a folder's override. |
 
+## src/settings-models.ts
+
+The model keys of crew's settings, out of `src/settings.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_MODEL_CHOICES` | The most entries one `modelChoices` list may have (6). |
+| `isPlainObject` | An object that is not an array or null. |
+| `checkModels` | `models` as written: an object of role to a model setting (`checkModelSetting`), for a known role. |
+| `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. |
+
 ## src/settings.ts
 
 | Name | Purpose |
@@ -1228,6 +1239,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `parseModelArgs` | Reads every `--model <role>=<model>`. |
 | `CI_ROLES` | The four roles of a CI job. |
 | `JOB_ROLES` | The roles one job's `--model` can name: the CI roles and the triager (#114). |
+| `PICK_ROLES` | The roles the model picker may pick a model for: planner, worker, reviewer (ADR 0037). |
 | `operatorModels` | Parses `CREW_MODELS`. |
 | `piRepoDir` | The northernaut-pi checkout: `--pi`, then `CREW_PI_REPO`, then `~/dev/northernaut-pi`. The CLI, the panel and the durable engine all use it. |
 | `DEFAULT_CHAT_BUDGET_USD`, `MAX_CHAT_BUDGET_USD` | What one chat answer may spend by default ($0.05) and at most ($5): the bounds of `chatBudget` in settings (#265). |

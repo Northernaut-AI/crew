@@ -31,6 +31,8 @@ export interface CrewConfig {
 	sandboxFrom?: "settings";
 	/** The user's house rules for this job's steps (#272, ADR 0030). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
 	houseRules?: string;
+	/** The model picker's lists (ADR 0037). From crew's settings only (`settingsConfigFor`), never `.crew.json`. */
+	modelChoices?: Partial<Record<Role, string[]>>;
 }
 
 /** A model per role, for the roles it names. */
@@ -223,6 +225,7 @@ export function loadConfig(repo: string, models?: Record<Role, string>, layers: 
 	delete cfg.sandboxDefault;
 	delete cfg.sandboxFrom;
 	delete cfg.houseRules; // a worker's `.crew.json` cannot give the steps rules (#272)
+	delete cfg.modelChoices; // nor the model picker's lists (ADR 0037)
 	if (layers.sandbox === "on" && !cfg.sandbox) Object.assign(cfg, { sandbox: { ...DEFAULT_SANDBOX }, sandboxFrom: "settings" }); // as a `.crew.json` sandbox: Docker missing fails the job
 	else if (layers.sandbox && layers.sandbox !== "on") cfg.sandboxDefault = layers.sandbox;
 	if (models) cfg.maxReviewRounds = Math.min(cfg.maxReviewRounds, DEFAULTS.maxReviewRounds);
@@ -264,6 +267,8 @@ export function parseModelArgs(args: string[]): RoleModels | undefined {
 export const CI_ROLES: Role[] = ["planner", "reproducer", "worker", "reviewer"];
 /** Roles one job's `--model` can name: a CI job's, and the triager of a New job's duplicate check (#114). */
 export const JOB_ROLES: Role[] = [...CI_ROLES, "triager"];
+/** Roles the model picker may pick a model for (ADR 0037). */
+export const PICK_ROLES: Role[] = ["planner", "worker", "reviewer"];
 
 /**
  * CI only: CREW_MODELS, JSON `{planner, reproducer, worker, reviewer}` set by whoever runs crew (never the repo).
