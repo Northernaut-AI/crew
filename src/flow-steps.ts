@@ -340,7 +340,7 @@ export { allowedFor, stepRequest } from "./step-request.ts"; // moved for its fi
 export function recordStep(job: Job, step: Step, result: StepResult): void {
 	step.status = "done";
 	step.output = result.text;
-	if (step.role !== "triager") addFindings(job, result.text); // the triager read anyone's issue text: only its verdict is used (#114)
+	if (step.role !== "triager" && step.role !== "picker") addFindings(job, result.text); // the triager read anyone's issue text, the picker anyone's task: only the verdict and the picks are used (#114, #355)
 	step.cost += result.cost;
 	if (result.toolCalls !== undefined) step.toolCalls = (step.toolCalls ?? 0) + result.toolCalls;
 	for (const k of ["blocked", "tier2Blocked", "crewStateBlocked"] as const) if (result[k]?.length) step[k] = [...new Set([...(step[k] ?? []), ...result[k]])];
