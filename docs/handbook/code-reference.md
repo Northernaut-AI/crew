@@ -350,7 +350,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | `judgeGrant` | For a parked worker or reviewer step: checks what the judge may grant, the budget and the checkpoint action, makes the call (`tools: []`, `JUDGE_TIMEOUT_MS`, the cost on the parked step; on an engine that holds a step to its budget, reserved against the spending cap while it runs, #200), and on `grant` saves a checkpoint, runs the tests there when crew runs them, records the grant (by `judge`), and sets the same role in the next round with the grant. False: the job parks as before. At most `MAX_JUDGE_CALLS` per job. |
 | `judgeRefusal` | Why the judge may not grant a command: no grant can allow it, it reads the environment (crew's and the gate's readers, `envReaderFor`, #217), it is on the stop list (`commandStop`), Jev rated it at or above `JUDGE_MAX_JEV`, or with no rating it is not one of the repo's own commands (`repoCommands`, `allowedCommands`). |
 | `judgePrompt` | The judge's prompt, data only and fenced: the task, the plan, the diff, the commands with Jev's rating, and up to 20 of the person's earlier answers; a grant given in the sandbox only for a step in a sandbox with no network (`inSandboxNoNetwork`, fix round 2 N2). |
-| `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. |
+| `judgeModel` | The reviewer's model when it differs from the worker's, else the reviewer's fallback, else the worker's at a higher level (`higherLevel`); with why. With the job's model picks laid on (ADR 0037). |
 | `judgeAnswer` | The answer, only as exactly `{ "decision": "grant" \| "ask", "reason": "..." }` (a fence around it is fine). |
 | `checkJudged` | After the granted step: when crew runs the tests and they passed at the checkpoint, it runs them again; a failure restores the checkpoint and parks on the same commands, with both facts in the note. |
 | `LayerCtx` | What the judge needs from the dispatcher. |
@@ -369,7 +369,7 @@ The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
 
 | Name | Purpose |
 | --- | --- |
-| `routableChoices` | The `modelChoices` lists still to pick for a job: none in CI, once it has picks, or for a role its `--model` names. A `claude` job drops entries Claude Code would run at `:off` or `:minimal`; a list left with fewer than two is no choice. |
+| `routableChoices` | The `modelChoices` lists still to pick for a job: none in CI, once it has picks, once a work step ran (`ranWork`: lists added later never move a running job), or for a role its `--model` names. A `claude` job drops entries Claude Code would run at `:off` or `:minimal`; a list left with fewer than two is no choice. |
 | `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. |
 | `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. |
 

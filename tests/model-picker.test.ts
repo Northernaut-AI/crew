@@ -33,6 +33,15 @@ describe("the model picker in a job", () => {
 		assert.equal(modelOf(c.engine.calls, "reviewer"), R1);
 		assert.match(job.steps.find((s) => s.role === "worker")?.modelWhy ?? "", /the model picker chose it: one small file/);
 		assert.equal(job.steps.find((s) => s.role === "planner")?.modelWhy, undefined);
+		assert.equal(c.engine.calls[0].noContext, true, "the picker reads no AGENTS.md, CLAUDE.md or house rules: it stays cheap and the repo cannot steer it");
+		assert.equal(c.engine.calls[1].noContext, undefined);
+	});
+
+	test("the picker step starts no sandbox: it has no bash, and a sandbox error must not use up the pick", async () => {
+		const c = flow([good], { ...cfg, sandbox: { image: "node:24-bookworm-slim", network: "none" } });
+		const job = await c.crew.start("Fix a typo", "/repo", {});
+		assert.deepEqual(job.picks?.models, { worker: W1, reviewer: R1 });
+		assert.equal(job.picks?.problem, undefined);
 	});
 
 	test("no lists, or --model on every listed role: no picker step", async () => {

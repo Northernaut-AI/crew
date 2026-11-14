@@ -44,8 +44,11 @@ export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewC
 		cfg = applyPicks(cfg, job); // the caller's config can be from before the picks
 	}
 	const followUp = existing?.status === "running" ? existing.planFix?.prompt : undefined;
-	await prepareSandbox(job, cfg, d.docker, d.engine);
-	warnUnchecked(job, allowedFor(job), d.engine.jev !== false); // #69: now that the sandbox settings are known
+	if (role !== "picker") {
+		// The picker has no tools: no sandbox for it, and a sandbox error must not use up the job's one pick (ADR 0037).
+		await prepareSandbox(job, cfg, d.docker, d.engine);
+		warnUnchecked(job, allowedFor(job), d.engine.jev !== false); // #69: now that the sandbox settings are known
+	}
 	const resume = existing?.status === "running";
 	const step: Step = existing ?? newStep(job, role, cfg);
 	if (!existing) {

@@ -6,6 +6,7 @@ import { checkSettings } from "../src/settings.ts";
 import { parsePicks, pickedWhy, routableChoices } from "../src/model-picks.ts";
 import { stepModel } from "../src/review-model.ts";
 import { prBody } from "../src/flow-steps.ts";
+import { judgeModel } from "../src/flow-judge.ts";
 import type { Job, Role } from "../src/types.ts";
 
 /** ADR 0037: the model picker. */
@@ -114,5 +115,21 @@ describe("allowSameModelReview: #181 off when the owner says so", () => {
 		const job = writer();
 		assert.equal(stepModel(job, "reviewer", cfg).model, "zai/glm-5.3");
 		assert.equal(job.sameModelReview, undefined);
+	});
+});
+
+describe("review fixes (ADR 0037)", () => {
+	test("routableChoices: never once a work step ran (the picker runs at the job's first step only)", () => {
+		const cfg = { modelChoices: choices };
+		const step = (role: Role) => ({ role, round: 1, sessionId: "s", model: "m", status: "done" as const, startedAt: "", cost: 0 });
+		assert.deepEqual(routableChoices(cfg, { steps: [step("planner")] }), {}, "lists added in the middle of a job never move it");
+		assert.deepEqual(Object.keys(routableChoices(cfg, { steps: [step("triager")] })), ["worker", "reviewer"], "a triager step has no bash: still the first step");
+	});
+
+	test("judgeModel lays the job's picks on: the judge never runs on the picked writer's model", () => {
+		const job: { picks: Picks } = { picks: { asked: ["worker"], models: { worker: DEFAULTS.models.reviewer }, why: {} } };
+		const judge = judgeModel(DEFAULTS, job);
+		assert.notEqual(judge.model, DEFAULTS.models.reviewer);
+		assert.equal(judgeModel(DEFAULTS).model, DEFAULTS.models.reviewer, "no picks: as before");
 	});
 });

@@ -1,6 +1,7 @@
 import { type CrewConfig, PICK_ROLES } from "./config.ts";
 import { runsOnClaudeCode } from "./gate-proof.ts";
 import { cleanModelText } from "./issues.ts";
+import { ranWork } from "./sandbox.ts";
 import type { Job, Role } from "./types.ts";
 
 /**
@@ -19,12 +20,13 @@ type Choices = Partial<Record<Role, string[]>>;
 const oneLine = (text: string, max: number) => cleanModelText(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim(), max);
 
 /**
- * The lists still to pick for `job`: none in a CI job (its models are the operator's), once the job has picks, or for a role the
- * job's `--model` names. In a `claude` job, entries Claude Code would run at a level it refuses are left out. A list left with
- * fewer than two entries is no choice.
+ * The lists still to pick for `job`: none in a CI job (its models are the operator's), once the job has picks, once a work step ran
+ * (the picker runs before the job's first one only: lists added later never move a running job off the models its gate proof saw),
+ * or for a role the job's `--model` names. In a `claude` job, entries Claude Code would run at a level it refuses are left out. A
+ * list left with fewer than two entries is no choice.
  */
-export function routableChoices(cfg: Pick<CrewConfig, "modelChoices">, job: Pick<Job, "ci" | "models" | "picks" | "engine">): Choices {
-	if (job.ci || job.picks || !cfg.modelChoices) return {};
+export function routableChoices(cfg: Pick<CrewConfig, "modelChoices">, job: Pick<Job, "ci" | "models" | "picks" | "engine"> & { steps?: Job["steps"] }): Choices {
+	if (job.ci || job.picks || !cfg.modelChoices || ranWork({ steps: job.steps ?? [] })) return {};
 	const out: Choices = {};
 	for (const role of PICK_ROLES) {
 		if (job.models?.[role] !== undefined) continue;
