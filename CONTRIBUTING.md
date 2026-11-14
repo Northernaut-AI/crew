@@ -1,6 +1,6 @@
 # Contributing
 
-Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, review by a different model, squash-merge. Tier 2 files (see How we decide) need a human approval.
+Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, review by a different model, squash-merge. Tier 2 files (see How we decide) need a human approval, unless the owner turned that stop off in crew's settings (`headless`, `askFor`, ADR 0036).
 
 ## Before a PR
 
