@@ -5,6 +5,7 @@ import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote,
 import { tier2PathsChange, tier2Section } from "/riskmap.js";
 import { askForChanges, headlessSection, STOP_ROW, stopRowsSection } from "/stops.js";
 import { modelChoicesChange, modelChoicesSection, PICK_ROLES } from "/model-choices.js";
+import { drawPickRows } from "/model-choices-edit.js";
 import "/riskmap-edit.js";
 import { approvalsWarning, askSection, rulesSection, rulesUpdate } from "/rules.js";
 import { houseRulesSection, rulesRowValue } from "/house-rules.js";
@@ -18,9 +19,6 @@ const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"
 /** The `engine` setting (#195, ADR 0021): value and label. What runs on each is in the handbook (configuration.md#claude-code-engine). */
 export const ENGINE_OPTIONS = [["pi", "northernaut-pi (Pi, default)"], ["claude", "Claude Code"]];
 export const JOB_ROLES = ["planner", "worker", "reviewer", "reproducer"];
-
-/** The choices the model fields offer. Empty when Pi could not list them: the fields still take a typed name. */
-export const modelChoicesList = (choices) => `<datalist id="model-choices">${choices.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`;
 
 /** The role rows of a form, as a `collectModels` answer. A form without fallback fields (New job) sends none. */
 export function readModelRows(prefix, roles) {
@@ -84,11 +82,11 @@ export async function settingsScreen() {
 			${switchRow("s-ideas", "File ideas right away", "Ideas wait until the job stops. Needs File issues on.", "After each step, crew files new ideas at once, at most 20 a job.", !!settings.fileEnhancements, { disabled: settings.fileIssues === false })}
 			${switchRow("s-triage", "Check for duplicates first", "New job starts planning at once, with no issue.", "A triager looks for a matching issue or PR, else opens a public one.", !!settings.triageNewJobs)}
 		</div>`)}
-		${part("models", `<p class="muted">${scope ? "This folder only. " : ""}A blank row uses the model shown.</p>
+		${part("models", `<h3>Model for each role</h3>
+		<p class="muted">${scope ? "This folder only. " : ""}Choose a model and its reasoning. Default uses the model shown.</p>
 		${modelsError ? `<p class="note warn" id="s-models-error" role="status">Could not read models. Type a model name.</p>` : ""}
-		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO, true)}</div>
-		${modelChoicesList(modelChoices)}
-		${modelChoicesSection(settings, scope, switchRow)}
+		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO, true, modelChoices)}</div>
+		${modelChoicesSection(settings, scope, switchRow, modelChoices)}
 		<p class="muted learn-row">How crew picks a model, and fallbacks: ${learnMore("configuration/which-model-a-step-uses", "how crew picks a model")}</p>`)}
 		${part("spend", spendSection(settings, spend))}
 		${part("approvals answers issues models spend rules", `<p id="s-error" class="bad-text" role="alert"></p>
@@ -117,7 +115,7 @@ export const unsavedSections = () => new Set(changedFields().map(sectionIdOf));
 let carried = null;
 let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
-const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && !/^s-(scripts|same-review|choices-)/.test(el.id)) || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns", "s-tier2-paths"].includes(el.id) || !!el.dataset.askName;
+const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && !/^s-(scripts|same-review|picker|choices-)/.test(el.id)) || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns", "s-tier2-paths"].includes(el.id) || !!el.dataset.askName;
 
 const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands", "s-command-rows": "Block or ask for a command", "s-outside-rows": "Places outside the project", "s-gate-list": "Judge a compound command part by part", "s-tier2-paths": "Your Tier 2 files and folders", "s-tier2-except": "Exceptions to Skip Tier 2 rules" };
 /** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
@@ -155,6 +153,7 @@ export function restoreUnsaved() {
 		else el.value = value;
 		if (id === "s-engine") engineSwitched("s"); // the skips follow the engine; the switches you set come after it in the list
 	}
+	drawPickRows(); // the picker's rows show the lists put back
 	showUnsaved();
 }
 
@@ -253,7 +252,7 @@ export async function saveSettingsForm() {
 	const choices = modelChoicesChange(PICK_ROLES.map((role) => ({ role, value: $(`#s-choices-${role}`).value, initial: JSON.parse($(`#s-choices-${role}`).dataset.initial) })), state.settingsScope);
 	if (choices.error) return failOn(choices.error, choices.field);
 	try {
-		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : changedSwitch("s-same-review", "allowSameModelReview")), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker") }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
 		state.settingsShown = null;
 		return true;

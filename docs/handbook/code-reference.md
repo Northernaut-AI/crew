@@ -1978,13 +1978,23 @@ The list of stops on Settings, Approvals and merge (ADR 0036). Pure: the save an
 
 ## src/panel/ui/model-choices.js
 
-Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `settings.js` reads the fields and sends the change.
+Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choices-edit.js` adds and removes rows, and `settings.js` sends the change. Each role's list is a hidden text box, one model a line: the field **Save changes** reads.
 
 | Name | Purpose |
 | --- | --- |
 | `PICK_ROLES`, `MAX_MODEL_CHOICES` | The roles the picker picks for and the most models one list may have. A test keeps them equal to `src/config.ts` and `src/settings-models.ts`. |
-| `modelChoicesSection` | One list per role (one model on each line) and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: both are for all folders. |
+| `modelChoicesSection` | The on/off switch (`modelPicker`; off folds the lists away and keeps them), one card per role with a model menu and a reasoning menu per model and **Add model**, and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: all are for all folders. |
+| `pickRow` | One model of a role's list: model menu, reasoning menu, **Remove**. |
+| `countLine` | What a role's list does now, by its number of models. |
 | `modelChoicesChange` | What **Save changes** sends: all lists as one `modelChoices` object, only when one changed, never from a folder scope. A list of one model or more than 6 is an error that names the list. |
+
+## src/panel/ui/model-choices-edit.js
+
+**Add model** and **Remove** of Let the AI pick models. Each change writes the rows back to the role's hidden list and sends an input event, so the unsaved check sees it.
+
+| Name | Purpose |
+| --- | --- |
+| `drawPickRows` | Draws the rows again from the hidden lists, after a redraw put unsaved lists back. |
 
 ## src/panel/ui/merge.js
 
@@ -2090,6 +2100,7 @@ Pure helpers for the rows of model and reasoning.
 | `REASONING_LEVELS`, `splitModel`, `joinModel` | The `:level` at the end of a model name, as two controls. |
 | `ROLE_INFO` | What each role does, and its suggested models. |
 | `collectModels`, `modelRows` | Reads and draws the rows. |
+| `modelSelect`, `levelOptions` | A model menu (Pi's models by provider, with the saved one even when Pi does not list it; a text field with no list from Pi) and the reasoning choices. |
 | `scopeValues`, `inheritedModels` | What is set at a scope, and what a blank row gets. |
 | `fallbackNotes` | The same lines as `src/flow-fallback.ts`, for the job page. A test keeps them equal. |
 
@@ -2151,7 +2162,7 @@ The buttons of that section: the count as you type, **Import** (a tap only; it p
 | `jobDefaults` | What the New job boxes start from (`engine` too, #195). |
 | `engineSwitched`, `skipFlags` | The engine select of New job or Settings changed: the skip switches (`checked` and `data-initial`), their note and the proof text under **What proof crew needs** follow that engine's proof. `skipFlags`: what the sheet sends for the skips (`skipsToSend`). |
 | `ENGINE_OPTIONS` | The **Agent engine** choices (`pi`, `claude`) for Settings and New job (#195). |
-| `JOB_ROLES`, `modelChoicesList`, `readModelRows` | The model rows, shared with New job. |
+| `JOB_ROLES`, `readModelRows` | The model rows, shared with New job. |
 
 ## src/panel/ui/settings-sections.js
 

@@ -274,7 +274,9 @@ document.addEventListener("click", async (ev) => {
 	}
 	if (d.useModel) {
 		const { id, level } = splitModel(d.useModel);
-		$(`#${d.useField}-model`).value = id;
+		const field = $(`#${d.useField}-model`);
+		if (field.tagName === "SELECT" && ![...field.options].some((o) => o.value === id)) field.add(new Option(id, id)); // Pi may not list it
+		field.value = id;
 		$(`#${d.useField}-level`).value = level;
 		return;
 	}

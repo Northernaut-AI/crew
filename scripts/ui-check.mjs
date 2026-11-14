@@ -45,6 +45,7 @@ const user = join(tmp, "user");
 Object.assign(process.env, { GH_CONFIG_DIR: join(user, "gh"), XDG_CONFIG_HOME: join(user, "config"), APPDATA: join(user, "appdata"), LOCALAPPDATA: join(user, "localappdata"), CLAUDE_CONFIG_DIR: join(user, "claude") });
 Object.assign(process.env, { CREW_HOME: home, HOME: join(tmp, "user"), USERPROFILE: join(tmp, "user"), PI_CODING_AGENT_DIR: join(tmp, "pi-agent") });
 for (const k of ["TYPESAFE_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "CREW_PI", "CREW_ENGINE"]) delete process.env[k];
+process.env.CREW_PI = join(tmp, "no-pi"); // no Pi, also on a machine with one on PATH: Settings, Models shows its soft fail and text fields (#227)
 
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const PLAN = "## Plan\n\n1. Read `src/auth/login.ts` and find where the session cookie is set.\n2. Add `SameSite=Lax` and `Secure` to the cookie options.\n3. Add a test in `tests/login.test.ts`.\n4. Run `npm test`.\n\n**Risk:** low.";

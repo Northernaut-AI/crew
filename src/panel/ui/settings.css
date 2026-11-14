@@ -70,6 +70,39 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 	.role-fb-fields > :first-child { grid-column: auto; }
 	.col-label { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+/* ---- Let the AI pick models: off folds the lists away (they stay saved); one card a role, its model menus, Add model. ---- */
+.picker:not(:has(#s-picker:checked)) .pick-lists { display: none; }
+.pick-help { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--muted); }
+.pick-roles { display: grid; gap: 0.75rem; margin-top: 0.6rem; }
+.pick-role { padding: 0.85rem 1rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); }
+.pick-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.pick-head b { font-weight: 600; }
+.pick-count { padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+.pick-does { margin: 0.15rem 0 0; font-size: 0.875rem; color: var(--muted); }
+.pick-rows { display: grid; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.pick-rows:empty { display: none; }
+/* On a phone the model menu has the whole width: a cut-off name hides the part that tells two models apart. */
+.pick-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--tap); grid-template-areas: "model model" "level remove"; gap: 0.4rem 0.5rem; align-items: center; }
+.pick-row > :first-child { grid-area: model; min-width: 0; }
+.pick-row > select[data-choice-level] { grid-area: level; min-width: 0; }
+.pick-row + .pick-row { padding-top: 0.5rem; border-top: 1px solid var(--line); }
+@media (min-width: 640px) {
+	.pick-row { grid-template-columns: minmax(0, 1fr) 7.5rem var(--tap); grid-template-areas: "model level remove"; }
+	.pick-row + .pick-row { padding-top: 0; border-top: 0; }
+}
+.pick-remove { grid-area: remove; display: inline-flex; align-items: center; justify-content: center; width: var(--tap); height: var(--tap); padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.pick-add { display: flex; align-items: center; justify-content: center; gap: 0.45rem; width: 100%; min-height: var(--tap); margin-top: 0.75rem; padding: 0 1rem; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.pick-add svg, .pick-remove svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.pick-add svg { padding: 0.15rem; border-radius: 999px; background: var(--accent); color: var(--bg); stroke-width: 2.5; }
+.pick-add:active:not([disabled]) { background: var(--surface-2); }
+.pick-add[disabled], .pick-remove[disabled] { opacity: 0.5; cursor: not-allowed; }
+.pick-add[disabled] svg { background: var(--muted); }
+@media (hover: hover) {
+	.pick-add:not([disabled]):hover { border-style: solid; border-color: var(--active); color: var(--active); background: color-mix(in srgb, var(--active) 6%, transparent); }
+	.pick-add:not([disabled]):hover svg { background: var(--active); }
+	.pick-remove:not([disabled]):hover { border-color: var(--line); background: var(--surface-2); color: var(--bad); }
+}
+@media (prefers-reduced-motion: no-preference) { .pick-add, .pick-add svg, .pick-remove { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; } }
 /* ---- Sections: the whole form is on the page; a section shows only its parts. ---- */
 .settings [data-part] { display: none; }
 #view[data-sec="home"] [data-part~="home"], #view[data-sec="approvals"] [data-part~="approvals"], #view[data-sec="answers"] [data-part~="answers"],

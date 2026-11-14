@@ -6,7 +6,7 @@ import { modelRows, ROLE_INFO } from "/models.js";
 import { LIST_RISK } from "/rules.js";
 import { $, notify, perform, pref, state } from "/core.js";
 import { rememberFolder } from "/picker.js";
-import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, modelChoicesList, readModelRows, skipFlags } from "/settings.js";
+import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, readModelRows, skipFlags } from "/settings.js";
 
 const svg = (body, cls = "ico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 const FOLDER = svg(`<path d="M3 6h7l2 2h9v11H3z"/>`);
@@ -91,8 +91,7 @@ function optionsHtml(defaults) {
 				<p>The job keeps this choice: Approve and Resume run it the same way, so it covers every step. Not for a GitHub issue: other people write that text. The sandbox needs an extension: a repo whose .crew.json sets one refuses the step (bash would run on the host), and the default sandbox steps aside, so the job runs without it.</p>
 			</div></div>` : ""}
 			<details class="flag"><summary>Models for this job (optional)</summary>
-				${modelRows("nj", JOB_ROLES, {}, {}, ROLE_INFO)}
-				${modelChoicesList(defaults.modelChoices)}
+				${modelRows("nj", JOB_ROLES, {}, {}, ROLE_INFO, false, defaults.modelChoices)}
 			</details>
 		</details>
 		<div class="sheet-foot"><p id="nj-notice"></p><div class="row"><button type="button" class="btn primary" data-options-done>Done</button></div></div>

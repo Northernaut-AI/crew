@@ -466,6 +466,20 @@ describe("modelChoices: the lists the model picker may choose from (ADR 0037)", 
 		assert.equal("modelChoices" in updateSettings({ modelChoices: lists }, { modelChoices: {} }), false);
 		assert.throws(() => updateSettings({}, { modelChoices: { worker: ["a/b"] } }), /two models or more/);
 	});
+
+	test("modelPicker false turns the picker off and keeps the lists; on is the default, so it removes the key", () => {
+		const home = tempDir("crew-picker-off-");
+		const app = tempDir("crew-picker-off-app-");
+		const lists = { worker: ["a/w1", "a/w2"] };
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ modelPicker: false, modelChoices: lists, repos: { [app]: { modelChoices: { planner: ["c/p1", "c/p2"] } } } }));
+		assert.equal(settingsConfigFor(home)(app).modelChoices, undefined, "off: no step gets a list, a folder's neither");
+		const off = updateSettings({ modelChoices: lists }, { modelPicker: false });
+		assert.equal(off.modelPicker, false);
+		assert.deepEqual(off.modelChoices, lists, "off keeps the lists");
+		assert.equal("modelPicker" in updateSettings(off, { modelPicker: true }), false);
+		assert.equal(updateSettings(off, { fileIssues: false }).modelPicker, false, "a save of other settings keeps it");
+		assert.throws(() => checkSettings({ modelPicker: "no" }), /modelPicker must be true or false/);
+	});
 });
 
 test("a panel save sets allowSameModelReview; off removes the key (#352)", () => {

@@ -53,6 +53,8 @@ export interface CrewSettings extends OwnerRules {
 	models?: ModelSettings;
 	/** The model picker's lists (ADR 0037): with one, a job's first planner, worker or reviewer step picks their models. Never in `.crew.json`. */
 	modelChoices?: Partial<Record<Role, string[]>>;
+	/** The model picker's on/off switch: `false` turns it off and keeps `modelChoices`, the folders' lists too. Absent: on. */
+	modelPicker?: boolean;
 	/** A review may run on the model that wrote the code (#181 off, ADR 0037): the only check before an unattended push gets weaker. Absent: off. */
 	allowSameModelReview?: boolean;
 	/**
@@ -118,7 +120,7 @@ export interface SettingsUpdate extends OwnerRules {
 	skipPushApproval?: boolean;
 	skipTier2?: boolean;
 	headless?: boolean; runTests?: boolean; askFor?: AskFor; // always global (ADR 0036); askFor merges row by row
-	modelChoices?: Partial<Record<Role, string[]>>; allowSameModelReview?: boolean; // always global (ADR 0037, #352); the lists are replaced whole
+	modelChoices?: Partial<Record<Role, string[]>>; modelPicker?: boolean; allowSameModelReview?: boolean; // always global (ADR 0037, #352); the lists are replaced whole
 	/** Replaces the exceptions to Skip Tier 2 rules; always global. Empty clears them. */
 	skipTier2Except?: string[];
 	autoApprove?: boolean;
@@ -146,7 +148,7 @@ export interface SettingsUpdate extends OwnerRules {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -392,7 +394,7 @@ export function settingsConfigFor(home: string, operator?: Record<Role, string>)
 		const s = readSettings(home);
 		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
 		const houseRules = houseRulesFor(s, base);
-		const modelChoices = { ...s.modelChoices, ...repoEntry(s, base)?.modelChoices }; // a folder's list replaces its role's global one (#353)
+		const modelChoices = s.modelPicker === false ? {} : { ...s.modelChoices, ...repoEntry(s, base)?.modelChoices }; // a folder's list replaces its role's global one (#353); the switch off keeps them all out
 		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(Object.keys(modelChoices).length ? { modelChoices } : {}), ...(s.allowSameModelReview ? { allowSameModelReview: true } : {}) };
 	};
 }

@@ -514,7 +514,7 @@ describe("panel UI files", () => {
 	test("#227 soft fail: with no model list, Models says so in one line and the fields still take a typed name", () => {
 		const js = ui("settings.js");
 		assert.match(js, /\$\{modelsError \? `<p class="note warn" id="s-models-error" role="status">Could not read models\. Type a model name\.<\/p>` : ""\}/);
-		assert.match(js, /modelChoicesList\(modelChoices\)/, "the list is empty, the fields stay text fields");
+		assert.match(js, /modelRows\("s", ROLES, .*, true, modelChoices\)/, "the list is empty, the fields stay text fields (modelSelect)");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {
@@ -1318,6 +1318,6 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v49/);
+		assert.match(sw, /crew-panel-v50/);
 	});
 });
