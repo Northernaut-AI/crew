@@ -208,6 +208,10 @@ CREW_MODELS='{"planner":"...","reproducer":"...","worker":"...","reviewer":"..."
 
 A number above 0, at most 50. See [Budget](budget.md#where-the-cap-comes-from).
 
+### allowSameModelReview
+
+`allowSameModelReview` in crew's `settings.json` applies to `--ci` jobs too: one setting, one meaning (#357). When it is on, a CI review may run on the model that wrote the code (#181 off), and the draft PR body says so. The model picker stays out of CI (ADR 0037); this switch does not. The repo's `.crew.json` cannot turn it on. Leave it off if you want a CI review on another model than the writer's. See [Configuration](configuration.md).
+
 ### What the repo still controls
 
 - `tools`: it can only narrow crew's list.

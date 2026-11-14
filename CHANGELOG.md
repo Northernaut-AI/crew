@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- Docs: `allowSameModelReview` applies to `--ci` jobs too, on purpose: one setting, one meaning (#357). `ci-mode.md` and `configuration.md` say so. No code change.
 - Settings, Models: **Let the AI pick models** edits `modelChoices` (one list per role for the planner, the worker and the reviewer, 2 to 6 models each) and **Let a review use the writer's model** sets `allowSameModelReview`, with its risk on the on line (#352). Both are for all folders; a folder scope shows them disabled. A panel save before this change accepted `allowSameModelReview` and dropped it with no error; now it is saved. Service worker cache `crew-panel-v49`. `Tier 2: src/settings.ts, src/settings-models.ts`.
 - CODEOWNERS: `@oecer` is a code owner of every file, beside `@furkanemirsefa`. `Tier 2: .github/CODEOWNERS`.
 - Docs: `AGENTS.md`, `CONTRIBUTING.md` and `SECURITY.md` say that where the owner turned a stop off in crew's settings (ADR 0036), no person approves it, and an agent may change any file of this repo, the engine, the gate rules and Tier 2 files included. Only crew's own state stays closed, by the gate's refusal. The ADR rule stays, written in the same PR.
