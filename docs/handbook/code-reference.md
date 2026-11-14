@@ -621,6 +621,14 @@ Skill and plugin folder checks for `ClaudeEngine` (#172, #195), moved out of `sr
 | `allowedSkills`, `AllowedSkill` | Where each `claude.skills` entry comes from (#195), checked before a step writes anything: every `claude.pluginDirs` and `claude.skillDirs` folder must be a safe absolute local path that exists, not inside or around the step's project (when given) or `<CREW_HOME>`, not `~/.claude` (`userHome`) nor holding it, with no login or key file in it. `<plugin>:<skill>` is `skills/<skill>` of the plugin of that name (not `crew-roles` or `user`, no two alike); `user:<skill>` is in exactly one of `skillDirs` and `~/.claude/skills`. Each gets its copy's folder name, `<plugin>__<skill>`. |
 | `copyAllowedSkills`, `copySkill`, `SKILL_COPY_LIMITS`, `FRONT_MATTER_KEYS` | Copies each allowed skill into crew's plugin (`copySkill`: each folder checked again, real path and inode, after its listing and after each file opens), sets the copy's front-matter `name` to its folder name, and checks the copy: regular files and folders only, each file read through a handle opened without following links, the same file `lstat` saw, one hard link, not executable (not checked on Windows); no `hooks`, `bin`, `.claude-plugin`, `plugin.json`, `hooks.json`, `.mcp.json`, `.lsp.json`, `node_modules` or login file; at most 200 entries and 1 MB. Then each `SKILL.md` of the copy through the skill check, whose front matter may hold only `FRONT_MATTER_KEYS`. Refuses a copy name another skill has. Returns the names `crew-roles:<copy>` and their `system.md` lines. |
 
+## src/engines/claude-discovery.ts
+
+Finds your own Claude Code skills, read-only (#346, ADR 0038). It reads `~/.claude/plugins/installed_plugins.json`, each `.claude-plugin/plugin.json` and each `skills/<skill>/SKILL.md`, and no other file in `~/.claude`.
+
+| Name | Purpose |
+| --- | --- |
+| `discoverClaudeSkills`, `FoundSkill` | The skills in `~/.claude/skills` (`user:<skill>`) and in each plugin at the `installPath` that `installed_plugins.json` names (`<plugin>:<skill>`; an older version folder beside it is not read), each with its source, its one-line description and, for a plugin skill, its `pluginDir`. What it cannot read or must not offer (a broken `installed_plugins.json`, a plugin name that is not safe, a `SKILL.md` over 1 MB, which is not read) is an entry with a `problem`: listed, never added. It never throws. |
+
 ## src/engines/claude.ts
 
 The Claude Code engine (#172, #195, ADR 0021), opt-in with `engine: "claude"`, `--engine claude` or `CREW_ENGINE=claude`, local jobs only.
