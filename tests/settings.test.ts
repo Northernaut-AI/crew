@@ -410,14 +410,14 @@ test("tier2: ask, proposal or skip; the panel may set it; only proposal is saved
 });
 
 describe("modelChoices: the lists the model picker may choose from (ADR 0037)", () => {
-	test("two to six distinct names for planner, worker or reviewer", () => {
+	test("two to ten distinct names for planner, worker or reviewer", () => {
 		const ok = { modelChoices: { worker: ["anthropic/claude-haiku-5-5:medium", "anthropic/claude-sonnet-5-5:high"] } };
 		assert.deepEqual(checkSettings(ok).modelChoices, ok.modelChoices);
 		assert.throws(() => checkSettings({ modelChoices: { worker: ["anthropic/claude-sonnet-5-5"] } }), /use models\.worker for one model/);
 		assert.throws(() => checkSettings({ modelChoices: { coach: ["a/b", "a/c"] } }), /modelChoices: no role coach/);
 		assert.throws(() => checkSettings({ modelChoices: { worker: ["a/b", "a/b"] } }), /twice/);
 		assert.throws(() => checkSettings({ modelChoices: { worker: ["a/b", "-x"] } }), /invalid model name/);
-		assert.throws(() => checkSettings({ modelChoices: { worker: Array.from({ length: 7 }, (_, i) => `a/m${i}`) } }), /at most 6/);
+		assert.throws(() => checkSettings({ modelChoices: { worker: Array.from({ length: 11 }, (_, i) => `a/m${i}`) } }), /at most 10/);
 		assert.throws(() => checkSettings({ modelChoices: ["a/b"] }), /modelChoices must be an object/);
 		assert.throws(() => checkSettings({ modelChoices: { worker: "a/b" } }), /modelChoices: worker must be a list/);
 		const app = resolve("/w/app");

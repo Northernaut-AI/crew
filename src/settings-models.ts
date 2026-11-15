@@ -6,7 +6,7 @@ import type { Role } from "./types.ts";
 const ROLES = Object.keys(ALLOWED_TOOLS) as Role[];
 
 /** The most entries one `modelChoices` list may have: each one is a line of the picker's prompt. */
-export const MAX_MODEL_CHOICES = 6;
+export const MAX_MODEL_CHOICES = 10;
 
 export const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 

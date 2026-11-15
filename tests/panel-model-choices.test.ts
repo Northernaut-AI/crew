@@ -64,7 +64,7 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 	});
 
 	test("a list of the most entries in one row has no Add model", () => {
-		const list = ["a/b", ...["off", "minimal", "low", "medium", "high"].map((l) => `a/b:${l}`)];
+		const list = Array.from({ length: MAX_MODEL_CHOICES }, (_, i) => `a/m${i}`);
 		assert.equal(list.length, MAX_MODEL_CHOICES);
 		assert.match(modelChoicesSection({ modelChoices: { worker: list } }, "", row), /id="s-choices-worker-add" data-choice-add disabled/);
 	});
@@ -89,8 +89,8 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		const one = modelChoicesChange([box("reviewer", "a/b\na/b")], "");
 		assert.equal(one.field, "#s-choices-reviewer-add");
 		assert.match(one.error ?? "", /reviewer list needs two models or more\. Add one, or remove it and set the model in the reviewer row/);
-		const many = modelChoicesChange([box("worker", Array.from({ length: 7 }, (_, i) => `a/m${i}`).join("\n"))], "");
-		assert.match(many.error ?? "", /worker list has 7 models: at most 6/);
+		const many = modelChoicesChange([box("worker", Array.from({ length: 11 }, (_, i) => `a/m${i}`).join("\n"))], "");
+		assert.match(many.error ?? "", /worker list has 11 models: at most 10/);
 	});
 
 	test("the Models row says when the AI picks; the page wires the section and its save", () => {

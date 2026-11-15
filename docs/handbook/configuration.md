@@ -146,12 +146,12 @@ With `modelChoices` in `settings.json`, an AI picks the model and the reasoning 
 | --- | --- |
 | One step per job | Before the job's first planner, worker or reviewer step, one `picker` step reads the task (its first 4000 characters) and the lists. It has no tools. Its cost counts in the job's cost and cap. Later steps, rounds and a go-on use the saved picks: crew never asks again. |
 | The picker's model | `models.picker`, default `anthropic/claude-haiku-5-5:low`. Set it, with a fallback, like any role. A model that is not `anthropic/` runs on Pi in a Claude Code job too, which keeps the step smallest there. |
-| Only your lists | A pick counts only when it is exactly an entry of the role's list, level included. Each list has 2 to 6 entries; for one model, use `models.<role>`. A role with no list keeps its model. |
+| Only your lists | A pick counts only when it is exactly an entry of the role's list, level included. Each list has 2 to 10 entries; for one model, use `models.<role>`. A role with no list keeps its model. |
 | Your `--model` wins | A role that `crew run --model` names is not picked. When it names every listed role, no picker step runs. |
 | A bad answer | The roles keep their own models and the job goes on. Each step's model reason (`modelWhy`, on the job page) says what the picker got wrong. |
 | A picked role's fallback | The role's own model. When the pick is the role's own model at another level, its fallback stays. |
 | Claude Code engine | In a `claude` job, list entries that run on Claude Code with `:off` or `:minimal` are left out: Claude Code refuses those levels. |
-| Where | `settings.json` only: never `.crew.json`, which a worker can write. Never in CI. The panel sets the lists for all folders: Settings, **Models**, **Let the AI pick models**. One row is one model; check more than one reasoning level (or **Default**) to add that model at each level. Each checked level is one entry in the list, and the 6 entries are counted, not the rows. |
+| Where | `settings.json` only: never `.crew.json`, which a worker can write. Never in CI. The panel sets the lists for all folders: Settings, **Models**, **Let the AI pick models**. One row is one model; check more than one reasoning level (or **Default**) to add that model at each level. Each checked level is one entry in the list, and the 10 entries are counted, not the rows. |
 | On and off | `modelPicker: false` turns the picker off and keeps every list; on (the default) uses them again. |
 | One folder's lists | `repos.<folder>.modelChoices`, by hand in `settings.json` (#353). Each of its lists replaces the global list of that role for jobs in that folder; the other roles keep the global lists. A folder can have lists with no global ones. A panel save of the folder keeps them. |
 
