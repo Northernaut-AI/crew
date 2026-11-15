@@ -13,6 +13,7 @@ import { autoSelect, cardStale, inboxGroups, NAV, navTab, RAIL, STAGES, stageBar
 import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
 import { layersSection } from "../src/panel/ui/layers.js";
+import { listIssueChip, listJobChip, listLight, listRunsSheet, listStatusButton, shownRuns } from "../src/panel/ui/list-runs.js";
 import { filterByState, filterSkills, importSheet, importSummary, resultNote, skillsList, skillsSection } from "../src/panel/ui/claude-skills.js";
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome, TOOLS } from "../src/panel/ui/settings-sections.js";
 
@@ -20,7 +21,7 @@ import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
 const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "threads.css", "design.css", "docs.css"].map(ui).join("\n");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "list-runs.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -1218,9 +1219,9 @@ describe("panel Tier 2 files, on Approvals and merge (ADR 0034)", () => {
 
 describe("panel list runs (#96)", () => {
 	test("the Board picks issues in your order and starts one list run; each run has Resume, Skip and Cancel", () => {
-		const code = ui("list.js");
+		const code = ui("list.js") + ui("list-runs.js");
 		assert.match(ui("board.js"), /data-list-new/);
-		assert.match(ui("board.js"), /\$\{listStrip\(b\.lists, b\.jobs\)\}/);
+		assert.match(ui("board.js"), /\$\{listStatusButton\(b\.lists\)\}/);
 		assert.match(code, /action: "list", profile: "crew", repo: state\.boardData\?\.repo, issues/);
 		assert.match(code, /action: "list", profile: "crew", listRun: d\.listRun, listDo: d\.listDo/);
 		for (const what of ["resume", "skip", "cancel", "dismiss"]) assert.match(code, new RegExp(`data-list-do="${what}"`));
@@ -1228,7 +1229,43 @@ describe("panel list runs (#96)", () => {
 		assert.match(code, /ended && !ended\.dismissed \? \[ended\]/, "a dismissed run leaves the Board");
 		assert.match(code, /no person has read/, "the sheet says crew merges unread code");
 		assert.match(code, /issues, seen: seenFor\(issues\)/, "the start sends when you saw each issue");
-		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js"/);
+		assert.match(readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8"), /"\/list\.js", "\/list-runs\.js"/);
+	});
+
+	const entry = (number: number, outcome?: string) => ({ number, title: `T${number}`, ...(outcome && { outcome }) });
+	const run = (status: string, more: Record<string, unknown> = {}) => ({ id: `r-${status}`, status, index: 1, driver: 123, issues: [entry(1, "merged"), entry(2), entry(3)], ...more });
+
+	test("the status light shows the worst run first: red with no process, yellow when paused, green while it runs or is done", () => {
+		assert.equal(listLight([run("running"), run("running", { driver: undefined })]).tone, "bad");
+		assert.equal(listLight([run("running"), run("paused")]).tone, "attention");
+		assert.deepEqual(listLight([run("running")]), { tone: "good", text: "List run · 2 left", why: "The list run goes on. Nothing waits for you." });
+		assert.equal(listLight([run("done")]).tone, "good");
+		assert.equal(listLight([run("cancelled")]).tone, "muted");
+		assert.equal(listLight([run("paused", { note: "PR #9 has a failing check" })]).why, "PR #9 has a failing check");
+	});
+
+	test("the Board shows a status button, not a strip; the button opens the runs in a sheet", () => {
+		assert.equal(listStatusButton([]), "");
+		assert.equal(listStatusButton([run("done", { dismissed: true })]), "", "a dismissed run leaves the Board");
+		const b = listStatusButton([run("running", { driver: undefined })]);
+		assert.match(b, /data-list-status/);
+		assert.match(b, /<span class="dot fail" aria-hidden="true"><\/span>List run stopped/, "words go with the light");
+		assert.deepEqual(shownRuns([run("done"), run("paused")]).map((r) => r.status), ["paused", "done"]);
+		const sheet = listRunsSheet([run("paused")], []);
+		assert.match(sheet, /id="sheet-title">List runs/);
+		assert.match(sheet, /data-list-do="resume"/);
+		assert.doesNotMatch(ui("board.js") + allCss(), /listStrip|max-height: 33dvh/);
+	});
+
+	test("an issue a live run has not worked yet has a chip with its place; a live list job has a chip", () => {
+		assert.equal(listIssueChip([run("running")], 2), `<span class="chip active" title="List run r-running">List · 2 of 3</span>`);
+		assert.equal(listIssueChip([run("running")], 1), "", "an issue the run merged");
+		assert.equal(listIssueChip([run("cancelled")], 3), "", "a run that ended");
+		assert.equal(listIssueChip([run("running", { id: `<b>` })], 3), `<span class="chip active" title="List run &lt;b&gt;">List · 3 of 3</span>`);
+		assert.match(listJobChip({ listRun: "r1", status: "working" }), /List run/);
+		assert.equal(listJobChip({ listRun: "r1", status: "done" }), "");
+		assert.equal(listJobChip({ status: "working" }), "");
+		for (const f of ["thread-view.js", "jobs.js", "board.js"]) assert.match(ui(f), /listJobChip\(j\)/);
 	});
 });
 
@@ -1322,7 +1359,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v54/);
+		assert.match(sw, /crew-panel-v55/);
 		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
 		assert.match(sw, /"\/claude-skills-edit\.js"/);
 	});

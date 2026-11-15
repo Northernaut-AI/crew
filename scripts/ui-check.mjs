@@ -76,6 +76,10 @@ for (const [id, task, status, steps, extra] of Object.values(JOBS)) {
 	const job = { id, task, repo, branch: `crew/${id}`, status, round: 1, steps, costTotal: steps.reduce((a, s) => a + s.cost, 0), costCap: 5, createdAt: ago(steps.length * 60), updatedAt: ago(1), engine: "pi", ...extra };
 	writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify(job));
 }
+// A paused list run in repoGh: the Board shows a yellow status button, not a strip of cards over the columns, and the button opens the runs.
+mkdirSync(join(home, "lists"));
+const LIST_ENTRY = (number, extra = {}) => ({ number, title: `Issue ${number}`, body: "", fixes: 0, ...extra });
+writeFileSync(join(home, "lists", "l202611091200abcd.json"), JSON.stringify({ id: "l202611091200abcd", repo: repoGh, status: "paused", note: "PR #13 has a failing check.", index: 1, issues: [LIST_ENTRY(10, { outcome: "merged", pr: 12 }), LIST_ENTRY(11, { pr: 13 }), LIST_ENTRY(15)], createdAt: ago(30), updatedAt: ago(2) }));
 
 const { startPanel } = await import("../src/panel/server.ts");
 const { realExec } = await import("../src/panel/health.ts");
@@ -332,6 +336,14 @@ try {
 				await go("board");
 				await page.locator("[data-board-auto]").click();
 				await page.waitForSelector("dialog[open] [data-board]", { timeout: 10_000 });
+			});
+			await page.keyboard.press("Escape");
+			await visit("board-list-status", async () => {
+				if (await page.locator(".board > .list-runs").count()) throw new Error("the list runs sit in a strip over the Board's columns");
+				const status = page.locator(".board-head [data-list-status]");
+				if (!(await status.innerText()).includes("List run paused") || !(await status.locator(".dot.warn").count())) throw new Error("the list run button does not show a paused run with a yellow light");
+				await status.click();
+				await page.waitForSelector('dialog[open] [data-list-do="resume"]', { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
 			await page.evaluate(() => localStorage.removeItem("crew.boardRepo"));

@@ -10,6 +10,7 @@ import { fallbackNotes } from "/models.js";
 import { mergeHtml, prNumber } from "/thread-merge.js";
 import { actionLabel, actionsFor, costPercent, esc, explainStop, findingsHtml, folderName, formatElapsed, jobFolder, jobIssue, nextHint } from "/render.js";
 import { api, skipChip, state, stuckChip, time } from "/core.js";
+import { listJobChip } from "/list-runs.js";
 import { chatMessageHtml, chatRunState, threadChatBar } from "/chat.js";
 import { cardButtons, sandboxText, threadMessages } from "/thread.js";
 
@@ -129,6 +130,17 @@ function card(m, j, picker, merge) {
 	return `<li class="msg from-crew"><section class="dcard ${tone}" aria-labelledby="decide-title"><h3 id="decide-title" tabindex="-1">${esc(m.title)}</h3>${cardBody(m, j, picker, merge)}${buttons ? `<div class="dcard-do" role="group" aria-label="Your answer">${buttons}</div>` : ""}</section></li>`;
 }
 
+/** The picker answers with JSON: one readable line for each role, not one long line to scroll. Anything else shows as is. */
+function pickerOut(text) {
+	try {
+		const picks = JSON.parse(text.match(/```crew-picks\s*([\s\S]*?)```/)?.[1] ?? text);
+		const rows = Object.entries(picks).map(([role, p]) => `<li><strong>${esc(role)}</strong> <code>${esc(p?.model ?? "")}</code><br>${esc(p?.why ?? "")}</li>`);
+		return rows.length ? `<ul class="pick-out">${rows.join("")}</ul>` : "";
+	} catch {
+		return "";
+	}
+}
+
 const OUT_LABEL = { planner: "Show plan", reviewer: "Show review" };
 
 function message(m, j, picker, cardStep, merge) {
@@ -141,7 +153,7 @@ function message(m, j, picker, cardStep, merge) {
 		const s = j.steps[m.step];
 		const key = `out:${j.id}:${m.step}`;
 		// The plan or the review the card shows is not on the page twice.
-		const out = m.step === cardStep ? "" : s.output ? `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
+		const out = m.step === cardStep ? "" : s.output ? (s.role === "picker" && pickerOut(s.output)) || `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
 		return `<li class="msg from-crew"><div class="bubble crew">${icon(s.status === "done" ? ICON.done : ICON.failed, s.status === "done" ? "good" : "bad")}<div class="grow"><p>${esc(m.text)}</p>${out ? `<details class="out" data-step="${esc(key)}" ${state.openSteps[key] ? "open" : ""}><summary>${OUT_LABEL[s.role] ?? "Show output"}</summary>${out}</details>` : ""}</div></div></li>`;
 	}
 	return card(m, j, picker, merge);
@@ -189,7 +201,7 @@ export async function threadScreen(id) {
 			<div class="th-row"><a class="icon-btn th-back" href="#jobs" aria-label="Back to threads">${icon(ICON.back)}</a>
 			<div class="th-text"><h2 id="job-title" class="job-title" tabindex="-1">${esc(taskParts(j.task).title)}</h2><p class="th-meta"><span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span> · ${esc(folderName(jobFolder(j)))} · <span class="mono">${esc(j.branch)}</span></p></div>
 			<button type="button" class="icon-btn th-details" data-details aria-expanded="${!!state.detailsOpen}" aria-controls="details-${esc(j.id)}" aria-label="Job details">${icon(ICON.info)}</button></div>
-			${j.profile === "crew-plain" || skipChip(j) || stuckChip(j) ? `<div class="row th-chips">${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${skipChip(j)}${stuckChip(j)}</div>` : ""}
+			${j.profile === "crew-plain" || skipChip(j) || stuckChip(j) || listJobChip(j) ? `<div class="row th-chips">${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${listJobChip(j)}${skipChip(j)}${stuckChip(j)}</div>` : ""}
 			${stageBar(j)}
 			${open ? `<button type="button" class="pinned" data-jump="decide-title"><span class="dot warn" aria-hidden="true"></span><span class="grow"><b>Waits for you:</b> ${esc(now.text)}</span><span class="pin-open" aria-hidden="true">Open</span></button>` : ""}
 		</header>

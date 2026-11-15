@@ -2,7 +2,8 @@ import { parkedLine } from "/asks.js";
 import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { $, api, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
-import { listStrip, seenFor } from "/list.js";
+import { seenFor } from "/list.js";
+import { listIssueChip, listJobChip, listStatusButton } from "/list-runs.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
@@ -15,19 +16,20 @@ const cardTitle = (attr, n, title) => `<button class="link bcard-title" ${attr}=
 /** Logins that are not the viewer. Case does not matter. */
 const othersThan = (assignees, me) => assignees.filter((a) => a.toLowerCase() !== (me ?? "").toLowerCase());
 
-function issueCard(i, me) {
+function issueCard(i, me, lists) {
+	const listed = listIssueChip(lists, i.number);
 	const others = othersThan(i.assignees, me);
 	const blocked = i.blockers.length ? `Blocked by ${i.blockers.map((n) => `#${n}`).join(", ")}` : "";
 	const start = i.job || blocked ? "" : `<button class="btn small" data-start-issue="${i.number}">Start job</button>`;
 	return `<article class="card plain bcard">${cardTitle("data-issue", i.number, i.title)}
-		${others.length ? `<div class="row"><span class="chip attention">Assigned to ${esc(others.join(", "))}</span></div>` : ""}
+		${others.length || listed ? `<div class="row">${listed}${others.length ? `<span class="chip attention">Assigned to ${esc(others.join(", "))}</span>` : ""}</div>` : ""}
 		${blocked ? `<div class="meta bad-text">${esc(blocked)}</div>` : ""}
 		${i.job ? `<div class="meta">Job <a class="mono" href="${esc(routeFor({ tab: "jobs", jobId: i.job.id }))}">${esc(i.job.id)}</a> is done, with no open PR.</div>` : ""}
 		${i.labels.length || start ? `<div class="bcard-foot"><div class="row">${i.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>${start}</div>` : ""}</article>`;
 }
 
 const boardJobCard = (j) => `<a class="card bcard tone-${statusChip(j.status).tone}" href="${esc(routeFor({ tab: "jobs", jobId: j.id }))}">
-	<div class="row">${chip(j.status)}${stuckChip(j)}${j.assignedToMe ? `<span class="chip good">Assigned to you</span>` : ""}</div>
+	<div class="row">${chip(j.status)}${stuckChip(j)}${listJobChip(j)}${j.assignedToMe ? `<span class="chip good">Assigned to you</span>` : ""}</div>
 	<div class="title">${esc(taskParts(j.task).title)}</div>
 	<div class="meta">${jobIssue(j) ? `#${jobIssue(j)} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>${parkedLine(j) ? `<div class="meta mono">${esc(parkedLine(j))}</div>` : ""}</a>`;
 
@@ -177,13 +179,15 @@ async function boardScreen() {
 	const cols = state.boardData ? boardColumns(b.jobs, gh.issues, gh.prs, gh.viewer) : null;
 	state.boardActive = cols?.progress.length ?? 0;
 	state.boardOpen = cols ? [...cols.todo, ...cols.mine].filter((i) => !i.job) : []; // what a list run can take (#96)
+	state.boardLists = b.lists;
+	state.boardJobs = b.jobs; // the status button's sheet shows the runs of this drawing
 	if (!repo) {
 		return `<div class="board"><div class="empty"><p>Choose a folder to see its issues and pull requests.</p><button class="btn primary" data-pick-folder="board">Choose folder</button></div></div>`;
 	}
 	const main = gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
 		: `<div class="kanban" data-scroll="kanban">
-			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer)), "No open issues to start.", issuesCutNote(gh.issuesNotShown))}
-			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer)), "No open issues are assigned to you.", issuesCutNote(gh.issuesNotShown))}
+			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer, b.lists)), "No open issues to start.", issuesCutNote(gh.issuesNotShown))}
+			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer, b.lists)), "No open issues are assigned to you.", issuesCutNote(gh.issuesNotShown))}
 			${boardColumn("progress", "In progress", cols.progress.map(boardJobCard), "No job is running here.")}
 			${boardColumn("prs", "Pull requests", cols.prs.map(prCard), "No open pull requests.")}</div>`;
 	const onGithub = state.boardData !== null;
@@ -201,8 +205,8 @@ async function boardScreen() {
 			<button class="btn small" data-board-auto title="Start the issues that are ready, up to a number you choose">Auto-pick</button>
 			${onGithub ? `<button class="btn small" data-list-new title="Pick issues in your order: crew solves and merges them one after another">Run a list</button>` : ""}
 			<button class="btn small" data-board-refresh>Refresh</button>
+			${listStatusButton(b.lists)}
 		</div>
-		${listStrip(b.lists, b.jobs)}
 		${main}
 	</div>`;
 }
