@@ -10,7 +10,7 @@ import { esc } from "./render.js";
 
 /** The roles the picker picks for, and the most models one list may have: src/config.ts and src/settings-models.ts (a test keeps them equal). */
 export const PICK_ROLES = ["planner", "worker", "reviewer"];
-export const MAX_MODEL_CHOICES = 6;
+export const MAX_MODEL_CHOICES = 10;
 
 const lines = (text) => [...new Set(text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
 const title = (role) => `${role[0].toUpperCase()}${role.slice(1)}`;
