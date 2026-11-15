@@ -5,7 +5,7 @@
  * Each role's list lives in a hidden text box, one model a line: the field Save changes reads and the unsaved check sees.
  */
 import { FOR_ALL_FOLDERS } from "./layers.js";
-import { levelOptions, modelSelect, ROLE_INFO, splitModel } from "./models.js";
+import { joinModel, modelSelect, REASONING_LEVELS, ROLE_INFO, splitModel } from "./models.js";
 import { esc } from "./render.js";
 
 /** The roles the picker picks for, and the most models one list may have: src/config.ts and src/settings-models.ts (a test keeps them equal). */
@@ -17,30 +17,46 @@ const title = (role) => `${role[0].toUpperCase()}${role.slice(1)}`;
 const PLUS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`;
 const CROSS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 
-/** What a role's list does now, by its number of models. */
+/** Saved entries as rows: one row for each model, with its levels ("" is Default reasoning). A row keeps the place of its model's first entry. */
+export function groupChoices(list) {
+	const rows = new Map();
+	for (const entry of list) {
+		const { id, level } = splitModel(entry);
+		rows.set(id, [...(rows.get(id) ?? []), level]);
+	}
+	return [...rows].map(([id, levels]) => ({ id, levels }));
+}
+
+/** A row as saved entries: one `model[:level]` for each chosen level. A row with no model yet has none. */
+export const expandRow = ({ id, levels }) => (id.trim() ? levels.map((level) => joinModel(id, level)) : []);
+
+/** What a role's list does now, by its number of entries. */
 export function countLine(n) {
 	if (!n) return "Not used: the model above runs";
 	if (n === 1) return "Add one more model";
 	return `The AI picks from ${n}`;
 }
 
-/** One model of a role's list: a model menu, a reasoning menu and Remove. `n` counts from 1, for the names a screen reader says. */
-export function pickRow(role, n, model, models, disabled = false) {
-	const { id, level } = splitModel(model);
+/** One model of a role's list: a model menu, a checkbox for each reasoning level and Remove. `n` counts from 1, for the names a screen reader says. */
+export function pickRow(role, n, { id, levels }, models, disabled = false) {
 	const name = `${title(role)} model ${n}`;
 	const off = disabled ? " disabled" : "";
+	const level = (l) => `<label class="pick-level"><input type="checkbox" value="${l}" data-choice-level${levels.includes(l) ? " checked" : ""}${off}><span>${l || "Default"}</span></label>`;
 	return `<li class="pick-row">${modelSelect("", id, models, "Choose a model", `aria-label="${name}" data-choice-model${off}`)}
-		<select class="field" aria-label="${name} reasoning" data-choice-level${off}>${levelOptions(level, "Default reasoning")}</select>
+		<fieldset class="pick-levels"><legend class="sr">${name} reasoning</legend>${["", ...REASONING_LEVELS].map(level).join("")}</fieldset>
 		<button type="button" class="pick-remove" data-choice-remove aria-label="Remove ${name}"${off}>${CROSS}</button></li>`;
 }
 
 /** One role's card: its saved list as rows, and Add model while the list has room. */
-function roleCard(role, list, models, disabled) {
+function roleCard(role, saved, models, disabled) {
+	const rows = groupChoices(saved);
+	const list = rows.flatMap(expandRow); // the saved entries, a model's levels together: what the rows show and the box holds
 	return `<div class="pick-role" id="s-pick-${role}" data-choice-role="${role}" data-models="${esc(JSON.stringify(models))}">
 		<div class="pick-head"><b>${title(role)}</b><span class="pick-count" data-choice-count>${countLine(list.length)}</span></div>
 		<p class="pick-does">${esc(ROLE_INFO[role].does)}</p>
 		<textarea id="s-choices-${role}" hidden data-initial="${esc(JSON.stringify(list))}">${esc(list.join("\n"))}</textarea>
-		<ol class="pick-rows">${list.map((m, i) => pickRow(role, i + 1, m, models, disabled)).join("")}</ol>
+		<ol class="pick-rows">${rows.map((r, i) => pickRow(role, i + 1, r, models, disabled)).join("")}</ol>
+		<p class="pick-note" role="status" data-choice-note></p>
 		<button type="button" class="pick-add" id="s-choices-${role}-add" data-choice-add${disabled || list.length >= MAX_MODEL_CHOICES ? " disabled" : ""}>${PLUS}<span>Add model</span></button>
 	</div>`;
 }

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { PICK_ROLES as SERVER_ROLES } from "../src/config.ts";
 import { MAX_MODEL_CHOICES as SERVER_MAX } from "../src/settings-models.ts";
-import { countLine, MAX_MODEL_CHOICES, modelChoicesChange, modelChoicesSection, PICK_ROLES, pickRow } from "../src/panel/ui/model-choices.js";
+import { countLine, expandRow, groupChoices, MAX_MODEL_CHOICES, modelChoicesChange, modelChoicesSection, PICK_ROLES, pickRow } from "../src/panel/ui/model-choices.js";
 import { sectionValues } from "../src/panel/ui/settings-sections.js";
 
 /** A stand-in for settings.js' switch row: enough to see the id, the risk line and the state. */
@@ -24,7 +24,8 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		assert.match(html, /id="s-choices-worker" hidden data-initial="\[&quot;a\/b&quot;,&quot;a\/c:high&quot;\]">a\/b\na\/c:high<\/textarea>/, "the hidden list Save changes reads");
 		assert.equal(html.match(/aria-label="Worker model \d"/g)?.length, 2);
 		assert.match(html, /<select class="field" aria-label="Worker model 2" data-choice-model><option value="">Choose a model<\/option><optgroup label="a"><option value="a\/c" selected>a\/c<\/option><option value="a\/b">a\/b<\/option>/, "a saved model Pi does not list is still in its menu");
-		assert.match(html, /aria-label="Worker model 2 reasoning" data-choice-level>[^]*<option value="high" selected>/);
+		assert.match(html, /<legend class="sr">Worker model 2 reasoning<\/legend>[^]*<input type="checkbox" value="high" data-choice-level checked>/);
+		assert.equal(html.match(/<input type="checkbox" value="" data-choice-level checked>/g)?.length, 1, "Default reasoning is checked for the model with no level only");
 		assert.match(html, /aria-label="Remove Worker model 1"/);
 		assert.match(html, /id="s-picker" checked data-initial="1"/, "lists and no off: the switch is on");
 		assert.match(html, /<p class="warn">[^<]*only check before an unattended push or merge/);
@@ -43,10 +44,29 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 	});
 
 	test("a row with no list from Pi is a text field; the count line says what the list does", () => {
-		assert.match(pickRow("worker", 1, "x/y:low", []), /<input class="field" value="x\/y" placeholder="Choose a model" aria-label="Worker model 1" data-choice-model/);
+		assert.match(pickRow("worker", 1, { id: "x/y", levels: ["low"] }, []), /<input class="field" value="x\/y" placeholder="Choose a model" aria-label="Worker model 1" data-choice-model/);
 		assert.equal(countLine(0), "Not used: the model above runs");
 		assert.equal(countLine(1), "Add one more model");
 		assert.equal(countLine(3), "The AI picks from 3");
+	});
+
+	test("one row for each model: entries of a model group into a row and a row expands into one entry for each level", () => {
+		const list = ["a/b", "a/c:high", "a/b:high", "a/b:low"];
+		assert.deepEqual(groupChoices(list), [{ id: "a/b", levels: ["", "high", "low"] }, { id: "a/c", levels: ["high"] }]);
+		assert.deepEqual(groupChoices(list).flatMap(expandRow), ["a/b", "a/b:high", "a/b:low", "a/c:high"], "the format is the saved one: provider/model[:level]");
+		assert.deepEqual(expandRow({ id: "a/b", levels: [] }), [], "no level, no entry");
+		assert.deepEqual(expandRow({ id: "", levels: [""] }), [], "a row with no model yet has none");
+		const html = modelChoicesSection({ modelChoices: { worker: list } }, "", row, ["a/b", "a/c"]);
+		assert.equal(html.match(/aria-label="Worker model \d"/g)?.length, 2, "two models, two rows");
+		assert.match(html, /data-initial="\[&quot;a\/b&quot;,&quot;a\/b:high&quot;,&quot;a\/b:low&quot;,&quot;a\/c:high&quot;\]">a\/b\na\/b:high\na\/b:low\na\/c:high<\/textarea>/, "the box and its initial value agree, so a reload is not an unsaved change");
+		assert.match(html, /The AI picks from 4/, "the count is of entries");
+		assert.match(html, /id="s-choices-worker-add" data-choice-add>/);
+	});
+
+	test("a list of the most entries in one row has no Add model", () => {
+		const list = ["a/b", ...["off", "minimal", "low", "medium", "high"].map((l) => `a/b:${l}`)];
+		assert.equal(list.length, MAX_MODEL_CHOICES);
+		assert.match(modelChoicesSection({ modelChoices: { worker: list } }, "", row), /id="s-choices-worker-add" data-choice-add disabled/);
 	});
 
 	test("a folder scope shows them disabled: they are for all folders", () => {
@@ -83,6 +103,10 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		assert.match(read("settings.js"), /changedSwitch\("s-picker", "modelPicker"\)/);
 		assert.match(read("settings.js"), /drawPickRows\(\); \/\/ the picker's rows/, "a redraw shows the lists it put back");
 		assert.match(read("settings.css"), /\.picker:not\(:has\(#s-picker:checked\)\) \.pick-lists \{ display: none; \}/, "off folds the lists away");
+		const edit = read("model-choices-edit.js");
+		assert.match(edit, /const over = chosen\(card\) > MAX_MODEL_CHOICES;\n\t\tif \(over\) target\.checked = false;/, "a level over the limit is cleared, with a note a screen reader gets (role=status)");
+		assert.match(edit, /A role takes at most \$\{MAX_MODEL_CHOICES\} choices/);
+		assert.match(modelChoicesSection({}, "", row), /<p class="pick-note" role="status" data-choice-note>/);
 		assert.ok(read("sw.js").includes('"/model-choices.js", "/model-choices-edit.js"'));
 	});
 });

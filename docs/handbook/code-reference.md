@@ -2011,8 +2011,10 @@ Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choic
 | --- | --- |
 | `PICK_ROLES`, `MAX_MODEL_CHOICES` | The roles the picker picks for and the most models one list may have. A test keeps them equal to `src/config.ts` and `src/settings-models.ts`. |
 | `modelChoicesSection` | The on/off switch (`modelPicker`; off folds the lists away and keeps them), one card per role with a model menu and a reasoning menu per model and **Add model**, and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: all are for all folders. |
-| `pickRow` | One model of a role's list: model menu, reasoning menu, **Remove**. |
-| `countLine` | What a role's list does now, by its number of models. |
+| `pickRow` | One model of a role's list: model menu, a checkbox for each reasoning level (**Default** is one), **Remove**. |
+| `groupChoices` | Saved entries as rows: one row for each model, with its levels. |
+| `expandRow` | A row as saved entries: one `model[:level]` for each chosen level. |
+| `countLine` | What a role's list does now, by its number of entries. |
 | `modelChoicesChange` | What **Save changes** sends: all lists as one `modelChoices` object, only when one changed, never from a folder scope. A list of one model or more than 6 is an error that names the list. |
 
 ## src/panel/ui/model-choices-edit.js
