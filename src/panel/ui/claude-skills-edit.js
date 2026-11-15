@@ -7,6 +7,7 @@ import { esc } from "/render.js";
 
 let data = null;
 let query = "";
+let filter = "all";
 
 const body = () => $("#sk-body");
 const fail = (e) => {
@@ -16,7 +17,7 @@ const fail = (e) => {
 
 function paint() {
 	const el = body();
-	if (el && data) el.innerHTML = skillsBody(data, query);
+	if (el && data) el.innerHTML = skillsBody(data, query, filter);
 }
 
 /** The section opened and its place on the page is empty: read ~/.claude now (never on every Settings load). */
@@ -55,14 +56,17 @@ void load();
 document.addEventListener("input", (ev) => {
 	if (!ev.target.matches?.("[data-sk-search]") || !data) return;
 	query = ev.target.value;
-	$("#sk-list").innerHTML = skillsList(data, query);
+	$("#sk-list").innerHTML = skillsList(data, query, filter);
 });
 
 document.addEventListener("click", (ev) => {
 	const t = ev.target.closest?.("button");
 	if (!t) return;
 	const d = t.dataset;
-	if ("skRetry" in d) {
+	if ("skFilter" in d) {
+		filter = d.skFilter;
+		paint();
+	} else if ("skRetry" in d) {
 		body().dataset.loaded = "";
 		void load();
 	} else if ("skAdd" in d) void save({ add: [d.skAdd] }, t);

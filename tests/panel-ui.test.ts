@@ -13,7 +13,7 @@ import { autoSelect, cardStale, inboxGroups, NAV, navTab, RAIL, STAGES, stageBar
 import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
 import { layersSection } from "../src/panel/ui/layers.js";
-import { filterSkills, importSheet, importSummary, resultNote, skillsList, skillsSection } from "../src/panel/ui/claude-skills.js";
+import { filterByState, filterSkills, importSheet, importSummary, resultNote, skillsList, skillsSection } from "../src/panel/ui/claude-skills.js";
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome, TOOLS } from "../src/panel/ui/settings-sections.js";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
@@ -1322,7 +1322,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v53/);
+		assert.match(sw, /crew-panel-v54/);
 		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
 		assert.match(sw, /"\/claude-skills-edit\.js"/);
 	});
@@ -1340,6 +1340,24 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.equal(filterSkills(rows, "nothing-like-this").length, 0);
 		assert.deepEqual(importSummary(rows), { add: ["user:commit-style", "user:other"], already: 1, refused: [{ name: "kit:bashy", problem: "not every role has Bash" }] });
 		assert.deepEqual(importSummary([]), { add: [], already: 0, refused: [] });
+	});
+
+	test("Skills and plugins: the state filters split added, not added, updates and refused rows, with counts", () => {
+		const rows = [
+			{ name: "a", source: "u", description: "", added: false, status: "ok" },
+			{ name: "b", source: "k", description: "", added: true, status: "ok", newer: "/p/2" },
+			{ name: "c", source: "u", description: "", added: false, status: "refused", problem: "x" },
+		];
+		const names = (id: string) => filterByState(rows, id).map((r: { name: string }) => r.name);
+		assert.deepEqual(names("all"), ["a", "b", "c"]);
+		assert.deepEqual(names("added"), ["b"]);
+		assert.deepEqual(names("available"), ["a"], "a refused row is not addable");
+		assert.deepEqual(names("updates"), ["b"]);
+		assert.deepEqual(names("refused"), ["c"]);
+		const html = skillsSection({ found: rows, allowlist: [] }, "", "refused");
+		assert.match(html, /data-sk-filter="refused" aria-pressed="true">Refused <span class="sk-n">1<\/span>/);
+		assert.doesNotMatch(html, /data-sk-add="a"/);
+		assert.match(skillsList({ found: rows, allowlist: [] }, "", "refused"), /<b class="sk-name">c<\/b>/);
 	});
 
 	test("Skills and plugins (#346): the section shows its fixed copy, a status chip with the reason, Add or Remove, Update for a newer plugin, and escapes what the folders say", () => {
@@ -1360,12 +1378,17 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.doesNotMatch(html, /data-sk-add="user:bad"/, "a refused row has no Add");
 		assert.match(html, /names `hooks` in its front matter/);
 		assert.match(html, /Newer version installed/);
-		assert.match(html, /data-sk-update="kit"/);
+		assert.match(skillsSection(view, "", "updates"), /data-sk-update="kit"/);
 		assert.match(html, /data-sk-import/);
 		assert.doesNotMatch(html, /<img src=x/, "descriptions are escaped text");
 		assert.match(html, /&lt;img src=x/);
 		assert.match(skillsSection(undefined, ""), /Loading your skills/);
-		assert.match(skillsSection({ found: [], allowlist: [] }, ""), /No skills are allowed yet/);
+		assert.doesNotMatch(html, /user:gone/, "an allowed name with no folder shows only under Not found");
+		assert.match(html, /data-sk-filter="missing"[^>]*>Not found <span class="sk-n">1/);
+		assert.match(skillsSection(view, "", "missing"), /data-sk-remove="user:gone"/);
+		assert.doesNotMatch(html, /Plugin updates/, "plugin Update rows show only under Updates available");
+		assert.doesNotMatch(html, /Your allowlist/, "allowed skills show once, in the list with the Added filter");
+		assert.doesNotMatch(skillsSection({ found: [], allowlist: [] }, ""), /Allowed, but not found/);
 		assert.match(skillsList(view, "zzz"), /No skill matches/);
 	});
 
