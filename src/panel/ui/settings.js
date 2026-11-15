@@ -1,4 +1,4 @@
-import { spendShort, spendSection, spendUpdate } from "/budget.js";
+import { jobCapUpdate, spendShort, spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, parseRoute } from "/render.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
@@ -248,14 +248,16 @@ export async function saveSettingsForm() {
 	const { models, error: rowError } = readModelRows("s", ROLES);
 	const cap = $("#s-spend-cap");
 	const spend = spendUpdate(cap.value, cap.validity.badInput, $("#s-spend-window").value);
+	const jobCap = jobCapUpdate($("#s-job-cap").value, $("#s-job-cap").validity.badInput);
 	const summary = summaryUpdate($("#s-summary").value);
 	if (rowError) return failOn(rowError, `#s-${ROLES.find((r) => rowError.includes(`the ${r}`)) ?? ROLES[0]}-model`);
 	if (spend.error) return failOn(spend.error, "#s-spend-cap");
+	if (jobCap.error) return failOn(jobCap.error, "#s-job-cap");
 	if (summary.error) return failOn(summary.error, "#s-summary");
 	const choices = modelChoicesChange(PICK_ROLES.map((role) => ({ role, value: $(`#s-choices-${role}`).value, initial: JSON.parse($(`#s-choices-${role}`).dataset.initial) })), state.settingsScope);
 	if (choices.error) return failOn(choices.error, choices.field);
 	try {
-		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker") }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker") }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...jobCap.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
 		state.settingsShown = null;
 		return true;

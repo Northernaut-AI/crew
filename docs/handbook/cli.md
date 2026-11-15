@@ -68,7 +68,7 @@ The job runs in your checkout when HEAD is on the base and has origin's latest c
 | `--repo <path>` | current folder | The repository to work in. |
 | `--base <branch>` | origin's default branch | The branch the job starts from. The reviewer reviews against it, and the PR goes into it unless `crew approve --base` names another. Not with `--ci`, which starts from its checkout. |
 | `--engine <pi\|claude>` | `CREW_ENGINE`, else `settings.json` `engine`, else `pi` | The agent engine for this job (#195): `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest). Saved on the job (`engine`), so every later step keeps it (`crew approve`, `crew resume`, a board or list run). Refused with `--ci` and with no permission gate (`claude`). |
-| `--cost-cap <usd>` | `.crew.json`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
+| `--cost-cap <usd>` | `.crew.json`, else `settings.json` `jobCostCapUsd`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |
 | `--auto-approve` | settings, else on with the gate (#188) | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |

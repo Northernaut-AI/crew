@@ -449,7 +449,7 @@ On a phone, **Settings** (`#settings`) is a list of rows. Each row has a title a
 | **Answers before asking** | `#settings/answers` | On or off, and the summary interval |
 | **Issues crew finds** | `#settings/issues` | The three issue switches |
 | **Models** | `#settings/models` | How many roles have a model set |
-| **Spending cap** | `#settings/spend` | The cap and the spend in its window |
+| **Spending** | `#settings/spend` | The default cap of a job, the cap for all jobs together and the spend in its window |
 | **Rules** | `#settings/rules` | Whether crew asks for everything or only for your list, and how many commands you allow |
 | **House rules** | `#settings/house-rules` | Whether you set rules, and for which scope |
 | **Skills and plugins** | `#settings/skills` | How many of your Claude Code skills are allowed |
@@ -509,9 +509,11 @@ A job that skips an approval shows a chip on its page: **no approvals** when it 
 
 A folder with no filled rows has no override. A save with an invalid model name, or a fallback equal to its own model, is refused with the reason. The page sets the coach too, which runs in `crew improve`. The later layer wins: all folders, the repo's `.crew.json`, this folder, then one job; a change reaches the next step of a running job. See [Which model a step uses](configuration.md#which-model-a-step-uses).
 
-### Spending cap
+### Spending
 
-The cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. It is one limit on what all jobs together spend, on top of each job's own cap: at the cap no new job or step starts, and a running job stops as over budget at its next check. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
+**Default cost cap of one job** (blank: $5, at most $50) is the cap of a new job that has no cap of its own (`jobCostCapUsd`). A job's own cap (the **Options** sheet, `--cost-cap`) or a folder's `.crew.json` `costCapUsd` beats it. It applies to new jobs only, and for all folders. It is not the cap for all jobs together: clearing that cap does not change what one job may spend.
+
+**Cap for all jobs together** is the cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. It is one limit on what all jobs together spend, on top of each job's own cap: at the cap no new job or step starts, and a running job stops as over budget at its next check. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
 
 ### Tier 2 files
 

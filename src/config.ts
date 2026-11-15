@@ -215,13 +215,14 @@ export function layerModels(base: Record<Role, string>, layers: (ModelSettings |
  * `models` (CI only, from CREW_MODELS): the operator's models replace the repo's and the defaults, and the
  * repo may not raise maxReviewRounds above the default (each round is spent on the operator's key).
  */
-export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings; sandbox?: "auto" | "on" | "off" } = {}): CrewConfig {
+export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings; sandbox?: "auto" | "on" | "off"; costCap?: number } = {}): CrewConfig {
 	const local = repoConfig(repo);
 	const fromSettings = !!(layers.global || layers.folder);
-	if (!local && !models && !fromSettings && !layers.sandbox) return DEFAULTS;
+	if (!local && !models && !fromSettings && !layers.sandbox && layers.costCap === undefined) return DEFAULTS;
 	const source = fromSettings ? ".crew.json or crew settings" : ".crew.json";
 	const cfg: CrewConfig = {
 		...DEFAULTS,
+		...(layers.costCap === undefined ? {} : { costCapUsd: layers.costCap }), // the settings' default for a job's cap: over the built-in one only, a `.crew.json` below beats it
 		...local,
 		// The operator's models (CI) replace every layer, fallbacks too.
 		...(models ? { models, fallbacks: {} } : layerModels(DEFAULTS.models, [layers.global, local?.models, layers.folder], source)),

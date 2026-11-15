@@ -11,7 +11,7 @@ export const SECTIONS = [
 	{ id: "answers", title: "Answers before asking", intro: "What crew tries before it stops for you, and when it sums up.", doc: "panel/answers-before-asking" },
 	{ id: "issues", title: "Issues crew finds", intro: "What crew does with the bugs and ideas its steps find.", doc: "panel/issues-crew-finds" },
 	{ id: "models", title: "Models", intro: "The model of each role, its fallback, and the lists an AI may pick from.", doc: "panel/models" },
-	{ id: "spend", title: "Spending cap", intro: "One limit on what all jobs together may spend.", doc: "panel/spending-cap" },
+	{ id: "spend", title: "Spending", intro: "The default cap of one job, and one limit on what all jobs together may spend.", doc: "panel/spending" },
 	{ id: "rules", title: "Rules", intro: "The commands that run without asking, and what crew and the permission gate ask you for, refuse or allow.", doc: "panel/rules" },
 	{ id: "house-rules", title: "House rules", intro: "Your own rules, added to every step after the repo's AGENTS.md. One set for all folders, and a folder can have its own.", doc: "panel/house-rules" },
 	{ id: "skills", title: "Skills and plugins", intro: "Your own Claude Code skills that steps may use: find, search, add, remove and import them.", doc: "panel/skills-and-plugins" },
