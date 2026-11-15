@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEFAULTS, layerModels, piRepoDir } from "../config.ts";
 import { defaultPiDir, gatePackageInstalled } from "../engine.ts";
-import { allowedSkills, CLAUDE_TOOLS, claudeLoginHint, claudeTools, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
-import { copyAllowedSkills } from "../engines/claude-skills.ts";
+import { claudeLoginHint, defaultClaudeCommand, hasClaudeLogin } from "../engines/claude.ts";
+import { dryRunAllowlist } from "../engines/claude-allowlist.ts";
 import { missingGateRules } from "../engines/durable-gate.ts";
 import type { GhExec } from "../pr.ts";
 import { type ClaudeSettings, type CrewSettings, readSettings } from "../settings.ts";
@@ -192,20 +192,16 @@ async function rulesCheck(id: string, name: string, found: string, file: string 
 }
 
 /**
- * Your allowlisted Claude Code skills (#195), checked as a step's start checks them: the folders (`allowedSkills`, with no project here)
- * and a copy of each skill (`copyAllowedSkills`, into a folder deleted after), with every crew tool, since the role is not known here.
+ * Your allowlisted Claude Code skills (#195), checked as a step's start checks them (`dryRunAllowlist`, the one check the panel's save
+ * and each skill's status use too), with the tools every role has, since the role is not known here (#346).
  */
 export function claudePluginsCheck(claude: ClaudeSettings | undefined, home: string, userHome: string): Check {
 	const [id, name] = ["claude-plugins", "Claude Code skills"];
-	const dir = mkdtempSync(join(tmpdir(), "crew-skills-check-"));
 	try {
-		const skills = allowedSkills(claude, { home, userHome });
-		copyAllowedSkills(skills, dir, "crew-roles", claudeTools(Object.keys(CLAUDE_TOOLS)), []);
-		return { id, name, status: "ok", detail: `crew-roles${skills.length ? `; yours: ${skills.map((x) => x.name).join(", ")}` : ""}` };
+		const skills = dryRunAllowlist(claude, { home, userHome });
+		return { id, name, status: "ok", detail: `crew-roles${skills.length ? `; yours: ${skills.join(", ")}` : ""}` };
 	} catch (e) {
-		return { id, name, status: "fail", detail: (e instanceof Error ? e.message : String(e)).slice(0, 300), hint: "Every Claude Code step refuses to start until this is fixed: check claude.pluginDirs, claude.skillDirs and claude.skills in settings.json." };
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
+		return { id, name, status: "fail", detail: (e instanceof Error ? e.message : String(e)).slice(0, 300), hint: "Every Claude Code step refuses to start until this is fixed. Fix it in Settings, Skills and plugins, or in settings.json." };
 	}
 }
 

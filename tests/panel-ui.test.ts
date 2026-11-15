@@ -13,6 +13,7 @@ import { autoSelect, cardStale, inboxGroups, NAV, navTab, RAIL, STAGES, stageBar
 import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
 import { layersSection } from "../src/panel/ui/layers.js";
+import { filterSkills, importSheet, importSummary, resultNote, skillsList, skillsSection } from "../src/panel/ui/claude-skills.js";
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome, TOOLS } from "../src/panel/ui/settings-sections.js";
 
 /** A UI source file as text, with LF line ends: a Windows checkout (core.autocrlf) has CRLF, and the patterns below match LF. */
@@ -437,11 +438,14 @@ describe("panel UI files", () => {
 	});
 
 	test("Settings as short sections (S6, P3): a list of rows with values, each opening a page; unknown names show the list", () => {
-		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "rules", "house-rules", "earlier"]);
+		assert.deepEqual(SECTIONS.map((x: { id: string }) => x.id), ["approvals", "answers", "issues", "models", "spend", "rules", "house-rules", "skills", "earlier"]);
 		assert.equal(sectionOf("models"), "models");
 		for (const odd of ["", undefined, "home", "constructor", "nope"]) assert.equal(sectionOf(odd), "home", String(odd));
+		const both0 = { skips: { plan: true, push: true }, merge: true, auto: true, summaryMinutes: 60, engineLabel: "Pi", ownModels: 0, spendLine: "", answers: 0, rulesLine: "", houseRulesLine: "" };
 		const values = sectionValues({ skips: { plan: true, push: false }, merge: false, auto: true, summaryMinutes: 0, settings: { fileEnhancements: true }, engineLabel: "Claude Code", ownModels: 1, spendLine: "No cap", skipTier2: true, answers: 0, rulesLine: "Asks for everything · no allowed commands", houseRulesLine: "No rules" });
-		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off · Tier 2 skipped", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", rules: "Asks for everything · no allowed commands", "house-rules": "No rules", earlier: "None yet" });
+		assert.deepEqual(values, { approvals: "Claude Code · Asks before the push · Merge my PRs off · Tier 2 skipped", answers: "On · no summary", issues: "File issues on · ideas at once on · duplicates check off", models: "1 role set", spend: "No cap", rules: "Asks for everything · no allowed commands", "house-rules": "No rules", skills: "None", earlier: "None yet" });
+		const withSkills = (names: string[]) => sectionValues({ ...both0, settings: { claude: { skills: names } } }).skills;
+		assert.deepEqual([withSkills(["user:a", "user:b"]), withSkills(["user:a"]), withSkills([])], ["2 skills allowed", "1 skill allowed", "None"]);
 		const both = { skips: { plan: true, push: true }, merge: true, auto: true, summaryMinutes: 60, engineLabel: "Pi", ownModels: 0, spendLine: "", answers: 0, rulesLine: "", houseRulesLine: "" };
 		assert.equal(sectionValues({ ...both, settings: { fileIssues: false, fileEnhancements: true } }).issues, "File issues off · ideas at once off · duplicates check off", "#322: no ideas are filed with File issues off");
 		assert.equal(sectionValues({ ...both, settings: {}, listMode: true }).approvals, "Pi · No approvals · Merge my PRs on · asks only for your list · Tier 2 asks you", "#322: Who is asked is on this page; ADR 0034: Tier 2 files too");
@@ -1318,6 +1322,73 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v50/);
+		assert.match(sw, /crew-panel-v51/);
+		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
+		assert.match(sw, /"\/claude-skills-edit\.js"/);
+	});
+
+	test("Skills and plugins (#346): search matches name and description in any case; Import all skips refused and added rows", () => {
+		const rows = [
+			{ name: "user:commit-style", source: "user", description: "How I write Commits", added: false, status: "ok" },
+			{ name: "kit:review", source: "kit", description: "Reviews a diff", added: true, status: "ok" },
+			{ name: "kit:bashy", source: "kit", description: "needs shell", added: false, status: "refused", problem: "not every role has Bash" },
+			{ name: "user:other", source: "user", description: "", added: false, status: "ok" },
+		];
+		assert.deepEqual(filterSkills(rows, "COMMITS").map((r: { name: string }) => r.name), ["user:commit-style"], "the description, any case");
+		assert.deepEqual(filterSkills(rows, " kit:").map((r: { name: string }) => r.name), ["kit:review", "kit:bashy"], "the name, trimmed");
+		assert.equal(filterSkills(rows, "").length, 4);
+		assert.equal(filterSkills(rows, "nothing-like-this").length, 0);
+		assert.deepEqual(importSummary(rows), { add: ["user:commit-style", "user:other"], already: 1, refused: [{ name: "kit:bashy", problem: "not every role has Bash" }] });
+		assert.deepEqual(importSummary([]), { add: [], already: 0, refused: [] });
+	});
+
+	test("Skills and plugins (#346): the section shows its fixed copy, a status chip with the reason, Add or Remove, Update for a newer plugin, and escapes what the folders say", () => {
+		const view = {
+			found: [
+				{ name: "user:a", source: "user", description: "<img src=x onerror=alert(1)>", added: false, status: "ok" },
+				{ name: "kit:x", source: "kit", description: "d", added: true, status: "ok", pluginDir: "/p/2", newer: "/p/2" },
+				{ name: "user:bad", source: "user", description: "d", added: false, status: "refused", problem: "names `hooks` in its front matter" },
+			],
+			allowlist: [{ name: "kit:x", status: "ok" }, { name: "user:gone", status: "missing", problem: "no gone/SKILL.md" }],
+		};
+		const html = skillsSection(view, "");
+		assert.match(html, /Claude Code engine only\. An allowed skill is offered to each step; the model decides when to use it\. Crew does not force it\./);
+		assert.match(html, /<input type="search" class="field" aria-label="Search skills"/);
+		assert.doesNotMatch(html, /<input[^>]* id=/, "the search box has no id: it would count as Not saved");
+		assert.match(html, /data-sk-add="user:a"/);
+		assert.match(html, /data-sk-remove="kit:x"/);
+		assert.doesNotMatch(html, /data-sk-add="user:bad"/, "a refused row has no Add");
+		assert.match(html, /names `hooks` in its front matter/);
+		assert.match(html, /Newer version installed/);
+		assert.match(html, /data-sk-update="kit"/);
+		assert.match(html, /data-sk-import/);
+		assert.doesNotMatch(html, /<img src=x/, "descriptions are escaped text");
+		assert.match(html, /&lt;img src=x/);
+		assert.match(skillsSection(undefined, ""), /Loading your skills/);
+		assert.match(skillsSection({ found: [], allowlist: [] }, ""), /No skills are allowed yet/);
+		assert.match(skillsList(view, "zzz"), /No skill matches/);
+	});
+
+	test("Skills and plugins (#346): the import sheet says Add N, Already added M, Skipped K with reasons; the toast repeats the server's skipped list", () => {
+		const sheetHtml = importSheet({ add: ["user:a", "user:b"], already: 3, refused: [{ name: "user:bad", problem: "names `hooks`" }] });
+		assert.match(sheetHtml, /Add 2\. Already added: 3\. Skipped: 1/);
+		assert.match(sheetHtml, /user:bad/);
+		assert.match(sheetHtml, /data-sk-confirm/);
+		assert.match(importSheet({ add: [], already: 1, refused: [] }), /data-sk-confirm[^>]* disabled/, "nothing to add: Confirm is off");
+		assert.equal(resultNote({ saved: ["a", "b"], skipped: [] }), "Added 2.");
+		assert.equal(resultNote({ saved: ["a"], skipped: [{ name: "user:d", problem: "names `hooks`" }] }), "Added 1. Skipped 1: user:d (names `hooks`).");
+		assert.equal(resultNote({ saved: [], skipped: [] }), "Nothing changed.");
+	});
+
+	test("Skills and plugins (#346): Settings loads the section only when it opens, and saves by its own buttons", () => {
+		const js = ui("settings.js");
+		assert.match(js, /import "\/claude-skills-edit\.js";/);
+		assert.match(js, /part\("skills", `<div id="sk-root">\$\{skillsSection\(undefined\)\}<\/div>`\)/);
+		assert.doesNotMatch(js, /api\("\/api\/claude-skills"/, "not in the page's Promise.all: no read of ~/.claude on every load");
+		const edit = ui("claude-skills-edit.js");
+		assert.match(edit, /api\("\/api\/claude-skills"\)/);
+		assert.doesNotMatch(edit, /\/api\/settings/, "the section never writes through /api/settings");
+		const css = ui("settings.css");
+		assert.match(css, /#view\[data-sec="skills"\] \[data-part~="skills"\]/);
 	});
 });

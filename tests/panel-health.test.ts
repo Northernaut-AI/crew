@@ -256,6 +256,12 @@ describe("panel health: the Claude Code engine (#172)", () => {
 		const hooked = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
 		assert.equal(byId(hooked, "claude-plugins").status, "fail", "a skill every step would refuse: the System tab says so");
 		assert.match(byId(hooked, "claude-plugins").detail, /names `hooks` in its front matter/);
+		// #346: a step checks a skill with its role's tools; the System tab checks with the tools every role has, so Bash is refused here as it is for a coach.
+		writeFileSync(join(p1, "skills", "helper", "SKILL.md"), "---\nname: helper\ndescription: d\nallowed-tools: Bash\n---\n");
+		const bashy = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
+		assert.equal(byId(bashy, "claude-plugins").status, "fail", "allowed-tools: Bash would refuse every planner, coach and triager step");
+		assert.match(byId(bashy, "claude-plugins").detail, /not every role has Bash/);
+		assert.match(byId(bashy, "claude-plugins").hint ?? "", /Settings, Skills and plugins/);
 		writeFileSync(join(p1, "skills", "helper", "SKILL.md"), "---\nname: helper\nmcpServers:\n  x:\n    command: x\n---\n");
 		const served = await checkHealth({ home, piDir, exec, env: {}, piRepo, userHome });
 		assert.equal(byId(served, "claude-plugins").status, "fail");

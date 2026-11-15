@@ -452,6 +452,7 @@ On a phone, **Settings** (`#settings`) is a list of rows. Each row has a title a
 | **Spending cap** | `#settings/spend` | The cap and the spend in its window |
 | **Rules** | `#settings/rules` | Whether crew asks for everything or only for your list, and how many commands you allow |
 | **House rules** | `#settings/house-rules` | Whether you set rules, and for which scope |
+| **Skills and plugins** | `#settings/skills` | How many of your Claude Code skills are allowed |
 | **Your earlier answers** | `#settings/earlier` | How many answers crew keeps |
 | **Logs**, **Improve**, **System**, **Docs** | `#logs`, `#improve`, `#system`, `/docs` | Under **Tools**: see [Tools](#tools) |
 
@@ -552,6 +553,20 @@ Your own rules, added to every step after the repo's `AGENTS.md` (#272, ADR 0030
 | **Remove the override** | Only for a folder that has its own set: the folder uses the rules for all folders again. |
 | **Import CLAUDE.md** | Copies the text of `~/.claude/CLAUDE.md` into the box, once. Crew reads that one file only when you tap the button, never a path from the page, with the same size limit, and refuses a link that leaves `~/.claude`. It saves nothing: review and trim the text, then save. |
 | **Rules this folder's job will use** | A fold that shows what is saved, in the order crew gives it: the order note, your rules (all folders or the folder's own, with the source and size), and the repo's `AGENTS.md` (its path and size). The `AGENTS.md` is read only for a folder crew has a job or settings for, at most 64 KiB, never through a link that leaves the folder, and shown as plain text. |
+
+### Skills and plugins
+
+Your own Claude Code skills and plugins, for the Claude Code engine only (#346, ADR 0038; the setting is [`claude.skills`](configuration.md#claude-code-engine)). An allowed skill is offered to each step; the model decides when to use it. Crew does not force it. The page reads `~/.claude` only when you open it.
+
+| Part | What it does |
+| --- | --- |
+| **Your allowlist** | The skills a step may use, each with a status (`ok`, `refused` with the reason, or `missing`) and **Remove**. |
+| **Plugin updates** | A plugin that Claude Code updated after you added it shows "Newer version installed". Crew keeps loading the version you added until you press **Update**, which checks every skill of the new version first. |
+| **Search skills** | Filters the list as you type, by name and description. It changes no setting. |
+| The list | Every skill crew finds in `~/.claude/skills` and in the plugins `~/.claude/plugins/installed_plugins.json` names, with its source and description. **Add** and **Remove** save at once. A skill a step would refuse has no **Add** and says why, for example "not every role has Bash" for `allowed-tools: Bash`. |
+| **Import all** | Opens a sheet with "Add N. Already added: M. Skipped: K" and each skipped name with its reason. **Confirm** adds the N. Crew checks the whole list again before it saves and skips any entry that would stop Claude Code steps. |
+
+The browser sends names only. Crew maps each name to a folder from its own read-only discovery, so no folder you did not install can be added from the page. **Save changes** does not touch this section.
 
 ### Your earlier answers
 
