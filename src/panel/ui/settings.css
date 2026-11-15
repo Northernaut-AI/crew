@@ -119,6 +119,9 @@ pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sk-count { margin: 0.5rem 0 0; }
 .sk-skipped { margin: 0.5rem 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
 [data-sk-search] { margin-top: 0.75rem; }
+.sk-filters { display: flex; border: 0; border-radius: 0; overflow: visible; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.75rem; }
+.sk-filters .seg-btn { min-height: var(--tap); border: 1px solid var(--line); border-radius: 999px; }
+.sk-n { margin-left: 0.25rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .rules-parts { margin: 0.5rem 0 0; padding-left: 1.25rem; }
 .rules-part { margin: 0.6rem 0; overflow-wrap: anywhere; }
 .rules-part pre { max-height: 14rem; }

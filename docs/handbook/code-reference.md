@@ -2188,8 +2188,9 @@ Pure markup and decisions for the **Skills and plugins** section of Settings (#3
 
 | Name | Purpose |
 | --- | --- |
-| `skillsSection`, `skillsBody` | The section: the fixed copy ("Claude Code engine only…"), then, once loaded, your allowlist with each name's status and Remove, the plugin updates, Import all, the search box (no `id`, so it never counts as Not saved) and the list. `skillsSection(undefined)` is the page before it loads. |
-| `skillsList`, `filterSkills` | The found skills the search matches (name and description, in any letter case), each with its source, a status chip with the reason of a refusal, and Add or Remove (a refused row has no Add). |
+| `skillsSection`, `skillsBody` | The section: the fixed copy ("Claude Code engine only…"), then, once loaded, Import all, the filter buttons, the search box (no `id`, so it never counts as Not saved) and the list. The plugin Update rows show under the Updates available filter; allowed names with no folder show under Not found. `skillsSection(undefined)` is the page before it loads. |
+| `SKILL_FILTERS`, `filterByState` | The state filters of the list (All, Added, Not added, Updates available, Refused) and the rows one of them keeps. |
+| `skillsList`, `filterSkills` | The found skills the search and the state filter match (name and description, in any letter case), each with its source, a status chip with the reason of a refusal, and Add or Remove (a refused row has no Add). |
 | `importSummary`, `importSheet`, `resultNote` | What Import all would do (names to add, how many are added already, each refused row with its reason), the sheet that says "Add N. Already added: M. Skipped: K" before Confirm, and the toast after a save, which repeats the server's skipped list. |
 
 ## src/panel/ui/claude-skills-edit.js
