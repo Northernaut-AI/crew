@@ -179,3 +179,4 @@ a.chip-btn { text-decoration: none; }
 @media (min-width: 960px) {
 	.chat-bar { margin: 0; padding-inline: 0; }
 }
+.pick-out { margin: 0.4rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.6rem; font-size: 0.9rem; overflow-wrap: anywhere; }

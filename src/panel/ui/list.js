@@ -1,40 +1,7 @@
-// The Board's list runs (#96, ADR 0012): pick issues in your order and start them as one run; see each run, its current issue and what is left; resume, skip or cancel it.
-import { esc, routeFor } from "/render.js";
+// The Board's list runs (#96, ADR 0012): pick issues in your order and start them as one run; the status button opens each run, its current issue and what is left; resume, skip or cancel it.
+import { esc } from "/render.js";
 import { $, closeSheet, perform, sheet, state } from "/core.js";
-
-const OUTCOME = { merged: "good", rejected: "bad", skipped: "muted" };
-const RUN_TONE = { running: "active", paused: "attention", done: "good", cancelled: "muted" };
-
-/** The newest job of the run for this issue, or for its PR (a fix job). */
-const entryJob = (run, e, jobs) => jobs.filter((j) => j.listRun === run.id && (j.issue === e.number || (e.pr && j.fixPr === e.pr))).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-
-function entryRow(run, e, i, jobs) {
-	const current = i === run.index && !e.outcome && (run.status === "running" || run.status === "paused");
-	const job = current ? entryJob(run, e, jobs) : undefined;
-	const label = e.outcome ?? (current ? "current" : "left");
-	return `<li class="pick-row"><span class="chip ${OUTCOME[e.outcome] ?? (current ? "active" : "")}">${esc(label)}</span>
-		<span class="grow"><b>#${e.number}</b> ${esc(e.title)}${e.pr ? ` · PR #${e.pr}` : ""}${job ? ` · job <a class="mono" href="${esc(routeFor({ tab: "jobs", jobId: job.id }))}">${esc(job.id)}</a> ${esc(job.status)}` : ""}${e.note ? `<span class="meta"> · ${esc(e.note)}</span>` : ""}</span></li>`;
-}
-
-function runCard(run, jobs) {
-	const live = run.status === "running" || run.status === "paused";
-	const left = run.issues.length - run.index;
-	const stalled = run.status === "running" && !run.driver;
-	const buttons = live ? `<div class="bcard-do">${run.status === "paused" || stalled ? `<button class="btn small primary" data-list-do="resume" data-list-run="${esc(run.id)}" data-list-issue="${run.issues[run.index]?.number ?? ""}">Resume</button><button class="btn small" data-list-do="skip" data-list-run="${esc(run.id)}">Skip #${run.issues[run.index]?.number ?? ""}</button>` : ""}<button class="btn small danger" data-list-do="cancel" data-list-run="${esc(run.id)}">Cancel</button></div>`
-		: `<div class="bcard-do"><button class="btn small" data-list-do="dismiss" data-list-run="${esc(run.id)}" title="Take this run off the Board. Its file stays in the crew folder.">Dismiss</button></div>`; // an ended run (#138)
-	return `<article class="card plain bcard tone-${RUN_TONE[run.status]}">
-		<div class="row"><span class="chip ${RUN_TONE[run.status]}">${esc(run.status)}</span>${stalled ? `<span class="chip attention">No process drives it</span>` : ""}<span class="meta">List run <span class="mono">${esc(run.id)}</span> · ${left > 0 ? `${left} left` : "all resolved"}</span></div>
-		${run.note ? `<p class="${run.status === "paused" ? "bad-text" : "meta"}">${esc(run.note)}</p>` : ""}
-		<ol class="list-entries">${run.issues.map((e, i) => entryRow(run, e, i, jobs)).join("")}</ol>${buttons}</article>`;
-}
-
-/** Running and paused runs, and the newest one that ended, until a person dismisses it (#138). */
-export function listStrip(lists, jobs) {
-	const live = (lists ?? []).filter((r) => r.status === "running" || r.status === "paused");
-	const ended = (lists ?? []).find((r) => r.status === "done" || r.status === "cancelled");
-	const shown = [...live, ...(ended && !ended.dismissed ? [ended] : [])];
-	return shown.length ? `<section class="list-runs" aria-label="List runs">${shown.map((r) => runCard(r, jobs ?? [])).join("")}</section>` : "";
-}
+import { listRunsSheet } from "/list-runs.js";
 
 function pickRows() {
 	const order = state.listPick ?? [];
@@ -83,6 +50,7 @@ document.addEventListener("click", async (ev) => {
 	if (!t) return;
 	const d = t.dataset;
 	if ("listNew" in d) return listSheet();
+	if ("listStatus" in d) return sheet(listRunsSheet(state.boardLists, state.boardJobs), true);
 	if ("listStart" in d) {
 		const issues = [...(state.listPick ?? [])];
 		closeSheet();
@@ -92,6 +60,7 @@ document.addEventListener("click", async (ev) => {
 	if (d.listDo) {
 		if (d.listDo === "cancel" && !confirm("Cancel this list run? The current job stops; an open PR stays open; the issues not started stay as they are.")) return;
 		const seen = d.listDo === "resume" && d.listIssue ? seenFor([Number(d.listIssue)]) : {};
+		closeSheet(); // the sheet shows the run as it was: the Board draws it again after the action
 		if (await perform({ action: "list", profile: "crew", listRun: d.listRun, listDo: d.listDo, seen })) window.dispatchEvent(new Event("crew:render"));
 	}
 });

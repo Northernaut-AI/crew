@@ -5,6 +5,7 @@ import { summaryHtml } from "/layers.js";
 import { esc, folderName, groupByFolder, isWaiting, jobFolder, relTime, routeFor, STATUSES, statusChip } from "/render.js";
 import { taskParts } from "/markdown.js";
 import { api, closeSheet, isSplit, notify, sheet, state, stuckChip, time } from "/core.js";
+import { listJobChip } from "/list-runs.js";
 import { composerHtml } from "/composer.js";
 import { threadMessages } from "/thread.js";
 
@@ -16,7 +17,7 @@ function jobCard(j) {
 	const href = esc(routeFor({ tab: "jobs", jobId: j.id }));
 	const c = statusChip(j.status);
 	const tone = isWaiting(j) && c.tone !== "bad" ? "attention" : c.tone; // a running job with no process waits for you too
-	const chips = `${stuckChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.archived ? `<span class="chip muted">Archived</span>` : ""}`;
+	const chips = `${stuckChip(j)}${listJobChip(j)}${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${j.archived ? `<span class="chip muted">Archived</span>` : ""}`;
 	return `<article class="card trow tone-${tone}"><span class="tdot ${tone}" aria-hidden="true"></span><div class="tmain">
 		<div class="trow-top"><h3 class="title"><a class="card-link" href="${href}" ${(state.jobId ?? (isSplit() ? state.autoJobId : null)) === j.id ? `aria-current="true"` : ""}>${esc(taskParts(j.task).title)}<span class="sr">, ${esc(c.text)}</span></a></h3><span class="when" title="${esc(time(j.updatedAt || j.createdAt))}">${esc(relTime(j.updatedAt || j.createdAt))}</span></div>
 		<p class="tprev">${esc(threadMessages(j).at(-1).text)}</p>

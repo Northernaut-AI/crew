@@ -84,7 +84,7 @@ src/
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, list.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1969,12 +1969,24 @@ The Board screen: columns, issue and PR cards, and the sheets to start a job, se
 
 ## src/panel/ui/list.js
 
-The Board's list runs (#96): **Run a list** (tick issues in your order), and a card for each run with its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**; the newest run that ended has **Dismiss** (#138), and a dismissed run is not shown.
+The Board's list runs (#96): **Run a list** (tick issues in your order), and the sheet that the status button opens. The HTML comes from `list-runs.js`.
 
 | Name | Purpose |
 | --- | --- |
-| `listStrip` | The running and paused runs, and the newest one that ended. |
 | `seenFor` | GitHub's `updatedAt` of each issue as the Board shows it, for `seen`. Start job sends it too when a skip is on (#123). |
+
+## src/panel/ui/list-runs.js
+
+The list runs as HTML, with no DOM access (the tests import it). The Board's toolbar has one status button with a light; it opens a sheet with a card for each run: its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**. The newest run that ended has **Dismiss** (#138), and a dismissed run is not shown.
+
+| Name | Purpose |
+| --- | --- |
+| `shownRuns` | The running and paused runs, and the newest one that ended, if no person dismissed it. |
+| `listLight` | One light for the shown runs, the worst first: red (`bad`) when a run has no process to drive it, yellow (`attention`) when a run paused, green (`good`) while runs go on or the last one is done, grey (`muted`) when it was cancelled. |
+| `listStatusButton` | The toolbar button: the light and its words. Empty when no run is shown. |
+| `listRunsSheet` | The sheet the button opens: a card for each shown run. |
+| `listIssueChip` | The chip on a Board issue that a running or paused run has not worked yet: **List · 2 of 5**. |
+| `listJobChip` | The **List run** chip on a list run's job (Board card, thread list, thread head) while the job is not done or cancelled. |
 
 ## src/panel/ui/asks.js
 
