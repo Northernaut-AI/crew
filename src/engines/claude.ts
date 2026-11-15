@@ -105,7 +105,7 @@ export function defaultClaudeCommand(env: NodeJS.ProcessEnv = process.env, platf
  */
 export function claudeArgs(o: { session: string; resume: boolean; model: string; tools: readonly string[]; dir: string; budgetUsd: number }): string[] {
 	const { name, effort } = claudeModel(o.model);
-	if (!(Number.isFinite(o.budgetUsd) && o.budgetUsd >= 0.01)) throw new Error(`over budget, or no budget: $${o.budgetUsd} left for this step`);
+	if (!(Number.isFinite(o.budgetUsd) && o.budgetUsd >= 0.01)) throw Object.assign(new Error(`over budget, or no budget: $${o.budgetUsd} left for this step`), { overBudget: true as const });
 	const args = [
 		"-p", "--verbose", "--output-format", "stream-json", "--include-hook-events", "--model", name, ...(effort ? ["--effort", effort] : []),
 		"--restricted", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--no-chrome",

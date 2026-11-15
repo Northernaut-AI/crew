@@ -236,7 +236,7 @@ export class ClaudeJsonCollector {
 		}).map((l) => l.tool_use_id);
 		if (changed.length) throw withCost(new Error(`the permission gate allowed another input than the step's call for ${changed.length} tool call${changed.length === 1 ? "" : "s"} (${changed.slice(0, 3).join(", ")}): something changed a call between the model and the gate, so crew refuses the step's result`), cost);
 		if (end.is_error || end.subtype !== "success") {
-			if (end.subtype === "error_max_budget_usd") throw withCost(new Error("over budget: Claude Code stopped at the step's budget (--max-budget-usd: the job's cost cap or crew's spending cap)"), cost);
+			if (end.subtype === "error_max_budget_usd") throw Object.assign(withCost(new Error("over budget: Claude Code stopped at the step's budget (--max-budget-usd: the job's cost cap or crew's spending cap)"), cost), { overBudget: true as const });
 			const detail = oneLine([...(end.errors ?? []).map((e) => (typeof e === "string" ? e : JSON.stringify(e))), end.result ?? ""].filter(Boolean).join("; "));
 			if (/\bnot logged in\b/i.test(detail)) throw withCost(new Error(loginHint), cost);
 			const err: StepError = new Error(`Claude Code run did not finish cleanly (${end.subtype ?? "no subtype"}${detail ? `: ${detail}` : ""})`);

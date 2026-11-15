@@ -248,7 +248,8 @@ The card's buttons, by job state (the details drawer has these and Change cost c
 | `needs_human`, parked on refused commands | **Allow once** (the sheet starts on **Only this job**), **Allow for this repo…** (the sheet starts on **This repo from now on**: later jobs in this folder may run them, #180). Both open the same sheet: it says **Allow**, lists the commands, says what else the gate allows, and asks the scope; it sends a hash of what it showed, so crew refuses if they changed. With only commands that cannot be granted: **Go on without them** (the sheet says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads). **Deny** (the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
 | `awaiting_push_approval` | Create PR, Reject |
 | `failed` | Reject, Resume |
-| `over_budget`, can continue | Reject, Resume (asks for a cap) |
+| `over_budget`, over its own cap, can continue | **Continue with a new cap** (asks for the cap), Reject |
+| `over_budget`, stopped by the spending cap for all jobs, can continue | Resume, Reject |
 | `over_budget`, cannot continue | Reject |
 | Running, a crew process holds the job | Change cost cap |
 | Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
@@ -296,6 +297,8 @@ This section lists the bugs and ideas that the steps reported outside their task
 **File issues (N)** files what is left. A model wrote this text, so read it first. See [Issues a job finds](issues.md).
 
 ### Over budget
+
+When a job goes over its own cap, the thread asks you: an amber card, **Cost cap reached** (for example "$5.20 of $5.00 spent · continue with a new cap?"), pinned in the header, and the job shows under **Needs you**. Nothing is cancelled: the job keeps its place and its work. **Continue with a new cap** opens the sheet for the new cap; **Reject** ends the job. The same card shows when the Claude Code engine stopped a step at its own budget (the cap that was left, ADR 0039): the job is not failed, it waits for you. That step runs again from its start after you raise the cap. A job that crew's spending cap for all jobs stopped, or a CI job, keeps its old card.
 
 **Resume** asks for a higher cap, at most $50, and the job continues where it stopped. CI jobs and older jobs cannot continue. A job that the spending cap for all jobs stopped says so: raise that cap in Settings, or wait for its next window, then Resume. See [Budget and cost cap](budget.md).
 

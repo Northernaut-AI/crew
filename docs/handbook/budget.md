@@ -72,7 +72,7 @@ The job stops with status `over_budget` and this note:
 cost $5.20 > cap $5
 ```
 
-Crew saves the status it stopped at in `resumeFrom`. You have two choices.
+Crew saves the status it stopped at in `resumeFrom`. A step that the Claude Code engine stopped at its own budget (`--max-budget-usd`: what the cap leaves) ends the job the same way, with the note "over budget: Claude Code stopped at the step's budget" (ADR 0039). That step runs again from its start. You have two choices.
 
 ### Choice 1: continue with a higher cap
 

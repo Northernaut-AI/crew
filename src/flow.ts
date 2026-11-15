@@ -365,7 +365,7 @@ export class Crew {
 		} catch (err) {
 			if (cancelRequested(this.store.dir, job.id)) return job; // the step was stopped for a reject
 			job.resumeFrom = job.status;
-			return this.stop(job, "failed", err instanceof Error ? err.message : String(err));
+			return this.stop(job, (err as { overBudget?: true }).overBudget ? "over_budget" : "failed", err instanceof Error ? err.message : String(err)); // an engine that stopped the step at its budget: the job waits for a new cap
 		}
 	}
 

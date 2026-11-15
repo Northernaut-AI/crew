@@ -1882,6 +1882,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `stalled` | True for a running status with no live panel run. |
 | `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `canRaiseCap` | True if a job can continue with a higher cap. |
+| `asksNewCap` | True if the job went over its own cap and can continue: the thread asks you for a new cap. False for a job that crew's spending cap for all jobs stopped under its own cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
 | `stopText` | Why a job failed: its note, else the error of its last step, else "no error text" (#228). |

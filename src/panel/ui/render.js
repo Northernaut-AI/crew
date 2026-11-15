@@ -62,6 +62,8 @@ export const MAX_COST_CAP_USD = 50;
 
 /** Crew refuses a new cap for a CI job, and for an older job that never saved where to continue. */
 export const canRaiseCap = (job) => job.status === "over_budget" && !job.ci && !!job.resumeFrom;
+/** The job went over its own cap and a person can raise it: the panel asks. Not a job that crew's spending cap for all jobs stopped under its own cap. */
+export const asksNewCap = (job) => canRaiseCap(job) && (job.costTotal > job.costCap || /^over budget/.test(job.note ?? ""));
 
 /** Why a job failed in crew's words: its note, else the error of its last step: an older round may have recovered (#228: a card said "no error text" while the step had it). */
 export const stopText = (job) => job.note ?? job.steps?.at(-1)?.error ?? "no error text";
@@ -185,7 +187,7 @@ export function confirmCopy(action, job, base = "") {
 	if (action === "delete") return { title: "Delete this job?", body: `${job.id} and its step logs are removed from the panel, and its worktree if it has one. Its branch stays. This cannot be undone.`, confirm: "Delete", danger: true };
 	if (action === "approve" && job.status === "proposal") return { title: "Post this proposal on the issue?", body: `Crew posts the proposal below as a comment on issue #${job.issue}, under your name (your gh login). It hides tokens and breaks mentions, but a model wrote this text: read it first. The job is then done, and crew removes the assignment it made. Auto-pick does not start this issue again; Start job on the Board does.`, confirm: "Post under my name", danger: false };
 	if (action === "approve") return { title: "Approve this job?", body: job.status === "awaiting_plan_approval" ? "The worker starts on the plan now." : "If you changed the code, the reviewer looks at it. If not, the worker gets the last review.", confirm: "Approve", danger: false };
-	if (job.status === "over_budget") return { title: job.costTotal <= job.costCap ? "Resume this job?" : "Continue with a higher cap?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap, if crew's spending cap for all jobs allows it.`, confirm: "Resume", danger: false };
+	if (job.status === "over_budget") return { title: asksNewCap(job) || job.costTotal > job.costCap ? "Continue with a higher cap?" : "Resume this job?", body: `It has spent $${job.costTotal.toFixed(2)} and continues from where it stopped, up to the new cap, if crew's spending cap for all jobs allows it.`, confirm: "Resume", danger: false };
 	return { title: "Resume this job?", body: job.status === "failed" ?"It continues from the failed step." : "It continues from the last saved step. Crew refuses if another process still runs this job.", confirm: "Resume", danger: false };
 }
 
