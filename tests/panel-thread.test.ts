@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { stageOf, waitReason } from "../src/panel/ui/inbox.js";
 import { cardButtons, threadMessages, verdictOf } from "../src/panel/ui/thread.js";
 
 /** Job threads (ui-review 4.2): one message list per job, built from the job file alone, for every state a job can be in. */
@@ -93,12 +94,28 @@ describe("threadMessages: one thread per job", () => {
 		assert.deepEqual(labels(j), ["Resume", "Reject"]);
 	});
 
-	test("over budget: the cost on the card; Resume only when a higher cap can continue it", () => {
+	test("over budget: a question to continue with a new cap, not a failure", () => {
 		const j = job("over_budget", [step("worker", 5, 9)], { costTotal: 5.2, resumeFrom: "working" });
-		assert.equal(last(j).type, "failed");
-		assert.equal(last(j).text, "Over budget: $5.20 of $5.00");
-		assert.deepEqual(labels(j), ["Resume", "Reject"]);
-		assert.deepEqual(labels({ ...j, resumeFrom: undefined }), ["Reject"]);
+		assert.equal(last(j).type, "decision");
+		assert.equal(last(j).kind, "cap");
+		assert.equal(last(j).title, "Cost cap reached");
+		assert.equal(last(j).text, "$5.20 of $5.00 spent · continue with a new cap?");
+		assert.deepEqual(labels(j), ["Continue with a new cap", "Reject"]);
+		assert.equal(waitReason(j), "It reached its cost cap. Continue with a new cap?");
+		assert.deepEqual(stageOf(j), { index: 1, mark: "waits" }, "it needs you, it did not stop for good");
+	});
+
+	test("over budget with nothing to continue from, or stopped by crew's spending cap for all jobs: no question about a new job cap", () => {
+		const j = job("over_budget", [step("worker", 5, 9)], { costTotal: 5.2, resumeFrom: "working" });
+		const none = { ...j, resumeFrom: undefined };
+		assert.equal(last(none).type, "failed");
+		assert.equal(last(none).text, "Over budget: $5.20 of $5.00");
+		assert.deepEqual(labels(none), ["Reject"]);
+		assert.equal(stageOf(none).mark, "stopped");
+		const spendCap = { ...j, costTotal: 3 }; // under its own cap: the all-jobs cap stopped it
+		assert.equal(last(spendCap).type, "failed");
+		assert.deepEqual(labels(spendCap), ["Resume", "Reject"]);
+		assert.equal(waitReason(spendCap), "It reached its cost cap.");
 	});
 
 	test("another stop for a person: the inbox's one-line reason, and its approve and reject", () => {

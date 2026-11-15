@@ -1103,6 +1103,17 @@ The model keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. `prefix` (`repos: <folder>: `) goes before each message for a folder's lists (#353). |
 | `applyModelChoices` | A panel save of `modelChoices` and `allowSameModelReview` (#352): always for all folders, also with `repo`. An empty object clears the lists; `false` removes the switch. |
 
+
+## src/settings-spend.ts
+
+The money keys of crew's settings, out of `src/settings.ts` for its file limit.
+
+| Name | Purpose |
+| --- | --- |
+| `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. `src/settings.ts` exports them too. |
+| `checkSpend` | Refuses a `spendCapUsd` that is not a number above 0 and at most `MAX_SPEND_CAP_USD`, a bad `spendWindow`, a window with no cap, and a bad `jobCostCapUsd`. |
+| `checkJobCostCap` | A job's default cost cap (`jobCostCapUsd`): a number above 0 and at most `MAX_COST_CAP_USD`, or an error. Returns the number. |
+
 ## src/settings.ts
 
 | Name | Purpose |
@@ -1116,10 +1127,10 @@ The model keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `folderKey`, `repoKey`, `repoEntry` | How `repos` keys match a folder (#82): resolved, no trailing separator, and on Windows `/` as `\` in any letter case. `repoKey` is the key as written, `repoEntry` its entry. Every lookup of a folder's override uses them. |
 | `settingsTier2` | The Tier 2 lists that apply to a folder: its own and the global globs (`checkSettings` keeps them at most `MAX_SETTINGS_TIER2_GLOBS` together), and the built-in entries both scopes leave out (`exclude`, #143). |
 | `isLocalPath` | An absolute local path without `..`. |
-| `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. It also sets `houseRules` on the config, from the settings alone (#272). |
+| `settingsConfigFor` | The config for a step, with the settings under and over `.crew.json`. It also sets `houseRules` on the config, from the settings alone (#272), and passes `jobCostCapUsd` as the default cost cap that a folder's `.crew.json` `costCapUsd` beats. |
 | `houseRulesFor` | The house rules for a folder: its own text (even an empty one), else the global text, else none. |
 | `resolveRunOptions` | The skipped approvals, the filing and the Tier 2 mode of a new job: its own flags, else the settings. With no gate, it refuses a skipped approval. |
-| `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. |
+| `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap, from `src/settings-spend.ts`. |
 | `TIER2_MODES`, `Tier2Mode` | What a job does with a Tier 2 plan: `ask`, `proposal` or `skip` (board passes leave `risk:tier2` issues). |
 | `proofOnlySkips` | The skips of a new job that only the proof of the gate turned on. The job saves them (`skipsByProof`) and drops them after its branch or worktree exists when the proof fails in that tree. |
 | `cleanGlobs`, `globProblem`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH`, `MAX_SETTINGS_TIER2_GLOBS` | The Tier 2 glob checks, in `src/tier2-lists.ts` for the file limit and re-exported here. |
@@ -1871,6 +1882,7 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `stalled` | True for a running status with no live panel run. |
 | `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `canRaiseCap` | True if a job can continue with a higher cap. |
+| `asksNewCap` | True if the job went over its own cap and can continue: the thread asks you for a new cap. False for a job that crew's spending cap for all jobs stopped under its own cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
 | `stopText` | Why a job failed: its note, else the error of its last step, else "no error text" (#228). |
@@ -2116,7 +2128,8 @@ Pure helpers for money on the page: the spending cap for all jobs on the Setting
 | `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `SPEND_WINDOWS` | The window choices and their labels. |
 | `spendNow`, `spendShort` | One sentence: the cap and the spend in its window; and the same in a few words for the row on the Settings list. |
-| `spendSection` | Settings, **Spending cap**: the cap, the window, the spend now. |
+| `spendSection` | Settings, **Spending**: the default cost cap of one job, the cap for all jobs together, its window, the spend now. |
+| `jobCapUpdate` | What **Save changes** sends for the default cost cap of a job, or the error to show. Blank removes it (the built-in $5 again); a number the browser could not read is an error. |
 | `spendUpdate` | What **Save changes** sends for the cap, or the error to show. Blank removes the cap; a number the browser could not read is an error. |
 | `canChangeCap`, `capCopy` | Whether the job page offers **Change cost cap** (a running or waiting local job, not at a push), and its sheet. It sends `resume` with `costCap` (#113). |
 

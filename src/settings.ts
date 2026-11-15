@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
-import { type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, MAX_SPEND_CAP_USD, type ModelSettings } from "./config.ts";
+import { type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, type ModelSettings } from "./config.ts";
+import { checkJobCostCap, checkSpend, SPEND_WINDOWS, type SpendWindow } from "./settings-spend.ts";
 import { applyModelChoices, checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
 import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor, retireAskNames } from "./owner-rules.ts";
@@ -77,6 +78,8 @@ export interface CrewSettings extends OwnerRules {
 	spendCapUsd?: number;
 	/** The window of `spendCapUsd`: a UTC calendar day, a UTC calendar month, or all time. Absent: month. Only with a cap. */
 	spendWindow?: SpendWindow;
+	/** The cost cap of a new job when nothing else sets it (src/settings.ts `settingsConfigFor`): above 0, at most MAX_COST_CAP_USD. `crew run --cost-cap` and a folder's `.crew.json` costCapUsd beat it. Absent: 5. Only here: a job's own cap always stays a number. */
+	jobCostCapUsd?: number;
 	/**
 	 * Crew answers before it asks a person (#208, #179, ADR 0023): the person's precedents, the judge, one automatic first answer per cause.
 	 * Absent: on. A folder's own value under `repos` beats it. Only here, never in `.crew.json`. Off: crew stops for a person as before.
@@ -111,9 +114,6 @@ export interface RepoSettings extends OwnerRules {
 	modelChoices?: Partial<Record<Role, string[]>>; // this folder's picker lists: each replaces the global list of its role (#353)
 }
 
-export const SPEND_WINDOWS = ["day", "month", "total"] as const;
-export type SpendWindow = (typeof SPEND_WINDOWS)[number];
-
 /** What the panel may send to change the settings. */
 export interface SettingsUpdate extends OwnerRules {
 	skipPlanApproval?: boolean;
@@ -139,6 +139,7 @@ export interface SettingsUpdate extends OwnerRules {
 	/** The spending cap for all jobs, always global, also with `repo`. null removes it, and its window with it. */
 	spendCapUsd?: number | null;
 	spendWindow?: SpendWindow;
+	jobCostCapUsd?: number | null; // always global, also with `repo`; null removes it (the built-in cap again)
 	autoAnswer?: boolean;
 	summaryMinutes?: number;
 	/** The global value, or the folder's with `repo` (#116). */
@@ -160,7 +161,7 @@ const checkTier2 = (v: unknown) => {
 };
 
 export const settingsFile = (home: string) => join(home, "settings.json");
-export { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine };
+export { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine, SPEND_WINDOWS, type SpendWindow };
 
 /** The `repos` key for `folder`, as written in the file, or undefined. Every lookup of a folder's override goes through it. */
 export const repoKey = (settings: CrewSettings, folder: string, platform: NodeJS.Platform = process.platform): string | undefined =>
@@ -172,13 +173,6 @@ export const repoEntry = (settings: CrewSettings, folder: string, platform: Node
 	return key === undefined ? undefined : settings.repos?.[key];
 };
 
-/** A cap a typo cannot turn into no cap: a finite number above 0, at most MAX_SPEND_CAP_USD. A window only with a cap: alone it would do nothing. */
-function checkSpend(v: Record<string, unknown>): void {
-	if (v.spendCapUsd !== undefined && !(typeof v.spendCapUsd === "number" && v.spendCapUsd > 0 && v.spendCapUsd <= MAX_SPEND_CAP_USD)) throw new Error(`spendCapUsd must be a number above 0 and at most ${MAX_SPEND_CAP_USD}`);
-	if (v.spendWindow !== undefined && !SPEND_WINDOWS.includes(v.spendWindow as SpendWindow)) throw new Error(`spendWindow must be one of ${SPEND_WINDOWS.join(", ")}`);
-	if (v.spendWindow !== undefined && v.spendCapUsd === undefined) throw new Error("spendWindow needs spendCapUsd");
-}
-
 /**
  * The file's whole shape. Anything else is refused: a setting that is ignored would look like it worked. The `repos` keys come back
  * resolved, with no trailing separator (#82); two keys for one folder (`folderKey`) are refused, since only one could apply.
@@ -187,7 +181,7 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 	if (!isPlainObject(raw)) throw new Error("settings must be an object");
 	const v = retireAskNames(raw); // a file from before ADR 0033: never asks less
 	if (v.askFor !== undefined) checkAskFor(v.askFor);
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repos", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repos", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
@@ -285,7 +279,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repo", "spendCapUsd", "spendWindow", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repo", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {
@@ -299,6 +293,8 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 		delete next.spendWindow;
 	} else if (update.spendCapUsd !== undefined) next.spendCapUsd = update.spendCapUsd;
 	if (update.spendWindow !== undefined) next.spendWindow = update.spendWindow;
+	if (update.jobCostCapUsd === null) delete next.jobCostCapUsd;
+	else if (update.jobCostCapUsd !== undefined) next.jobCostCapUsd = checkJobCostCap(update.jobCostCapUsd);
 	if (update.autoApprove !== undefined) next.autoApprove = update.autoApprove;
 	for (const key of ["skipPlanApproval", "skipPushApproval"] as const) {
 		if (update[key] === undefined) continue;
@@ -392,7 +388,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 export function settingsConfigFor(home: string, operator?: Record<Role, string>): (repo: string, base?: string) => CrewConfig {
 	return (repo, base = repo) => {
 		const s = readSettings(home);
-		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto" });
+		const cfg = loadConfig(repo, operator, { global: s.models, folder: repoEntry(s, base)?.models, sandbox: s.sandbox ?? "auto", costCap: s.jobCostCapUsd });
 		const houseRules = houseRulesFor(s, base);
 		const modelChoices = s.modelPicker === false ? {} : { ...s.modelChoices, ...repoEntry(s, base)?.modelChoices }; // a folder's list replaces its role's global one (#353); the switch off keeps them all out
 		return { ...cfg, ...(houseRules ? { houseRules } : {}), ...(Object.keys(modelChoices).length ? { modelChoices } : {}), ...(s.allowSameModelReview ? { allowSameModelReview: true } : {}) };

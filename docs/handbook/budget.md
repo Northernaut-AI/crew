@@ -6,7 +6,7 @@ You can also set one **spending cap for all jobs** together. See [The spending c
 
 | Fact | Value |
 | --- | --- |
-| Default cap | $5 |
+| Default cap | $5 (`jobCostCapUsd` in the settings replaces it) |
 | Highest cap of any job | $50 (`MAX_COST_CAP_USD`) |
 | Cap of a `crew improve` run | $5, fixed |
 | Cap of a `crew bench` run | $5 by default (`--cost-cap`, at most $50) |
@@ -45,12 +45,14 @@ Crew sets the cap once, when the job starts, and saves it in the job file. A lat
 
 | Job type | Cap |
 | --- | --- |
-| Normal job | `crew run --cost-cap`, else `.crew.json` `costCapUsd`, else $5 |
-| Board job | `.crew.json` `costCapUsd`, else $5 |
-| CI job, no `--cost-cap` | `product-pack.yml` `budgets.per_ticket_usd` (at most $50), else `.crew.json` `costCapUsd`, else $5 |
+| Normal job | `crew run --cost-cap`, else `.crew.json` `costCapUsd`, else `settings.json` `jobCostCapUsd`, else $5 |
+| Board job | `.crew.json` `costCapUsd`, else `jobCostCapUsd`, else $5 |
+| CI job, no `--cost-cap` | `product-pack.yml` `budgets.per_ticket_usd` (at most $50), else `.crew.json` `costCapUsd`, else `jobCostCapUsd`, else $5 |
 | CI job, with `--cost-cap` | The lowest of `--cost-cap`, `budgets.per_ticket_usd` and `.crew.json` `costCapUsd`, each if set |
 
 `--cost-cap` must be above 0 and at most $50.
+
+**`jobCostCapUsd` is the default of a job, not a limit for all jobs.** Set it in Settings, Spending, **Default cost cap of one job**, or in `settings.json` (above 0, at most $50). A job always has a cap: there is no "unlimited" job. If you clear **Cap for all jobs together**, each new job still gets `jobCostCapUsd`, or $5 with none. Only the highest value, $50, lets one job spend more. It changes new jobs only; a job that exists keeps its cap (see [Change the cap of a job](#change-the-cap-of-a-job)).
 
 The two uses of the flag differ. On a normal job, it replaces the value in `.crew.json`, also with a higher value. On a CI job, the repo can lower your budget, but it cannot raise it, and the $5 default does not apply.
 
@@ -70,7 +72,7 @@ The job stops with status `over_budget` and this note:
 cost $5.20 > cap $5
 ```
 
-Crew saves the status it stopped at in `resumeFrom`. You have two choices.
+Crew saves the status it stopped at in `resumeFrom`. A step that the Claude Code engine stopped at its own budget (`--max-budget-usd`: what the cap leaves) ends the job the same way, with the note "over budget: Claude Code stopped at the step's budget" (ADR 0039). That step runs again from its start. You have two choices.
 
 ### Choice 1: continue with a higher cap
 

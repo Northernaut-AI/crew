@@ -1,5 +1,5 @@
 // Pure helpers for money on the page: crew's spending cap for all jobs (#112), and a job's own cap while it runs or waits (#113). No DOM access here.
-import { esc } from "./render.js";
+import { esc, MAX_COST_CAP_USD } from "./render.js";
 
 /** Same limit as MAX_SPEND_CAP_USD in config.ts, which the browser cannot import; a test keeps them equal. */
 export const MAX_SPEND_CAP_USD = 5000;
@@ -27,9 +27,12 @@ export function spendShort(spend) {
 /** The Settings section: the cap, its window and the spend now. What reaching it does is in the handbook (budget.md). */
 export function spendSection(settings, spend) {
 	return `<div class="group">
-			<div class="setting col"><label for="s-spend-cap">Cap in dollars</label>
+			<div class="setting col"><label for="s-job-cap">Default cost cap of one job</label>
+				<input id="s-job-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" placeholder="5" value="${esc(settings.jobCostCapUsd ?? "")}" aria-describedby="s-job-cap-help">
+				<p id="s-job-cap-help">The cap of a new job that has no cap of its own. A job that reaches it stops and asks you. In dollars, at most ${MAX_COST_CAP_USD}. Blank: $5. A job's own cap or a folder's <code>.crew.json</code> beats it.</p></div>
+			<div class="setting col"><label for="s-spend-cap">Cap for all jobs together, in dollars</label>
 				<input id="s-spend-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_SPEND_CAP_USD}" step="any" placeholder="No cap" value="${esc(settings.spendCapUsd ?? "")}" aria-describedby="s-spend-help s-spend-now">
-				<p id="s-spend-help">At the cap nothing new starts; running jobs stop at their next check. Blank: no cap.</p></div>
+				<p id="s-spend-help">At the cap nothing new starts; running jobs stop at their next check. Blank: no cap for all jobs together. Each job keeps its own cap.</p></div>
 			<div class="setting col"><label for="s-spend-window">Window</label>
 				<select id="s-spend-window" class="field">${SPEND_WINDOWS.map(([v, t]) => `<option value="${v}" ${(settings.spendWindow ?? "month") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
 			<p class="spend-now" id="s-spend-now">${esc(spendNow(spend))}</p>
@@ -47,6 +50,16 @@ export function spendUpdate(text, badInput, window) {
 	const usd = Number(t);
 	if (!(usd > 0 && usd <= MAX_SPEND_CAP_USD)) return { error: `The spending cap must be above 0 and at most $${MAX_SPEND_CAP_USD}.` };
 	return { update: { spendCapUsd: usd, spendWindow: window } };
+}
+
+/** What the Save button sends for the default cap of a job: `{ update }`, or `{ error }` to show. Blank removes it: the built-in $5 again. */
+export function jobCapUpdate(text, badInput) {
+	if (badInput) return { error: "Type the default cost cap of a job as a number of dollars, or leave it blank for $5." };
+	const t = String(text ?? "").trim();
+	if (!t) return { update: { jobCostCapUsd: null } };
+	const usd = Number(t);
+	if (!(usd > 0 && usd <= MAX_COST_CAP_USD)) return { error: `The default cost cap of a job must be above 0 and at most $${MAX_COST_CAP_USD}.` };
+	return { update: { jobCostCapUsd: usd } };
 }
 
 /**

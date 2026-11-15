@@ -248,7 +248,8 @@ The card's buttons, by job state (the details drawer has these and Change cost c
 | `needs_human`, parked on refused commands | **Allow once** (the sheet starts on **Only this job**), **Allow for this repo…** (the sheet starts on **This repo from now on**: later jobs in this folder may run them, #180). Both open the same sheet: it says **Allow**, lists the commands, says what else the gate allows, and asks the scope; it sends a hash of what it showed, so crew refuses if they changed. With only commands that cannot be granted: **Go on without them** (the sheet says **Go on**, runs no extra step, and has a text box for what you did or found, which the next step reads). **Deny** (the job is not cancelled; it sends the hash too, so crew refuses if the job moved on) |
 | `awaiting_push_approval` | Create PR, Reject |
 | `failed` | Reject, Resume |
-| `over_budget`, can continue | Reject, Resume (asks for a cap) |
+| `over_budget`, over its own cap, can continue | **Continue with a new cap** (asks for the cap), Reject |
+| `over_budget`, stopped by the spending cap for all jobs, can continue | Resume, Reject |
 | `over_budget`, cannot continue | Reject |
 | Running, a crew process holds the job | Change cost cap |
 | Running, no live panel run, has steps ("Stuck?") | Reject, Resume |
@@ -296,6 +297,8 @@ This section lists the bugs and ideas that the steps reported outside their task
 **File issues (N)** files what is left. A model wrote this text, so read it first. See [Issues a job finds](issues.md).
 
 ### Over budget
+
+When a job goes over its own cap, the thread asks you: an amber card, **Cost cap reached** (for example "$5.20 of $5.00 spent · continue with a new cap?"), pinned in the header, and the job shows under **Needs you**. Nothing is cancelled: the job keeps its place and its work. **Continue with a new cap** opens the sheet for the new cap; **Reject** ends the job. The same card shows when the Claude Code engine stopped a step at its own budget (the cap that was left, ADR 0039): the job is not failed, it waits for you. That step runs again from its start after you raise the cap. A job that crew's spending cap for all jobs stopped, or a CI job, keeps its old card.
 
 **Resume** asks for a higher cap, at most $50, and the job continues where it stopped. CI jobs and older jobs cannot continue. A job that the spending cap for all jobs stopped says so: raise that cap in Settings, or wait for its next window, then Resume. See [Budget and cost cap](budget.md).
 
@@ -449,7 +452,7 @@ On a phone, **Settings** (`#settings`) is a list of rows. Each row has a title a
 | **Answers before asking** | `#settings/answers` | On or off, and the summary interval |
 | **Issues crew finds** | `#settings/issues` | The three issue switches |
 | **Models** | `#settings/models` | How many roles have a model set |
-| **Spending cap** | `#settings/spend` | The cap and the spend in its window |
+| **Spending** | `#settings/spend` | The default cap of a job, the cap for all jobs together and the spend in its window |
 | **Rules** | `#settings/rules` | Whether crew asks for everything or only for your list, and how many commands you allow |
 | **House rules** | `#settings/house-rules` | Whether you set rules, and for which scope |
 | **Skills and plugins** | `#settings/skills` | How many of your Claude Code skills are allowed |
@@ -509,9 +512,11 @@ A job that skips an approval shows a chip on its page: **no approvals** when it 
 
 A folder with no filled rows has no override. A save with an invalid model name, or a fallback equal to its own model, is refused with the reason. The page sets the coach too, which runs in `crew improve`. The later layer wins: all folders, the repo's `.crew.json`, this folder, then one job; a change reaches the next step of a running job. See [Which model a step uses](configuration.md#which-model-a-step-uses).
 
-### Spending cap
+### Spending
 
-The cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. It is one limit on what all jobs together spend, on top of each job's own cap: at the cap no new job or step starts, and a running job stops as over budget at its next check. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
+**Default cost cap of one job** (blank: $5, at most $50) is the cap of a new job that has no cap of its own (`jobCostCapUsd`). A job's own cap (the **Options** sheet, `--cost-cap`) or a folder's `.crew.json` `costCapUsd` beats it. It applies to new jobs only, and for all folders. It is not the cap for all jobs together: clearing that cap does not change what one job may spend.
+
+**Cap for all jobs together** is the cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. It is one limit on what all jobs together spend, on top of each job's own cap: at the cap no new job or step starts, and a running job stops as over budget at its next check. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
 
 ### Tier 2 files
 

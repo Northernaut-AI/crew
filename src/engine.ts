@@ -53,8 +53,9 @@ export const extensionArgs = (env: NodeJS.ProcessEnv = process.env) => (env.CREW
  * A step's error, with the cost the step reported before it failed (#54). A run Pi ended itself also carries Pi's `stopReason` and,
  * from the provider, `modelError` (Pi's `errorMessage`): src/flow-fallback.ts reads them to tell "this model cannot serve" (#117).
  * `markerRefused`: crew refused the step for its start-of-session markers (src/pi-markers.ts), so the job keeps no proof of the gate (#309).
+ * `overBudget`: the engine stopped the step at its own budget (Claude Code `--max-budget-usd`, what the job's cap or crew's spending cap left): the flow waits the job as `over_budget`, with its place kept, never `failed`.
  */
-export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string; gateLog?: true; markerRefused?: true };
+export type StepError = Error & { cost?: number; stopReason?: string; modelError?: string; gateLog?: true; markerRefused?: true; overBudget?: true };
 
 /** `e` as an Error that carries `cost` (when above 0), counted toward the job's cap. */
 export function withCost(e: unknown, cost: number): StepError {

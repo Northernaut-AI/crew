@@ -412,7 +412,7 @@ try {
 				await go("settings/approvals");
 				const also = page.locator("#s-also");
 				await also.waitFor({ state: "visible", timeout: 5000 });
-				if (!/Also saves: Spending cap/.test(await also.textContent())) throw new Error(`next to Save changes: ${await also.textContent()}`);
+				if (!/Also saves: Spending/.test(await also.textContent())) throw new Error(`next to Save changes: ${await also.textContent()}`);
 				await go("settings");
 				await page.locator('[data-unsaved="spend"]:visible').waitFor({ state: "visible", timeout: 5000 });
 				await go("settings/spend");

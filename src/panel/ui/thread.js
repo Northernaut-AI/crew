@@ -7,7 +7,7 @@
 import { parkedOn, shownCommand } from "./asks.js";
 import { waitReason } from "./inbox.js";
 import { taskParts } from "./markdown.js";
-import { actionLabel, actionsFor, formatElapsed, nextAction, pendingFindings, stalled, stopText } from "./render.js";
+import { actionLabel, actionsFor, asksNewCap, formatElapsed, nextAction, pendingFindings, stalled, stopText } from "./render.js";
 
 const ROLE = { planner: "Planner", reproducer: "Reproducer", worker: "Worker", reviewer: "Reviewer", coach: "Coach", triager: "Triager" };
 const who = (role) => ROLE[role] ?? String(role ?? "");
@@ -72,6 +72,7 @@ function nowCard(job) {
 		const step = steps.findLastIndex((s) => s.role === "reviewer" && s.output);
 		return { type: "decision", kind: "review", from: "crew", time, step, title: "Ready for a PR", text: `Review: ${job.verdict ?? "ready"} · create the PR?` };
 	}
+	if (asksNewCap(job)) return { type: "decision", kind: "cap", from: "crew", time, step: steps.findLastIndex((s) => s.error), title: "Cost cap reached", text: `${money(job.costTotal)} of ${money(job.costCap)} spent · continue with a new cap?` };
 	if (job.status === "failed" || job.status === "over_budget") {
 		const step = steps.findLastIndex((s) => s.error);
 		const text = job.status === "failed" ? `Failed: ${firstLine(stopText(job))}` : `Over budget: ${money(job.costTotal)} of ${money(job.costCap)}`;
@@ -142,7 +143,7 @@ export function cardButtons(job, msg) {
 		const allow = !acts.includes("approve") ? [] : grantable ? [b("approve", "Allow once", "primary", "once"), b("approve", "Allow for this repo…", "outline", "repo")] : [b("approve", "Go on without them", "primary")];
 		return [...allow, ...deny];
 	}
-	const label = (a) => (a === "approve" && msg.kind === "plan" ? "Approve plan" : a === "accept" ? "Create PR" : actionLabel(a, job));
+	const label = (a) => (a === "approve" && msg.kind === "plan" ? "Approve plan" : a === "resume" && msg.kind === "cap" ? "Continue with a new cap" : a === "accept" ? "Create PR" : actionLabel(a, job));
 	return [...acts.filter((a) => a === "approve" || a === "accept" || a === "resume").map((a, i) => b(a, label(a), i ? "outline" : "primary")), ...deny];
 }
 

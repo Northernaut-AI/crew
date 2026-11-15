@@ -3,7 +3,7 @@
  * items of the navigation. No DOM access here: the tests import it. Job text goes through esc.
  */
 import { parkedLine, parkedOn } from "./asks.js";
-import { esc, isWaiting, stalled, stopText } from "./render.js";
+import { asksNewCap, esc, isWaiting, stalled, stopText } from "./render.js";
 
 export const STAGES = ["Plan", "Work", "Review", "Push"];
 const ROLE_STAGE = { triager: 0, planner: 0, reproducer: 1, worker: 1, coach: 1, reviewer: 2 };
@@ -23,6 +23,7 @@ export function stageOf(job) {
 	const last = job.steps?.at(-1);
 	if (job.status === "needs_human") return { index: roleStage(parkedOn(job)?.[0].role ?? last?.role), mark: "waits" };
 	if (job.status === "proposal") return { index: 0, mark: "stopped" };
+	if (asksNewCap(job)) return { index: last ? roleStage(last.role) : 0, mark: "waits" }; // a question, not an end
 	if (STOPPED[job.status]) return { index: last ? roleStage(last.role) : 0, mark: "stopped" };
 	return { index: 0, mark: "current" };
 }
@@ -60,7 +61,7 @@ export function waitReason(job) {
 	if (job.status === "awaiting_plan_approval") return "The plan is ready for you to read.";
 	if (job.status === "awaiting_push_approval") return job.verdict ? `The review says ${job.verdict}. Ready to push.` : "The review is ready. Ready to push.";
 	if (job.status === "needs_human" && job.syncMerge?.files?.length) return `${job.syncMerge.base} moved and conflicts with this branch.`;
-	if (job.status === "over_budget") return "It reached its cost cap.";
+	if (job.status === "over_budget") return asksNewCap(job) ? "It reached its cost cap. Continue with a new cap?" : "It reached its cost cap.";
 	if (job.status === "failed") return `Failed: ${cut(stopText(job))}`;
 	return cut(job.note) || "The review needs a person.";
 }
