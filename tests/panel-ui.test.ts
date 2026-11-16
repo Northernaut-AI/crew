@@ -519,7 +519,7 @@ describe("panel UI files", () => {
 	test("#227 soft fail: with no model list, Models says so in one line and the fields still take a typed name", () => {
 		const js = ui("settings.js");
 		assert.match(js, /\$\{modelsError \? `<p class="note warn" id="s-models-error" role="status">Could not read models\. Type a model name\.<\/p>` : ""\}/);
-		assert.match(js, /modelRows\("s", ROLES, .*, true, modelChoices\)/, "the list is empty, the fields stay text fields (modelSelect)");
+		assert.match(js, /modelRows\("s", ROLE_ROWS, .*, true, modelChoices\)/, "the list is empty, the fields stay text fields (modelSelect)");
 	});
 
 	test("css: safe areas, dark mode, 44px targets, no fixed width over the screen", () => {

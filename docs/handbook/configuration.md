@@ -124,14 +124,14 @@ The later row wins, for each role:
 | 2 | `settings.json` `models` | You, for all folders |
 | 3 | `.crew.json` `models` | The repo |
 | 4 | `settings.json` `repos.<folder>.models` | You, for one folder |
-| 5 | The model picker's pick, with `modelChoices` set | The picker, once per job ([Let the AI pick models](#let-the-ai-pick-models)) |
+| 5 | The model picker's pick, with `modelChoices` set | The picker, at the job's start and again later ([Let the AI pick models](#let-the-ai-pick-models)) |
 | 6 | `crew run --model <role>=<model>` | You, for one job |
 
 `CREW_MODELS` replaces rows 1 to 4, and a CI job has no row 5. Crew reads rows 1 to 4 each time a command moves a job, so a change reaches the next step of a running job. The job keeps rows 5 and 6.
 
 ### Let the AI pick models
 
-With `modelChoices` in `settings.json`, an AI picks the model and the reasoning level of the planner, the worker and the reviewer for each job, from lists you set (ADR 0037):
+With `modelChoices` in `settings.json`, an AI picks the model and the reasoning level of the planner, the worker and the reviewer for each job, from lists you set (ADR 0037). It picks the entry that will do the work best. Cost is never a reason to pick a weaker entry; it only breaks a tie between two entries that will do the work equally well:
 
 ```json
 {
@@ -145,12 +145,16 @@ With `modelChoices` in `settings.json`, an AI picks the model and the reasoning 
 
 | Rule | What it means |
 | --- | --- |
-| One step per job | Before the job's first planner, worker or reviewer step, one `picker` step reads the task (its first 4000 characters) and the lists. It has no tools. Its cost counts in the job's cost and cap. Later steps, rounds and a go-on use the saved picks: crew never asks again. |
-| The picker's model | `models.picker`, default `anthropic/claude-haiku-5-5:low`. Set it, with a fallback, like any role. A model that is not `anthropic/` runs on Pi in a Claude Code job too, which keeps the step smallest there. |
+| The first pick | Before the job's first planner, worker or reviewer step, one `picker` step reads the task (its first 4000 characters) and the lists, and picks every role that has a list. It has no tools. Its cost counts in the job's cost and cap. |
+| After the plan | Before the first worker step, the picker picks the worker and the reviewer again. Now it also reads the plan (its first 6000 characters): the files, the steps, the Tier and the tests tell it how hard the work is. |
+| After a round comes back | When the tests fail or the review asks for changes, the picker picks the worker and the reviewer again before the next worker round. It reads what came back and the worker entries already tried, and moves the worker to a stronger entry unless it was a small slip. The review keeps its entry unless the worker moves onto its model. |
+| After the last round | After `maxReviewRounds` reviews (default 3) still ask for changes, the job stops for you. Your approve runs one more round, and so does crew itself when the `reviewRounds` stop row is off (until the job's cost cap, or 25 go-ons). The picker picks again before each of those rounds too. |
+| What stays | A later pick reads only the lists of the first pick, so a list you change during a job does not move it. A resume or a go-on uses the saved picks. A role a pick missed keeps the model it had. |
+| The picker's model | `models.picker`, default `anthropic/claude-opus-5-5:medium`: its picks decide every planner, worker and reviewer step, and its answers are short. Set it, with a fallback, like any role. In the panel: Settings, Models, Let the AI pick models, the picker row. Its hint suggests the default, and `anthropic/claude-sonnet-5-5:low` as the cheaper choice. A model that is not `anthropic/` runs on Pi in a Claude Code job too, which keeps the step smallest there. |
 | Only your lists | A pick counts only when it is exactly an entry of the role's list, level included. Each list has 2 to 10 entries; for one model, use `models.<role>`. A role with no list keeps its model. |
 | Your `--model` wins | A role that `crew run --model` names is not picked. When it names every listed role, no picker step runs. |
 | A bad answer | The roles keep their own models and the job goes on. Each step's model reason (`modelWhy`, on the job page) says what the picker got wrong. |
-| A picked role's fallback | The role's own model. When the pick is the role's own model at another level, its fallback stays. |
+| A picked role's fallback | The role's own model, also after a later pick: never an earlier pick. When the pick is the role's own model at another level, its fallback stays. |
 | Claude Code engine | In a `claude` job, list entries that run on Claude Code with `:off` or `:minimal` are left out: Claude Code refuses those levels. |
 | Where | `settings.json` only: never `.crew.json`, which a worker can write. Never in CI. The panel sets the lists for all folders: Settings, **Models**, **Let the AI pick models**. One row is one model; check more than one reasoning level (or **Default**) to add that model at each level. Each checked level is one entry in the list, and the 10 entries are counted, not the rows. |
 | On and off | `modelPicker: false` turns the picker off and keeps every list; on (the default) uses them again. |

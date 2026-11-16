@@ -96,8 +96,8 @@ export const DEFAULTS: CrewConfig = {
 		coach: "anthropic/claude-opus-5-5",
 		// New job's duplicate check (#114). Writes no code and reviews none; crew checks its answer.
 		triager: "anthropic/claude-sonnet-5-5",
-		// The model picker (ADR 0037): one short answer per job, so a small model at a low level.
-		picker: "anthropic/claude-haiku-5-5:low",
+		// The model picker (ADR 0037): its picks decide every planner, worker and reviewer step, so the strongest model. Its answers are short.
+		picker: "anthropic/claude-opus-5-5:medium",
 		// The reviewer's model (ADR 0031): `layerModels` makes it follow the reviewer when no layer names `chat`.
 		chat: "openai/gpt-6-sol",
 	},

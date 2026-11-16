@@ -45,3 +45,16 @@ A step whose role has no crew tools (the picker, and the judge of ADR 0023) runs
 - The gate proof (`configModels`) covers every list entry, so it grows with the lists. It is a check per entry, not a model call.
 - Risk: a long list gives a cheap picker model more near-equal choices, and its picks may get worse. The owner watches `modelWhy` and cost per job, and `crew bench --picker` (#354) measures it against fixed models by ADR 0027's rule.
 - Existing `settings.json` files stay valid: every list that was allowed is still allowed. An older crew refuses a list of more than 6.
+
+## Update (2026-11-16: the best entry, and later picks)
+The owner wants the best entry for each job, not the cheapest one that is enough. One pick from the task alone, before the plan, is also too little to judge the work, and it never reacted to a round that came back.
+
+- The rule: pick the entry that will do the work best, right the first time. Cost is never a reason to pick a weaker entry. It only breaks a tie: of two entries that will do the work equally well, the one at the lower level.
+- Later picks, from the first pick's lists only (saved as `picks.lists`, so the gate proof still covers every pick): before the first worker step, the worker and the reviewer again, with the plan as data (first 6000 characters). Then before each worker round that came back (the tests failed, or the review step of the round before asked for changes), the worker and the reviewer again, with what came back and the worker entries tried. The picker moves the worker up unless it was a small slip, and keeps the review's entry unless the worker moves onto its model. That covers the round after `maxReviewRounds`, when a person approves it or `reviewRounds` is off (ADR 0036). A round with no worker list gets no later pick.
+- Each later picker step has `pick` (`plan` or `review`) and a session of its own (`<job>-picker-r<round>-<pick>`): the first pick's step can be in the same round.
+- The dispatcher's config has no picks. `roleStep` lays the job's current picks on at each step, so a picked role always falls back to its own model, never to an earlier pick, also after a stop.
+- `models.picker` defaults to `anthropic/claude-opus-5-5:medium`: its picks decide every role step, and its answers are short.
+- Cost: one picker step per job becomes 2 + one per round that came back. With the default model, each step is a few cents, next to a worker round that costs much more. The owner watches cost per job.
+- Not changed: `crew bench --picker` asks only the first pick (`src/bench.ts` is at the file limit). A job from before this update has no `picks.lists` and gets no later pick.
+
+Options considered: a fixed rule (move to the next entry in the list after a round that came back): free, but the lists have no strength order. A pick before every step: the reviewer and the planner gain little from it. A track record per model from past jobs: strong facts, but picks so far are few and biased by the tasks they got; later.

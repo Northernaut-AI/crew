@@ -16,7 +16,9 @@ import { DEFAULT_SUMMARY_MINUTES, FOR_ALL_FOLDERS, layersSection, precedentsSect
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome } from "/settings-sections.js";
 import { $, api, changedSwitch, closeSheet, notify, redrawKeepingChanges, sheet, state, view } from "/core.js";
 
-const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager"];
+const ROLES = ["planner", "worker", "reviewer", "reproducer", "coach", "triager", "picker"];
+/** The rows of Model for each role: the picker's row is in its own section (`modelChoicesSection`). */
+const ROLE_ROWS = ROLES.filter((r) => r !== "picker");
 
 /** The `engine` setting (#195, ADR 0021): value and label. What runs on each is in the handbook (configuration.md#claude-code-engine). */
 export const ENGINE_OPTIONS = [["pi", "northernaut-pi (Pi, default)"], ["claude", "Claude Code"]];
@@ -54,6 +56,7 @@ export async function settingsScreen() {
 	const folders = [...new Set([...state.config.repos, ...Object.keys(settings.repos ?? {}), ...(scope ? [scope] : [])])];
 	state.riskExcluded = riskMap.excluded; // Remove and Put back send the scope's list with one change (#143)
 	const values = scopeValues(settings, scope, modelsEntry);
+	const inherited = inheritedModels(defaults, settings, scope);
 	const skips = settingsSkips(settings, gateProven);
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
@@ -87,8 +90,8 @@ export async function settingsScreen() {
 		${part("models", `<h3>Model for each role</h3>
 		<p class="muted">${scope ? "This folder only. " : ""}Choose a model and its reasoning. Default uses the model shown.</p>
 		${modelsError ? `<p class="note warn" id="s-models-error" role="status">Could not read models. Type a model name.</p>` : ""}
-		<div class="group">${modelRows("s", ROLES, values, inheritedModels(defaults, settings, scope), ROLE_INFO, true, modelChoices)}</div>
-		${modelChoicesSection(settings, scope, switchRow, modelChoices)}
+		<div class="group">${modelRows("s", ROLE_ROWS, values, inherited, ROLE_INFO, true, modelChoices)}</div>
+		${modelChoicesSection(settings, scope, switchRow, modelChoices, modelRows("s", ["picker"], values, inherited, ROLE_INFO, true, modelChoices))}
 		<p class="muted learn-row">How crew picks a model, and fallbacks: ${learnMore("configuration/which-model-a-step-uses", "how crew picks a model")}</p>`)}
 		${part("spend", spendSection(settings, spend))}
 		${part("approvals answers issues models spend rules", `<p id="s-error" class="bad-text" role="alert"></p>

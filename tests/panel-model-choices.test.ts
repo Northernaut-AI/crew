@@ -43,6 +43,11 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		assert.match(full, /id="s-choices-worker-add" data-choice-add disabled/);
 	});
 
+	test("the picker's own model and reasoning row is in the lists part: it folds away with the switch off", () => {
+		const html = modelChoicesSection({}, "", row, [], `<div id="s-picker-model"></div>`);
+		assert.match(html, /<div class="pick-lists">[^]*The picker runs on this model[^]*<div id="s-picker-model"><\/div>[^]*class="pick-roles"/);
+	});
+
 	test("a row with no list from Pi is a text field; the count line says what the list does", () => {
 		assert.match(pickRow("worker", 1, { id: "x/y", levels: ["low"] }, []), /<input class="field" value="x\/y" placeholder="Choose a model" aria-label="Worker model 1" data-choice-model/);
 		assert.equal(countLine(0), "Not used: the model above runs");
@@ -98,7 +103,7 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		assert.equal(sectionValues(v as never).models, "Default models · AI picks from your lists");
 		assert.equal(sectionValues({ ...v, settings: { ...v.settings, modelPicker: false } } as never).models, "Default models", "off: it does not say so");
 		const read = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
-		assert.match(read("settings.js"), /modelChoicesSection\(settings, scope, switchRow, modelChoices\)/);
+		assert.match(read("settings.js"), /modelChoicesSection\(settings, scope, switchRow, modelChoices, modelRows\("s", \["picker"\]/);
 		assert.match(read("settings.js"), /\.\.\.choices\.update/);
 		assert.match(read("settings.js"), /changedSwitch\("s-picker", "modelPicker"\)/);
 		assert.match(read("settings.js"), /drawPickRows\(\); \/\/ the picker's rows/, "a redraw shows the lists it put back");

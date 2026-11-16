@@ -262,12 +262,15 @@ describe("new job notice", () => {
 	test("the suggested models are valid, cover every role Settings offers, and Settings does not enforce different vendors (#170)", () => {
 		const info: Record<string, { suggest: string[][] }> = ROLE_INFO;
 		const models = Object.fromEntries(Object.entries(info).map(([role, i]) => [role, i.suggest[0][1]]));
-		assert.deepEqual(models, { planner: "anthropic/claude-opus-5-5:high", worker: "anthropic/claude-sonnet-5-5:medium", reviewer: "radius/gpt-6.1-sol:high", reproducer: "anthropic/claude-sonnet-5-5:medium", coach: "anthropic/claude-opus-5-5:high", triager: "anthropic/claude-sonnet-5-5:low" });
+		assert.deepEqual(models, { planner: "anthropic/claude-opus-5-5:high", worker: "anthropic/claude-sonnet-5-5:medium", reviewer: "radius/gpt-6.1-sol:high", reproducer: "anthropic/claude-sonnet-5-5:medium", coach: "anthropic/claude-opus-5-5:high", triager: "anthropic/claude-sonnet-5-5:low", picker: "anthropic/claude-opus-5-5:medium" });
 		assert.doesNotThrow(() => withJobModels(DEFAULTS, models));
 		assert.equal(info.reviewer.suggest[1][1], "zai/glm-5.3:high", "the choice for an account with no Radius balance");
+		assert.equal(info.picker.suggest[0][1], DEFAULTS.models.picker, "the suggestion is the picker's default");
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
 		assert.deepEqual(JSON.parse(/const ROLES = (\[.*?\]);/.exec(js)![1]).sort(), Object.keys(info).sort());
-		assert.match(js, /modelRows\("s", ROLES, values, inheritedModels\(defaults, settings, scope\), ROLE_INFO, true, modelChoices\)/, "Settings has the fallback fields (#117)");
+		assert.match(js, /modelRows\("s", ROLE_ROWS, values, inherited, ROLE_INFO, true, modelChoices\)/, "Settings has the fallback fields (#117)");
+		assert.match(js, /modelChoicesSection\(settings, scope, switchRow, modelChoices, modelRows\("s", \["picker"\], values, inherited, ROLE_INFO, true, modelChoices\)\)/, "the picker's own row is in its section");
+		assert.match(js, /readModelRows\("s", ROLES\)/, "Save changes reads the picker's row too");
 		assert.doesNotMatch(js, /different vendor/i);
 	});
 

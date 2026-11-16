@@ -63,16 +63,19 @@ function roleCard(role, saved, models, disabled) {
 
 /**
  * The section, under the model rows. `row`: the page's switch row (settings.js). `models`: Pi's list, for the menus. The switch shows on
- * when the picker has lists and is not turned off; off, the lists fold away and stay saved.
+ * when the picker has lists and is not turned off; off, the lists fold away and stay saved. `pickerRow`: the picker's own model row
+ * (`modelRows`, settings.js), which folds away with the lists.
  */
-export function modelChoicesSection(settings, scope, row, models = []) {
+export function modelChoicesSection(settings, scope, row, models = [], pickerRow = "") {
 	const lists = settings.modelChoices ?? {};
 	const on = settings.modelPicker !== false && Object.keys(lists).length > 0;
 	const all = scope ? ` ${FOR_ALL_FOLDERS}` : "";
 	return `<section class="picker" aria-labelledby="s-choices-title">
 	<h3 id="s-choices-title">Let the AI pick models</h3>
-	<div class="group">${row("s-picker", "Pick models for each job", `Each role runs on its model above.${all}`, `Before a job starts, a cheap AI step picks the planner's, worker's and reviewer's models from your lists.${all}`, on, { initial: true, disabled: !!scope })}</div>
+	<div class="group">${row("s-picker", "Pick models for each job", `Each role runs on its model above.${all}`, `Before a job starts, an AI step picks the best of your lists for the planner, the worker and the reviewer. It picks the worker and the reviewer again after the plan, and after each round that comes back.${all}`, on, { initial: true, disabled: !!scope })}</div>
 	<div class="pick-lists">
+		<p class="pick-help">The picker runs on this model. A stronger one picks better. A job asks it at the start, after the plan, and after each round that comes back.</p>
+		<div class="group">${pickerRow}</div>
 		<p class="pick-help">Give a role 2 to ${MAX_MODEL_CHOICES} models. A role with no models keeps its model above.</p>
 		<div class="pick-roles">${PICK_ROLES.map((r) => roleCard(r, lists[r] ?? [], models, !!scope)).join("")}</div>
 	</div>

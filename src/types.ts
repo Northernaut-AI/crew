@@ -97,6 +97,8 @@ export interface Step {
 	judge?: JudgeCall;
 	/** Why the step runs on another model than its role's (#181: a reviewer on the model that wrote the code). */
 	modelWhy?: string;
+	/** A picker step that picks again (ADR 0037, update of 2026-11-16): after the plan, or after a round came back. Absent: the job's first pick. */
+	pick?: "plan" | "review";
 	/**
 	 * The plan-shape answer (#231): the message that goes on in this planner step's session, and the first plan's stop (none: it passed).
 	 * Saved with the step set running before the message is sent, so a crash or a resume goes on with both. Kept as the record.
@@ -261,10 +263,20 @@ export interface Job {
 	/** A Claude Code job's models and fallbacks as its config had them at the start (fix-INT1): its steps run on these, never on a later `.crew.json` in its tree. */
 	startModels?: { models: Record<Role, string>; fallbacks?: Partial<Record<Role, string>> };
 	/**
-	 * The model picker's answer (ADR 0037), made once, at the job's first planner, worker or reviewer step: the roles it was asked
-	 * (`asked`), the models it picked from `modelChoices` with why, and what it got wrong (`problem`). `jobConfig` lays `models` on.
+	 * The model picker's answers (ADR 0037): the first at the job's first planner, worker or reviewer step, then again for the worker
+	 * and the reviewer after the plan and after each round that came back. The roles it was asked (`asked`), the models it picked with
+	 * why, and what it got wrong (`problem`). `lists`: the lists of the first pick; a later pick uses only these, so it never runs a
+	 * model the job's gate proof did not see. `after` and `round`: the last pick's reason and round. Absent on a job from before the update.
 	 */
-	picks?: { asked: Role[]; models: Partial<Record<Role, string>>; why: Partial<Record<Role, string>>; problem?: string };
+	picks?: {
+		asked: Role[];
+		models: Partial<Record<Role, string>>;
+		why: Partial<Record<Role, string>>;
+		problem?: string;
+		lists?: Partial<Record<Role, string[]>>;
+		after?: "plan" | "review";
+		round?: number;
+	};
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` (or the default sandbox, #186) at the job's first step; every container of the job uses these. */
