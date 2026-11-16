@@ -28,8 +28,8 @@ describe("the model picker in a job", () => {
 		assert.equal(modelOf(c.engine.calls, "planner"), DEFAULTS.models.planner, "no planner list: its own model");
 		assert.deepEqual(planned.picks?.models, { worker: W1, reviewer: R1 });
 		const job = await c.crew.approve(planned.id);
-		assert.deepEqual(roles(c.engine.calls), ["picker", "planner", "worker", "reviewer"], "one picker step: the go-on reads the saved picks");
-		assert.equal(modelOf(c.engine.calls, "worker"), W1);
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner", "picker", "worker", "reviewer"], "the go-on reads the saved picks; a later pick after the plan");
+		assert.equal(modelOf(c.engine.calls, "worker"), W1, "the later pick gave no answer: the first pick stays");
 		assert.equal(modelOf(c.engine.calls, "reviewer"), R1);
 		assert.match(job.steps.find((s) => s.role === "worker")?.modelWhy ?? "", /the model picker chose it: one small file/);
 		assert.equal(job.steps.find((s) => s.role === "planner")?.modelWhy, undefined);
@@ -64,7 +64,7 @@ describe("the model picker in a job", () => {
 			assert.match(job.steps.find((s) => s.role === "worker")?.modelWhy ?? "", /the model picker did not pick/);
 			assert.ok(job.picks?.problem);
 			assert.equal(job.steps.find((s) => s.role === "picker")?.status, reply === thrown ? "failed" : "done", "a picker step that threw never shows as running: the job went on without it");
-			assert.equal(roles(c.engine.calls).filter((r) => r === "picker").length, 1, "never asked twice");
+			assert.equal(roles(c.engine.calls).filter((r) => r === "picker").length, 2, "the first pick, and once after the plan: never twice for the same reason");
 		}
 	});
 
@@ -81,6 +81,53 @@ describe("the model picker in a job", () => {
 		const job = await c.crew.start("Fix a typo", "/repo", {});
 		assert.deepEqual(job.picks?.models, { worker: W1, reviewer: R1 }, "the picks still count");
 		assert.equal(job.findings, undefined, "the picker read only the task, which anyone can write: only its picks are used");
+	});
+
+	test("after the plan: a later pick reads the plan and moves the worker, in a session of its own", async () => {
+		const c = tinyCrew({ picker: [good, answer({ worker: { model: W2, why: "four steps across the engine" }, reviewer: { model: R1, why: "plain" } })], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { cfg });
+		const job = await c.crew.approve((await c.crew.start("Refactor the engine", "/repo", {})).id);
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner", "picker", "worker", "reviewer"]);
+		const later = c.engine.calls[2];
+		assert.match(later.prompt, /The plan for it/);
+		assert.ok(later.prompt.includes(PLAN6.split("\n")[1]), "the plan's table");
+		assert.equal(later.sessionId, `${job.id}-picker-r1-plan`, "not the first pick's session");
+		assert.equal(modelOf(c.engine.calls, "worker"), W2);
+		assert.match(job.steps.find((s) => s.role === "worker")?.modelWhy ?? "", /four steps across the engine/);
+		assert.deepEqual([job.picks?.after, job.picks?.lists], ["plan", choices]);
+	});
+
+	test("a round that came back: the picker runs again before the worker's next round, with what came back, and can move the worker up", async () => {
+		const NO = "Verdict: REQUEST CHANGES\n- [must] a.ts:1 - the null case fails";
+		const up = answer({ worker: { model: W2, why: "the first entry missed the null case" }, reviewer: { model: R1, why: "it found it" } });
+		const c = tinyCrew({ picker: [good, good, up], planner: [PLAN6], worker: ["w", "w"], reviewer: [NO, "Verdict: APPROVE"] }, { cfg });
+		const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner", "picker", "worker", "reviewer", "picker", "worker", "reviewer"]);
+		const back = c.engine.calls[5];
+		assert.match(back.prompt, /Worker entries that came back: anthropic\/claude-haiku-5-5:medium \(round 1\)/);
+		assert.match(back.prompt, /the null case fails/);
+		assert.equal(back.sessionId, `${job.id}-picker-r2-review`);
+		assert.deepEqual(c.engine.calls.filter((r) => r.role === "worker").map((r) => r.model), [W1, W2]);
+	});
+
+	test("after the last review round: the go-on round (reviewRounds off) gets a pick of its own too", async () => {
+		const NO = "Verdict: REQUEST CHANGES\n- [must] a.ts:1 - still wrong";
+		const c = tinyCrew({ picker: [good, good, good, good, good], planner: [PLAN6], worker: ["w", "w", "w", "w"], reviewer: [NO, NO, NO, "Verdict: APPROVE"] }, { cfg, settings: { autoAnswer: false, askFor: { reviewRounds: false } } });
+		const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+		const pickerRounds = job.steps.filter((s) => s.role === "picker").map((s) => `${s.round}${s.pick ? `-${s.pick}` : ""}`);
+		assert.deepEqual(pickerRounds, ["1", "1-plan", "2-review", "3-review", "4-review"], "the first pick, after the plan, then before each round that came back, the go-on round included");
+	});
+
+	test("a later pick's role falls back to its own model, never to an earlier pick, also after the plan stop", async () => {
+		const own = "zai/glm-5.3";
+		const gone: Reply = () => {
+			throw Object.assign(new Error("pi run did not finish cleanly"), { stopReason: "error", modelError: '404 {"type":"error","error":{"type":"not_found_error","message":"model: x"}}' });
+		};
+		const later = answer({ worker: { model: W2, why: "big" }, reviewer: { model: R1, why: "plain" } });
+		const c = tinyCrew({ picker: [good, later], planner: [PLAN6], worker: [gone, "did it"], reviewer: ["Verdict: APPROVE"] }, { cfg: { ...cfg, models: { ...DEFAULTS.models, worker: own } } });
+		await c.crew.approve((await c.crew.start("Refactor", "/repo", {})).id);
+		assert.deepEqual(c.engine.calls.filter((r) => r.role === "worker").map((r) => r.model), [W2, own]);
 	});
 
 	test("a cancel while the picker runs starts no planner step", async () => {

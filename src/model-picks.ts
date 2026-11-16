@@ -5,8 +5,8 @@ import { ranWork } from "./sandbox.ts";
 import type { Job, Role } from "./types.ts";
 
 /**
- * The model picker's picks (ADR 0037): which lists are still to pick for a job, the picker's one `crew-picks` answer checked against
- * them, and the `modelWhy` a step gets for its picked (or not picked) model. Pure: src/flow-pick.ts runs the step.
+ * The model picker's picks (ADR 0037): which lists are still to pick for a job, first and later, the picker's `crew-picks` answer
+ * checked against them, and the `modelWhy` a step gets for its picked (or not picked) model. Pure: src/flow-pick.ts runs the step.
  */
 
 const BLOCK = /^[ \t]*```crew-picks[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm;
@@ -21,7 +21,8 @@ const oneLine = (text: string, max: number) => cleanModelText(text.replace(/[\u0
 
 /**
  * The lists still to pick for `job`: none in a CI job (its models are the operator's), once the job has picks, once a work step ran
- * (the picker runs before the job's first one only: lists added later never move a running job off the models its gate proof saw),
+ * (the first pick runs before the job's first one only, and a later pick reads the lists saved then: lists added later never move a
+ * running job off the models its gate proof saw),
  * or for a role the job's `--model` names. In a `claude` job, entries Claude Code would run at a level it refuses are left out. A
  * list left with fewer than two entries is no choice.
  */
@@ -34,6 +35,19 @@ export function routableChoices(cfg: Pick<CrewConfig, "modelChoices">, job: Pick
 		if (list.length >= 2) out[role] = list;
 	}
 	return out;
+}
+
+/**
+ * A later pick (ADR 0037, update of 2026-11-16), before a new worker step, from the first pick's lists only: for the worker and the
+ * reviewer once the plan exists, then for both each round that came back (`sentBack`: the tests failed or the review asked for
+ * changes). A round that came back with no worker list is no choice: the reviewer keeps its pick.
+ */
+export function laterPick(job: Pick<Job, "picks" | "steps" | "round">, sentBack: boolean): { choices: Choices; after: "plan" | "review" } | undefined {
+	const p = job.picks;
+	const choices: Choices = Object.fromEntries((["worker", "reviewer"] as const).flatMap((r) => (p?.lists?.[r] ? [[r, p.lists[r]]] : [])));
+	if (!p || !Object.keys(choices).length) return undefined;
+	if (!job.steps.some((s) => s.role === "worker")) return !p.after && job.steps.some((s) => s.role === "planner" && s.status === "done") ? { choices, after: "plan" } : undefined;
+	return sentBack && choices.worker && (p.round ?? 0) < job.round ? { choices, after: "review" } : undefined;
 }
 
 /**

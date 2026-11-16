@@ -361,7 +361,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 
 | Name | Purpose |
 | --- | --- |
-| `pickModels` | The model picker's one step (ADR 0037), before a job's first planner, worker or reviewer step: nothing with no list left to pick; else the step, and its picks saved on the job. A failed step or a bad answer records `problem` and never stops the job. True when a step ran. |
+| `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
 
 ## src/model-picks.ts
 
@@ -370,6 +370,7 @@ The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
 | Name | Purpose |
 | --- | --- |
 | `routableChoices` | The `modelChoices` lists still to pick for a job: none in CI, once it has picks, once a work step ran (`ranWork`: lists added later never move a running job), or for a role its `--model` names. A `claude` job drops entries Claude Code would run at `:off` or `:minimal`; a list left with fewer than two is no choice. |
+| `laterPick` | The later pick due before a new worker step, from the first pick's saved lists only (the gate proof saw them): for the worker and the reviewer once the plan exists, then for both each round that came back (the tests failed or the review asked for changes). None for a round that came back with no worker list, or for a job from before the lists were saved. |
 | `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. |
 | `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. |
 
@@ -407,7 +408,7 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 
 | Name | Purpose |
 | --- | --- |
-| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. A running step with a `planFix` goes on in its session with that message (`followUp` on the request: Pi continues the session, the durable engine submits it and counts only the spend above `countedUsd`, Claude Code `--resume`s), as the plan-shape answer does (#231). |
+| `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. A running step with a `planFix` goes on in its session with that message (`followUp` on the request: Pi continues the session, the durable engine submits it and counts only the spend above `countedUsd`, Claude Code `--resume`s), as the plan-shape answer does (#231). The model picker's steps run first (`pickModels`), and each step lays the job's current picks on a config with none, so a picked role always falls back to its own model; a later picker step (`pick`) has a session of its own (ADR 0037). |
 
 ## src/improve-cli.ts
 
@@ -1069,7 +1070,7 @@ The base branch (#131), for `src/actions.ts`.
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
 | `planFixPrompt` | The message that goes on in the planner's session with the plan-shape errors (#231). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
-| `MAX_PICK_TASK`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the cheapest-model rule, the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. |
+| `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the best-entry rule (cost only breaks a tie), the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. A later pick adds `PickFacts`: the plan, and after a round that came back, what came back and the worker entries tried (each at most 6000 characters, as data), with the rule to move the worker up unless it was a small slip. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |

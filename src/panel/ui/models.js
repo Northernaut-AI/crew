@@ -6,7 +6,7 @@ export const REASONING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhi
 
 /**
  * What each role does, in one short line, and what to run it on. The suggestions are a judgement from the
- * role's job and its price against the default $5 cap: not benchmarked. The first one is the suggestion, others are for when it cannot run.
+ * role's job and its price against the default $5 cap: not benchmarked. The first one is the suggestion, others are for when it cannot run or costs too much.
  */
 export const ROLE_INFO = {
 	planner: { does: "Reads the code and writes the plan.", suggest: [["Suggested", "anthropic/claude-opus-5-5:high"]] },
@@ -15,6 +15,8 @@ export const ROLE_INFO = {
 	reproducer: { does: "CI only. Writes a test that shows the bug.", suggest: [["Suggested", "anthropic/claude-sonnet-5-5:medium"]] },
 	coach: { does: "crew improve only. Suggests skill edits.", suggest: [["Suggested", "anthropic/claude-opus-5-5:high"]] },
 	triager: { does: "Checks New job for a duplicate issue or PR.", suggest: [["Suggested", "anthropic/claude-sonnet-5-5:low"]] },
+	// Its picks decide every planner, worker and reviewer step: the strongest model, which is the default. Its answers are short.
+	picker: { does: "Picks the role models from your lists.", suggest: [["Suggested", "anthropic/claude-opus-5-5:medium"], ["Cheaper", "anthropic/claude-sonnet-5-5:low"]] },
 };
 
 export function splitModel(model) {

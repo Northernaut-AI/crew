@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { ALLOWED_TOOLS, applyPicks, DEFAULTS, jobConfig } from "../src/config.ts";
 import { configModels } from "../src/gate-proof.ts";
 import { checkSettings } from "../src/settings.ts";
-import { parsePicks, pickedWhy, routableChoices } from "../src/model-picks.ts";
+import { laterPick, parsePicks, pickedWhy, routableChoices } from "../src/model-picks.ts";
 import { stepModel } from "../src/review-model.ts";
 import { prBody } from "../src/flow-steps.ts";
 import { judgeModel } from "../src/flow-judge.ts";
@@ -12,10 +12,10 @@ import type { Job, Role } from "../src/types.ts";
 /** ADR 0037: the model picker. */
 
 describe("the picker role", () => {
-	test("has no tools and a small default model", () => {
+	test("has no tools and the strongest default model: its picks decide every role step", () => {
 		assert.deepEqual(ALLOWED_TOOLS.picker, []);
 		assert.deepEqual(DEFAULTS.tools.picker, []);
-		assert.equal(DEFAULTS.models.picker, "anthropic/claude-haiku-5-5:low");
+		assert.equal(DEFAULTS.models.picker, "anthropic/claude-opus-5-5:medium");
 		assert.equal(checkSettings({ models: { picker: "zai/glm-5.3:low" } }).models?.picker, "zai/glm-5.3:low");
 	});
 
@@ -124,6 +124,22 @@ describe("review fixes (ADR 0037)", () => {
 		const step = (role: Role) => ({ role, round: 1, sessionId: "s", model: "m", status: "done" as const, startedAt: "", cost: 0 });
 		assert.deepEqual(routableChoices(cfg, { steps: [step("planner")] }), {}, "lists added in the middle of a job never move it");
 		assert.deepEqual(Object.keys(routableChoices(cfg, { steps: [step("triager")] })), ["worker", "reviewer"], "a triager step has no bash: still the first step");
+	});
+
+	test("laterPick: after the plan once, then each round that came back, from the first pick's lists only", () => {
+		const step = (role: Role, round = 1) => ({ role, round, sessionId: "s", model: "m", status: "done" as const, startedAt: "", cost: 0 });
+		const lists = { planner: ["p/1", "p/2"], ...choices };
+		const first: Picks = { asked: ["planner", "worker", "reviewer"], models: {}, why: {}, lists, round: 1 };
+		assert.equal(laterPick({ picks: first, steps: [], round: 1 }, false), undefined, "no plan yet");
+		assert.deepEqual(laterPick({ picks: first, steps: [step("planner")], round: 1 }, false), { choices, after: "plan" }, "the planner is not asked again");
+		const afterPlan: Picks = { ...first, after: "plan" };
+		assert.equal(laterPick({ picks: afterPlan, steps: [step("planner")], round: 1 }, false), undefined, "after the plan only once");
+		const ran = [step("planner"), step("worker"), step("reviewer")];
+		assert.equal(laterPick({ picks: afterPlan, steps: ran, round: 2 }, false), undefined, "a round nobody sent back (a base merge) keeps the picks");
+		assert.deepEqual(laterPick({ picks: afterPlan, steps: ran, round: 2 }, true), { choices, after: "review" });
+		assert.equal(laterPick({ picks: { ...afterPlan, after: "review", round: 2 }, steps: ran, round: 2 }, true), undefined, "once per round");
+		assert.equal(laterPick({ picks: { ...afterPlan, lists: { reviewer: choices.reviewer } }, steps: ran, round: 2 }, true), undefined, "no worker list: nothing to move up");
+		assert.equal(laterPick({ picks: { asked: ["worker"], models: {}, why: {} }, steps: [step("planner")], round: 1 }, false), undefined, "a job from before the update: no lists saved, no later pick");
 	});
 
 	test("judgeModel lays the job's picks on: the judge never runs on the picked writer's model", () => {

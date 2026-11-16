@@ -369,7 +369,7 @@ Each job runs in a scratch worktree at its start commit, in `<CREW_HOME>/trials`
 | `--jobs <id,...>` | none | These jobs, in this order. Each must be done (or waiting at the push) with an APPROVE, local, with a plan and a start commit. |
 | `--last <n>` | 5 | The newest `n` such jobs (1 to 50). Not with `--jobs`. |
 | `--cost-cap <usd>` | $5 (`IMPROVE_CAP_USD`) | The cap of this run, at most `MAX_COST_CAP_USD`. |
-| `--picker` | off | Ask the model picker first (#354, ADR 0037), as a job does: one `picker` step before the planner, where `modelChoices` gives the job lists (global or its folder's). Its picks run the roles; its cost is in the job's and shown as `picker $x`. Refused with no lists in `settings.json`. |
+| `--picker` | off | Ask the model picker first (#354, ADR 0037), as a job does: one `picker` step before the planner, where `modelChoices` gives the job lists (global or its folder's). Its picks run the roles; its cost is in the job's and shown as `picker $x`. The bench asks it once: a job also asks it again after the plan and after each round that comes back, and the bench does not yet. Refused with no lists in `settings.json`. |
 | `--yes` | off | Spend: run the jobs. |
 | `--json` | off | The run record as JSON. |
 

@@ -225,7 +225,7 @@ export class Crew {
 		if (job.baseRepo !== undefined && job.repo === job.baseRepo) {
 			return this.stop(job, "cancelled", "worktree setup never finished; refusing to run in your checkout");
 		}
-		const cfg = jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), job);
+		const cfg = jobConfig(this.configFor(job.repo, job.baseRepo ?? job.repo), { models: job.models, startModels: job.startModels }); // no picks: they change during the job, so each step lays them on (src/flow-role-step.ts)
 		const [home, save] = [dirname(this.store.dir), () => this.store.save(job)];
 		const ctx = (engine: Engine): LayerCtx => ({ actions: this.actions, engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }); // the judge (#208)
 		try {
