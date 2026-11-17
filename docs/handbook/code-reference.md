@@ -760,6 +760,7 @@ Jev in crew's own process (#205, ADR 0022). It loads `@earendil-works/pi-ai` onl
 | `RunPi`, `jevKey` | The key: `TYPESAFE_API_KEY`, else `pi auth print-api-key --provider typesafe` (`CREW_PI`, else `defaultPiCommand`), in memory only: a key found is kept for the process, a failure is asked again after `PI_RETRY_MS`. A reason never holds Pi's output. |
 | `jevAccess` | `jevKey` and `jevClassifier` for a step, or why there is no Jev. The engines' default. |
 | `hasJevKey`, `JEV_CHECK_TIMEOUT_MS` | Whether Jev has a key (#207): `TYPESAFE_API_KEY`, else Pi's own `pi auth check --provider typesafe --json --no-refresh` (`CREW_PI`, else `pi`; never `--credentials`; `--no-refresh`: Pi only reads, with no lock, write or token refresh) says `ready`. Crew never opens Pi's `auth.json`. Run with no shell, at most `JEV_CHECK_TIMEOUT_MS` (5 s) per call, so 10 s when a `CREW_PI` wrapper fails and plain `pi` is asked too (#253), once per Pi command per process; a no (not ready, no Pi, a timeout) is asked again after `PI_RETRY_MS`. The #69 warning uses it when `knownJevKey` has no answer. |
+| `piAuthReady` | One `pi auth check <check> --json --no-refresh` in a given environment: ready or not. Never `--credentials`. `hasJevKey` asks it for Typesafe, `hostClassXBase` for the step's model and Typesafe. An argument with a quote, a cmd.exe special character or a space is refused with no Pi run. |
 | `trustedCwd`, `piSpawn` | `piSpawn`: the no-shell command line and spawn options for a `pi auth` lookup. `trustedCwd`: the folder the `pi auth` lookups run in (#253): `CREW_HOME` if it exists, else the home folder; never crew's working folder or a job checkout. On Windows the spawn also sets `NoDefaultCurrentDirectoryInExePath=1`, so cmd.exe does not pick a `pi.cmd` from the current folder. PATH is crew's own. |
 | `hasWrapper` | Whether `CREW_PI` is a command of your own that differs from plain `pi` (#253). `jevKey` and `hasJevKey` then ask plain `pi` once more, with the same fixed `auth` arguments, when the `CREW_PI` lookup fails; the #69 warning says so when both fail. |
 | `PI_RETRY_MS`, `knownJevKey` | A failed `pi auth` lookup is asked again after a minute. `knownJevKey`: whether the engines have Jev, as far as this process knows (`TYPESAFE_API_KEY`, or their lookup's result for the same `CREW_PI`; undefined before it ran). The #69 warning uses it, else `hasJevKey`. |
@@ -1084,6 +1085,14 @@ The base branch (#131), for `src/actions.ts`.
 | `CI_SCENARIOS`, `CI_NOTE`, `CI_COMMIT_NOTE`, `CI_REVIEW` | Text that CI adds to the prompts. |
 | `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What crew adds to the reviewer skill's rules on what may block (#183), what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
+
+## src/host-class-x.ts
+
+A scrubbed host step for class X (ADR 0040, #273).
+
+| Name | Purpose |
+| --- | --- |
+| `hostClassXBase` | For a Pi step that sends the `gateList` value with `run: 1` and has no sandbox: crew's environment scrubbed as its test run is (`scrubbedEnv`, `withoutGitLogin`), when `piAuthReady` says Pi has the step's model and Jev in it; else `why`, and the step starts from crew's own environment. `PiEngine` uses it and warns once with `why`. |
 
 ## src/house-rules.ts
 
