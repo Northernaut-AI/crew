@@ -5,7 +5,7 @@ import { testsLocally } from "./flow-steps.ts";
 import type { EnvReader } from "./decisions.ts";
 import { askedFor, listedBy } from "./owner-rules.ts";
 import { ownerCommandsFor } from "./owner-job.ts";
-import type { BuiltRules } from "./owner-rows.ts";
+import { type BuiltRules, runsWorkerCode } from "./owner-rows.ts";
 import { gateLogPath } from "./gate-log.ts";
 import { sandboxRoot, sandboxWidens } from "./sandbox.ts";
 import type { Job, Step, StepRequest } from "./types.ts";
@@ -13,7 +13,7 @@ import type { Job, Step, StepRequest } from "./types.ts";
 /**
  * The engine request for a step: CI allowlist and sandbox come only from the job. A person's one-time grant (#101) goes to the gate
  * on its own (CREW_GRANTED_COMMANDS), which allows only that exact command: they saw it, so the #69 limit on the list does not apply.
- * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`).
+ * The repo's script commands go there too, exactly (#176), and pin npm's script shell (`scriptShell`), as a `gateList` value with `run: 1` does.
  * The owner's allowed commands (settings, ADR 0029) join them: exact ones as grants, prefixes on the allowed list only in a no-network sandbox.
  * A list mode job's `askOnly` patterns also take entries out of the job's own allowed list and the repo's script commands: a listed command always asks (#299 M2).
  * `rules`: the owner's command rows for CREW_COMMAND_RULES (`commandRulesFor`, ADR 0008 phase 2b): only `commandRows`, `outsideRows` and `turnedOff`, never `allowedCommands` or `askOnly`;
@@ -35,7 +35,7 @@ export function stepRequest(job: Job, step: Step, cfg: CrewConfig, prompt: strin
 		prompt, cwd: job.repo, resume,
 		...(allowed.length ? { allowedCommands: allowed } : {}),
 		...(granted.length ? { grantedCommands: granted } : {}),
-		...(repo.length ? { scriptShell: true } : {}),
+		...(repo.length || (rules?.list && runsWorkerCode(job)) ? { scriptShell: true } : {}), // `run: 1` lets the gate's class X run `npm test` and the like: npm's script shell is crew's then too (ADR 0008 phase 3)
 		...(cfg.houseRules && step.role !== "picker" ? { houseRules: cfg.houseRules } : {}), // from settings.json only (`settingsConfigFor`, #272)
 		...(step.role === "picker" ? { noContext: true } : {}), // as the judge: no repo context files, so the picker stays cheap and the repo cannot steer it (ADR 0037)
 		...(tier2.length ? { tier2Globs: tier2 } : {}),

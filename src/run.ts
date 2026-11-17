@@ -38,7 +38,7 @@ export function run(cmd: string, args: string[], cwd: string, echo = false, env?
 export type RunError = Error & { exitCode: number | null; stdout: string };
 
 /** Never passed to code from the target repo (tests, hooks), which an agent may have written. Defence in depth, not a boundary. */
-const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
+export const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
 
 export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
