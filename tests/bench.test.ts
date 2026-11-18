@@ -427,6 +427,16 @@ describe("crew bench (#178, ADR 0025)", () => {
 			s.clean();
 		});
 
+		test("--picker: a job file crew cannot read never skips the picker, the same as in a job (#374)", async () => {
+			const s = setUp({ picker: [picks({ worker: { model: B, why: "w" } })], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
+			writeFileSync(join(s.store.dir, "j202610010000bad1.json"), "{ not json");
+			const run = await s.bench.run([s.job], 5, { picker: true });
+			assert.equal(run.status, "done", run.note ?? "(none)");
+			assert.equal(s.engine.calls[0].role, "picker");
+			assert.match(s.engine.calls[0].prompt, /past results unknown: crew could not read its job files \(/);
+			s.clean();
+		});
+
 		test("an unusable answer keeps the role models and says why; the job still replays", async () => {
 			const s = setUp({ picker: ["no block"], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
 			const run = await s.bench.run([s.job], 5, { picker: true });

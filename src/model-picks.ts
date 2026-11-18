@@ -138,3 +138,12 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 		}),
 	);
 }
+
+/** `pastResults` from the job files `read` gives. Job files it cannot read give one line that says so: a pick never stops for them. */
+export function readPastResults(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): string[] {
+	try {
+		return pastResults(read(), job, lists);
+	} catch (e) {
+		return [`past results unknown: crew could not read its job files (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`];
+	}
+}

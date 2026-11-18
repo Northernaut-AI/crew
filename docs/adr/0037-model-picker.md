@@ -64,6 +64,6 @@ The track record is now in, as data for the picker, not as a rule in code. Every
 
 - The prompt shows the lines under the lists, fenced as data, and says that a small count is weak evidence and that each entry got different tasks: the picker weighs them with the task, never instead of it. The best-entry rule does not change.
 - crew reads the job files through `Store.list()`. When that throws (a broken job file), the line says the past results are unknown and why. The pick goes on: a pick never stops the job.
-- `crew bench --picker` gets the same lines, from the jobs created before the replayed job only, so its own result never leaks into its pick. Bench still asks only the first pick.
+- `crew bench --picker` gets the same lines, from the jobs created before the replayed job only, so its own result never leaks into its pick. A job file it cannot read gives the same "past results unknown" line as in a job, and the picker still runs (`readPastResults`). Bench still asks only the first pick.
 
 Options considered: weighting or ranking entries in code: the counts are small and mixed over tasks, so the picker judges them with the task. Counting per entry over all folders: one repo's tests and reviews say little about another's. Counting every job, not done ones only: a failed or cancelled job often failed for reasons a model did not cause.

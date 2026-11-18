@@ -12,7 +12,7 @@ import { withoutFindings } from "./issues.ts";
 import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
-import { parsePicks, pastResults, routableChoices } from "./model-picks.ts";
+import { parsePicks, readPastResults, routableChoices } from "./model-picks.ts";
 import { pickerPrompt, plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { stepModel } from "./review-model.ts";
 import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, sandboxCfgOf, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
@@ -277,7 +277,7 @@ export class Bench {
 			const asked = Object.keys(choices) as Role[];
 			if (asked.length) {
 				try {
-					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, { past: pastResults(this.store.list(), job, choices) })); // the replayed job's own folder and time: never its own result
+					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, { past: readPastResults(() => this.store.list(), job, choices) })); // the replayed job's folder and time: never its own result
 					[t.picks, r.bench.pickerCost] = [{ asked, ...parsePicks(res.text, choices) }, res.cost];
 				} catch (e) {
 					if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
