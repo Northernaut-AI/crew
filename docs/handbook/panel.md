@@ -385,7 +385,7 @@ The repo name at the top, with the GitHub mark, is the title of the page. Tap it
 | To do | Open issues with no job that are not assigned to you, from the newest 100. With more open, a note says how many are not shown. An issue for someone else has an **Assigned to** chip. | **Start job**. A blocked issue shows its blocker and has no button. |
 | Assigned to me | Open issues assigned to your `gh` login with no job, from the newest 100, with the same note | **Start job**. A blocked issue shows its blocker and has no button. |
 | In progress | This folder's jobs that are not done or cancelled. A job whose issue is assigned to you has an **Assigned to you** chip. A parked job names how many commands it waits on, and the first one. | Tap to open the job. |
-| Pull requests | All open PRs on the repo, by anyone, at most 100 | **Accept**, **Mark ready** for a draft, **Fix checks** for a PR with a failing check, **Fix review** for a PR with changes requested, and **Fix conflicts** for a PR with conflicts or a branch behind its base. |
+| Pull requests | All open PRs on the repo, by anyone, at most 100. A PR assigned to you has an **Assigned to you** chip; one assigned to others has an **Assigned to** chip with their logins. | **Accept**, **Mark ready** for a draft, **Fix checks** for a PR with a failing check, **Fix review** for a PR with changes requested, and **Fix conflicts** for a PR with conflicts or a branch behind its base. |
 
 Tap an issue to read it. Tap a PR to see each check, with a link to its log.
 

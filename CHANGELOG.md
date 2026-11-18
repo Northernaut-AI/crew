@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Changed
+- Board, Pull requests: a PR card shows who the PR is assigned to, as chips: **Assigned to you** for your `gh` login, and **Assigned to** with the other logins. The board reads `assignees` with `gh pr list`. Service worker cache `crew-panel-v56`.
 - `.gitignore`: ignore `.DS_Store` (macOS Finder files). They showed up as untracked in `git status`.
 - Model picker (ADR 0037): it picks the best entry of your lists, not the cheapest one that is enough. Cost only breaks a tie between two entries that will do the work equally well. It also picks again: for the worker and the reviewer after the plan (it reads the plan too), and before each round that comes back from the tests or the review (it reads what came back and the worker entries tried, and moves the worker up unless it was a small slip). That includes the round after the last review round, when you approve it or the `reviewRounds` stop row is off. A later pick uses only the job's first lists. Its default model is now `anthropic/claude-opus-5-5:medium` (was `anthropic/claude-haiku-5-5:low`). A picked role still falls back to its own model, never to an earlier pick. `crew bench --picker` still asks only the first pick.
 - Settings, Models, Let the AI pick models: a row for the picker's own model and reasoning (`models.picker`), with a fallback. It folds away with the switch off. Its hint suggests the default, `anthropic/claude-opus-5-5:medium`, and `anthropic/claude-sonnet-5-5:low` as the cheaper choice. Before, only `settings.json` could set it.

@@ -828,6 +828,13 @@ describe("panel board columns", () => {
 		assert.match(ui("board.js"), /j\.assignedToMe \?[^\n]*Assigned to you/);
 	});
 
+	test("a PR card shows who it is assigned to, as chips: you, then the others", () => {
+		const code = ui("board.js");
+		assert.match(code, /function prCard\(p, me\)[^]*?\$\{assigneeChips\(p\.assignees, me\)\}/);
+		assert.match(code, /const assigneeChips = [^\n]*Assigned to you[^\n]*Assigned to \$\{esc\(others\.join\(", "\)\)\}/);
+		assert.match(code, /cols\.prs\.map\(\(p\) => prCard\(p, gh\.viewer\)\)/);
+	});
+
 	test("the CI chip says it in words", () => {
 		assert.deepEqual(ciChip({ state: "passing", checks: [] }), { text: "Checks pass", tone: "good" });
 		assert.deepEqual(ciChip({ state: "failing", checks: [{ state: "failed" }, { state: "passed" }] }), { text: "1 failing", tone: "bad" });
@@ -1359,7 +1366,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v55/);
+		assert.match(sw, /crew-panel-v56/);
 		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
 		assert.match(sw, /"\/claude-skills-edit\.js"/);
 	});

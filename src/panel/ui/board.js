@@ -16,6 +16,9 @@ const cardTitle = (attr, n, title) => `<button class="link bcard-title" ${attr}=
 /** Logins that are not the viewer. Case does not matter. */
 const othersThan = (assignees, me) => assignees.filter((a) => a.toLowerCase() !== (me ?? "").toLowerCase());
 
+/** A PR has no Assigned to me column, so its card names you too. */
+const assigneeChips = (assignees, me) => { const others = othersThan(assignees, me); return `${others.length < assignees.length ? `<span class="chip good">Assigned to you</span>` : ""}${others.length ? `<span class="chip">Assigned to ${esc(others.join(", "))}</span>` : ""}`; };
+
 function issueCard(i, me, lists) {
 	const listed = listIssueChip(lists, i.number);
 	const others = othersThan(i.assignees, me);
@@ -33,10 +36,10 @@ const boardJobCard = (j) => `<a class="card bcard tone-${statusChip(j.status).to
 	<div class="title">${esc(taskParts(j.task).title)}</div>
 	<div class="meta">${jobIssue(j) ? `#${jobIssue(j)} · ` : ""}<span class="num">$${j.costTotal.toFixed(2)} of $${j.costCap}</span> · round ${j.round}</div>${parkedLine(j) ? `<div class="meta mono">${esc(parkedLine(j))}</div>` : ""}</a>`;
 
-function prCard(p) {
+function prCard(p, me) {
 	const c = ciChip(p.ci);
 	return `<article class="card plain bcard tone-${esc(c.tone)}">${cardTitle("data-pr", p.number, p.title)}
-		<div class="row"><span class="chip ${c.tone}">${esc(c.text)}</span>${p.draft ? `<span class="chip attention">Draft</span>` : ""}${p.fork ? `<span class="chip attention">Fork</span>` : ""}${p.job ? `<a class="chip active" href="${esc(routeFor({ tab: "jobs", jobId: p.job.id }))}">Crew</a>` : ""}${p.review === "APPROVED" ? `<span class="chip good">Approved</span>` : p.review === "CHANGES_REQUESTED" ? `<span class="chip bad">Changes asked</span>` : ""}</div>
+		<div class="row"><span class="chip ${c.tone}">${esc(c.text)}</span>${p.draft ? `<span class="chip attention">Draft</span>` : ""}${p.fork ? `<span class="chip attention">Fork</span>` : ""}${p.job ? `<a class="chip active" href="${esc(routeFor({ tab: "jobs", jobId: p.job.id }))}">Crew</a>` : ""}${p.review === "APPROVED" ? `<span class="chip good">Approved</span>` : p.review === "CHANGES_REQUESTED" ? `<span class="chip bad">Changes asked</span>` : ""}${assigneeChips(p.assignees, me)}</div>
 		<div class="meta">${esc(p.author)} · ${esc(p.head)} into ${esc(p.base)}</div>
 		${p.blockers.length ? `<div class="meta">${esc(p.blockers.join("; "))}</div>` : ""}
 		<div class="bcard-do">${p.draft ? `<button class="btn small" data-pr-ready="${p.number}">Mark ready</button>` : ""}${fixButtons(p)}<button class="btn small ${p.blockers.length ? "" : "primary"}" data-accept="${p.number}" ${p.blockers.length ? "disabled" : ""}>Accept</button></div></article>`;
@@ -189,7 +192,7 @@ async function boardScreen() {
 			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer, b.lists)), "No open issues to start.", issuesCutNote(gh.issuesNotShown))}
 			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer, b.lists)), "No open issues are assigned to you.", issuesCutNote(gh.issuesNotShown))}
 			${boardColumn("progress", "In progress", cols.progress.map(boardJobCard), "No job is running here.")}
-			${boardColumn("prs", "Pull requests", cols.prs.map(prCard), "No open pull requests.")}</div>`;
+			${boardColumn("prs", "Pull requests", cols.prs.map((p) => prCard(p, gh.viewer)), "No open pull requests.")}</div>`;
 	const onGithub = state.boardData !== null;
 	const cut = onGithub ? gh.slug.lastIndexOf("/") : -1;
 	const label = onGithub ? gh.slug : folderName(repo);
