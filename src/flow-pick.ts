@@ -1,7 +1,7 @@
 import type { CrewConfig } from "./config.ts";
 import { lastOutput, testsFail } from "./flow-steps.ts";
 import { withoutFindings } from "./issues.ts";
-import { laterPick, parsePicks, routableChoices } from "./model-picks.ts";
+import { laterPick, parsePicks, pastResults, routableChoices } from "./model-picks.ts";
 import { type PickFacts, pickerPrompt, reviewVerdict } from "./prompts.ts";
 import type { Job, Role, Step } from "./types.ts";
 
@@ -29,17 +29,25 @@ function factsFor(job: Job, after: "plan" | "review"): PickFacts {
  * first such step, from the task, for every list left (`routableChoices`). A later pick, before a new worker step only (`laterPick`):
  * once the plan exists, then each round that came back from the tests or the review, from the first pick's lists. With none due it
  * runs nothing. Each pick is saved on the job before the next step, so a resume never asks again. A failed step or an unusable answer
- * never stops the job: `problem` says why, the roles keep the models they had, and each step's `modelWhy` says so. True when a picker step ran.
+ * never stops the job: `problem` says why, the roles keep the models they had, and each step's `modelWhy` says so. Every pick also gets
+ * each entry's past results in this folder (#374), from the job files `pastJobs` reads: job files it cannot read make that line say so,
+ * and the pick goes on. True when a picker step ran.
  */
-export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep: (prompt: string, pick?: Step["pick"]) => Promise<Step>, save: () => void): Promise<boolean> {
+export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep: (prompt: string, pick?: Step["pick"]) => Promise<Step>, save: () => void, pastJobs: () => Job[]): Promise<boolean> {
 	const first = routableChoices(cfg, job);
 	const later = Object.keys(first).length || role !== "worker" ? undefined : laterPick(job, cameBack(job));
 	const choices = later?.choices ?? first;
 	const asked = Object.keys(choices) as Role[];
 	if (!asked.length) return false;
+	let past: string[];
+	try {
+		past = pastResults(pastJobs(), job, choices);
+	} catch (e) {
+		past = [`past results unknown: crew could not read its job files (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`];
+	}
 	let answer: Omit<Picks, "asked">;
 	try {
-		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, later ? factsFor(job, later.after) : {}), later?.after);
+		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after) : {}), past }), later?.after);
 		answer = step.status === "done" ? parsePicks(step.output ?? "", choices) : { models: {}, why: {}, problem: `the picker step ended ${step.status}` };
 	} catch (e) {
 		answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };

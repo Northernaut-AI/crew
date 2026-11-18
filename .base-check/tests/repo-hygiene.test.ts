@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ciAllowedCommands, resolveTestCommand } from "../src/ci-pack.ts";
+import { DEFAULTS } from "../src/config.ts";
+
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+
+describe("repo hygiene", () => {
+	test("README model table matches DEFAULTS", () => {
+		const readme = read("README.md");
+		for (const role of ["planner", "worker", "reviewer"] as const) {
+			assert.ok(readme.includes(DEFAULTS.models[role]), `README misses ${role} model ${DEFAULTS.models[role]}`);
+		}
+	});
+
+	test("README has no stale defaults or personal paths", () => {
+		const readme = read("README.md");
+		assert.doesNotMatch(readme, /Copilot/);
+		assert.doesNotMatch(readme, /C:[\\/]Users|\/c\/Users/i);
+	});
+
+	test("README states the Pi version CI tests", () => {
+		const ci = read(".github/workflows/ci.yml").match(/pi-coding-agent@(\d+\.\d+\.\d+)/)?.[1];
+		assert.ok(ci, "CI installs an exact pi-coding-agent version");
+		assert.ok(read("README.md").includes(`Pi ${ci}`), `README says Pi ${ci}`);
+		assert.equal(read(".github/workflows/release.yml").match(/pi-coding-agent@(\d+\.\d+\.\d+)/)?.[1], ci, "Release tests the same Pi as CI");
+	});
+
+	test("every CODEOWNERS rule names @furkanemirsefa", () => {
+		const rules = read(".github/CODEOWNERS").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+		assert.ok(rules.some((l) => l.startsWith("*")), "a rule for every file");
+		for (const rule of rules) assert.ok(rule.split(/\s+/).slice(1).includes("@furkanemirsefa"), `got: ${rule}`);
+	});
+
+	test("crew's own Tier 2 list lives in the settings, not in a risk-map.yml (ADR 0032)", () => {
+		assert.equal(existsSync(new URL("../risk-map.yml", import.meta.url)), false, "a risk-map.yml here would override the settings' Tier 2 paths for crew's own jobs");
+		for (const doc of ["CONTRIBUTING.md", "AGENTS.md"]) assert.match(read(doc), /^- Tier 2\b.*ADR 0032/m, `${doc} says Tier 2 is in the settings`);
+	});
+
+	test("crew's own product-pack.yml gives its jobs npm test and npm run typecheck (#175)", () => {
+		const root = fileURLToPath(new URL("..", import.meta.url));
+		assert.deepEqual(ciAllowedCommands(root, resolveTestCommand(root)), ["npm test", "npm run typecheck"]);
+	});
+
+	test("CI runs the panel's browser check as its own job, and there a missing Playwright fails it (#228)", () => {
+		assert.equal(JSON.parse(read("package.json")).scripts["test:ui"], "node scripts/ui-check.mjs");
+		const ui = read(".github/workflows/ci.yml").split(/^  ui:$/m)[1] ?? "";
+		assert.match(ui, /^\s+- run: npm run test:ui$/m);
+		assert.match(ui, /^\s+CREW_UI_REQUIRED: "1"$/m);
+		assert.match(read("scripts/ui-check.mjs"), /CREW_UI_REQUIRED === "1"/);
+	});
+
+	test("no source file over 400 lines", () => {
+		const big = (readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[])
+			.filter((f) => f.endsWith(".ts") || /^panel[\\/]ui[\\/].*\.js$/.test(f))
+			.map((f) => [f, read(`src/${f}`).split("\n").length - 1] as const)
+			.filter(([, n]) => n > 400);
+		assert.deepEqual(big, []);
+	});
+
+	test("no test makes its own temp folder: tempDir in tests/helpers/temp.ts removes it (#234)", () => {
+		const own = (readdirSync(new URL("../tests", import.meta.url), { recursive: true }) as string[])
+			.map((f) => f.replaceAll("\\", "/"))
+			.filter((f) => f.endsWith(".ts") && f !== "helpers/temp.ts" && f !== "repo-hygiene.test.ts" && /\bmkdtemp(Sync)?\b/.test(read(`tests/${f}`)));
+		assert.deepEqual(own, []);
+	});
+});

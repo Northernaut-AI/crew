@@ -414,6 +414,19 @@ describe("crew bench (#178, ADR 0025)", () => {
 			s.clean();
 		});
 
+		test("--picker: the picker reads this folder's past results from before the replayed job only (#374)", async () => {
+			const s = setUp({ picker: [picks({ worker: { model: B, why: "w" } })], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
+			s.job.steps[1].model = A;
+			s.store.save(s.job);
+			s.store.save({ ...s.job, id: "j202610010000aa11", createdAt: "2026-10-01T00:00:00Z" });
+			s.store.save({ ...s.job, id: "j202611100000aa22", createdAt: "2026-11-10T00:00:00Z" });
+			await s.bench.run([s.job], 5, { picker: true });
+			const prompt = s.engine.calls[0].prompt;
+			assert.ok(prompt.includes(`- worker ${A}: 1 job, 0 approved by their first review, 0 review rounds, $1.00 per job`), prompt);
+			assert.ok(prompt.includes(`- worker ${B}: no past jobs`));
+			s.clean();
+		});
+
 		test("an unusable answer keeps the role models and says why; the job still replays", async () => {
 			const s = setUp({ picker: ["no block"], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, {}, lists({ worker: [A, B] }));
 			const run = await s.bench.run([s.job], 5, { picker: true });

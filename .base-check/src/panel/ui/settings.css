@@ -1,0 +1,149 @@
+/* Settings: the list of sections and their pages (#view[data-sec], set by settingsScreen), the scope rows, the files that need a person (Risk map, #149), your earlier answers and the models table. Loaded after app.css. */
+.scope-row { margin-top: 0; }
+/* A rule a person must not miss: in the page's flow, next to what it is about, not in a collapsed list. */
+.note { margin: 0.5rem 0 0; padding: 0.6rem 0.8rem; border-left: 3px solid var(--line); border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 0.875rem; overflow-wrap: anywhere; }
+.note.warn { border-left-color: var(--attn); }
+.options { margin: 0; padding: 0 0 0.8rem; font-size: 0.875rem; }
+.options dt { margin-top: 0.6rem; font-weight: 600; }
+.options dd { margin: 0.1rem 0 0; }
+.options dd .muted { display: block; }
+/* ---- Tier 2 files, on Approvals and merge (#149, ADR 0034) ---- */
+.tier2-skip:not(:has(#s-skip-tier2:checked)) .tier2-except { display: none; } /* the exceptions only mean something with Skip Tier 2 rules on */
+.note ul { margin: 0.3rem 0; padding-left: 1.25rem; }
+.note p { margin: 0.3rem 0 0; }
+.choice { display: flex; flex-wrap: wrap; gap: 0 1.25rem; border: 0; padding: 0; margin: 0.75rem 0 0; min-width: 0; }
+.choice + .scope-row[hidden] { display: none; }
+.choice legend { padding: 0; font-size: 0.85rem; color: var(--muted); }
+.choice .radio { display: flex; align-items: center; gap: 0.5rem; min-height: var(--tap); margin: 0; font-size: 1rem; color: var(--text); cursor: pointer; }
+.choice input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+.risk-list { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.risk-list li { padding: 0.25rem 0; overflow-wrap: anywhere; }
+.answers li, .summary li, .precedent { overflow-wrap: anywhere; } /* refs, commands and job ids are long words (#208) */
+.precedent { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.4rem 0; }
+.precedent .grow { min-width: 0; }
+.precedent .btn { flex: none; }
+.precedent p { margin: 0.2rem 0 0; }
+.precedents { list-style: none; padding: 0; margin: 0; }
+.flag:has(#gs-once:checked) #gs-help { display: none; } /* the "from now on" help only with that choice */
+.risk-list .muted { margin-left: 0.25rem; }
+pre.plain-rest { white-space: pre-wrap; overflow-wrap: anywhere; }
+.risk-list li.removed code { text-decoration: line-through; color: var(--muted); }
+.risk-list .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: var(--tap); }
+.risk-list .check-row input { flex: none; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+.risk-list .check-row label { margin: 0; cursor: pointer; }
+.risk-list .check-row input:disabled + label { cursor: default; }
+.legend { padding: 0; }
+.legend dd { color: var(--muted); }
+.more { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
+.more > summary { display: list-item; min-height: var(--tap); padding: 0.6rem 0; cursor: pointer; }
+.more ul { margin: 0 0 0.5rem; padding-left: 1.25rem; }
+.more li + li { margin-top: 0.25rem; }
+.model-head { display: none; }
+/* On a phone the model has the whole width: a cut-off name hides the part that tells two models apart. */
+.model-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "name name" "model model" "level suggest"; gap: 0 0.5rem; padding: 0.85rem 0; }
+.model-head + .model-row { border-top: 0; }
+.model-row + .model-row { border-top: 1px solid var(--line); }
+.role-name { grid-area: name; }
+.role-name b { display: block; font-weight: 600; }
+.role-name b::first-letter { text-transform: uppercase; }
+.role-name p { font-size: 0.875rem; color: var(--muted); margin: 0.1rem 0 0; }
+.role-model { grid-area: model; min-width: 0; }
+.role-level { grid-area: level; min-width: 0; }
+/* The fallback folds out under its model; a suggestion's Use fills it while folded. */
+.role-fb { grid-area: fb; min-width: 0; margin-top: 0.25rem; font-size: 0.875rem; color: var(--muted); }
+.role-fb > summary { display: list-item; min-height: var(--tap); padding: 0.6rem 0; cursor: pointer; }
+.role-fb-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 0.5rem; color: var(--text); }
+.role-fb-fields > :first-child { grid-column: 1 / -1; }
+.model-row.has-fb { grid-template-areas: "name name" "model model" "level suggest" "fb fb"; }
+/* On a phone the suggestion sits beside the reasoning menu: the row stays short (Settings, Models: at most 3 screens). */
+@media (max-width: 639px) { .role-suggest { align-self: end; } }
+.role-suggest { grid-area: suggest; margin-top: 0.4rem; font-size: 0.85rem; color: var(--muted); overflow-wrap: break-word; }
+.role-suggest p { margin: 0; }
+.role-suggest button.link { min-height: var(--tap); padding: 0 0.5rem; font-size: inherit; }
+.col-label { font-size: 0.8rem; margin: 0.5rem 0 0.2rem; overflow-wrap: anywhere; }
+@media (min-width: 640px) {
+	.model-head, .model-row { grid-template-columns: 13rem minmax(0, 1fr) 6.5rem; }
+	.model-head { display: grid; gap: 0 0.75rem; padding: 0.6rem 0 0; color: var(--muted); font-size: 0.8rem; }
+	.model-row { grid-template-areas: "name model level" "name suggest suggest"; gap: 0 0.75rem; align-items: start; }
+	.model-row.has-fb { grid-template-areas: "name model level" "name fb fb" "name suggest suggest"; }
+	.role-fb-fields { grid-template-columns: minmax(0, 1fr) 6.5rem; gap: 0 0.75rem; }
+	.role-fb-fields > :first-child { grid-column: auto; }
+	.col-label { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* ---- Let the AI pick models: off folds the lists away (they stay saved); one card a role, its model menus, Add model. ---- */
+.picker:not(:has(#s-picker:checked)) .pick-lists { display: none; }
+.pick-help { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--muted); }
+.pick-roles { display: grid; gap: 0.75rem; margin-top: 0.6rem; }
+.pick-role { padding: 0.85rem 1rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); }
+.pick-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.pick-head b { font-weight: 600; }
+.pick-count { padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+.pick-does { margin: 0.15rem 0 0; font-size: 0.875rem; color: var(--muted); }
+.pick-rows { display: grid; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.pick-rows:empty { display: none; }
+/* Scoped to the Settings list: the Board's .pick-row (app.css) is a plain flex row. On a phone the model menu has the whole width: a cut-off name hides the part that tells two models apart. */
+.pick-rows > .pick-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--tap); grid-template-areas: "model remove" "levels levels"; gap: 0.4rem 0.5rem; align-items: center; }
+.pick-rows > .pick-row > :first-child { grid-area: model; min-width: 0; }
+.pick-levels { grid-area: levels; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.pick-level { display: inline-flex; align-items: center; gap: 0.35rem; min-height: var(--tap); padding: 0 0.25rem; font-size: 0.9rem; cursor: pointer; }
+.pick-level input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+.pick-note { margin: 0.5rem 0 0; font-size: 0.85rem; color: var(--bad); }
+.pick-note:empty { display: none; }
+.pick-rows > .pick-row + .pick-row { padding-top: 0.5rem; border-top: 1px solid var(--line); }
+.pick-remove { grid-area: remove; display: inline-flex; align-items: center; justify-content: center; width: var(--tap); height: var(--tap); padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.pick-add { display: flex; align-items: center; justify-content: center; gap: 0.45rem; width: 100%; min-height: var(--tap); margin-top: 0.75rem; padding: 0 1rem; border: 1.5px dashed var(--line-strong); border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.pick-add svg, .pick-remove svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.pick-add svg { padding: 0.15rem; border-radius: 999px; background: var(--accent); color: var(--bg); stroke-width: 2.5; }
+.pick-add:active:not([disabled]) { background: var(--surface-2); }
+.pick-add[disabled], .pick-remove[disabled] { opacity: 0.5; cursor: not-allowed; }
+.pick-add[disabled] svg { background: var(--muted); }
+@media (hover: hover) {
+	.pick-add:not([disabled]):hover { border-style: solid; border-color: var(--active); color: var(--active); background: color-mix(in srgb, var(--active) 6%, transparent); }
+	.pick-add:not([disabled]):hover svg { background: var(--active); }
+	.pick-remove:not([disabled]):hover { border-color: var(--line); background: var(--surface-2); color: var(--bad); }
+}
+@media (prefers-reduced-motion: no-preference) { .pick-add, .pick-add svg, .pick-remove { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease; } }
+/* ---- Sections: the whole form is on the page; a section shows only its parts. ---- */
+.settings [data-part] { display: none; }
+#view[data-sec="home"] [data-part~="home"], #view[data-sec="approvals"] [data-part~="approvals"], #view[data-sec="answers"] [data-part~="answers"],
+#view[data-sec="issues"] [data-part~="issues"], #view[data-sec="models"] [data-part~="models"], #view[data-sec="spend"] [data-part~="spend"],
+#view[data-sec="rules"] [data-part~="rules"], #view[data-sec="house-rules"] [data-part~="house-rules"], #view[data-sec="skills"] [data-part~="skills"], #view[data-sec="earlier"] [data-part~="earlier"] { display: block; }
+/* ---- Skills and plugins (#346): a list of rows, each with its text and one button; the search box is a plain field. ---- */
+.sk-list { list-style: none; margin: 0.5rem 0 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.sk-row { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.7rem 0.75rem 0.7rem 1rem; }
+.sk-row + .sk-row { border-top: 1px solid var(--line); }
+.sk-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sk-name { font-weight: 600; }
+.sk-row .btn { flex: none; min-height: var(--tap); }
+.sk-why, .sk-desc, .sk-count { margin: 0.25rem 0 0; font-size: 0.875rem; }
+.sk-count { margin: 0.5rem 0 0; }
+.sk-skipped { margin: 0.5rem 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+[data-sk-search] { margin-top: 0.75rem; }
+.sk-filters { display: flex; border: 0; border-radius: 0; overflow: visible; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.75rem; }
+.sk-filters .seg-btn { min-height: var(--tap); border: 1px solid var(--line); border-radius: 999px; }
+.sk-n { margin-left: 0.25rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.rules-parts { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+.rules-part { margin: 0.6rem 0; overflow-wrap: anywhere; }
+.rules-part pre { max-height: 14rem; }
+.settings h3 { margin: 1.25rem 0 0; font-size: 1rem; }
+.settings [data-part] > .group:first-child, .settings [data-part] > h3:first-child { margin-top: 1rem; }
+.set-list { list-style: none; margin: 1rem 0 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.set-list li + li { border-top: 1px solid var(--line); }
+.set-row { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 3.5rem; padding: 0.6rem 0.75rem 0.6rem 1rem; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.set-row:active { background: var(--surface-2); }
+.set-row:focus-visible { outline-offset: -3px; }
+.set-row .grow { flex: 1; min-width: 0; }
+.set-row b { font-weight: 600; }
+.set-row .chip { margin-left: 0.4rem; vertical-align: 0.1em; }
+.set-row .meta { display: block; margin-top: 0.1rem; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.chev { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.back-link { display: inline-flex; align-items: center; min-height: var(--tap); margin-left: -0.5rem; padding: 0 0.5rem; border-radius: 10px; color: var(--active); text-decoration: none; }
+.back-link:active { background: var(--surface-2); }
+.back-link + h2 { margin-top: 0.25rem; }
+@media (hover: hover) { .set-row:hover { background: var(--surface-2); } .back-link:hover { text-decoration: underline; } }
+/* A Learn more on its own line is a 44 px target (WCAG 2.5.8 exempts only links inside a sentence). */
+.learn-row a { display: inline-flex; align-items: center; min-height: var(--tap); }
+.save-row { align-items: center; gap: 0.25rem 1rem; margin-top: 1rem; }
+.save-row .btn.primary { margin-top: 0; }
+#s-also { margin: 0; }
+#s-also a { display: inline-flex; align-items: center; min-height: var(--tap); }

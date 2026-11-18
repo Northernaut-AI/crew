@@ -45,7 +45,7 @@ export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewC
 	const existing = job.steps.find((s) => s.role === role && s.round === job.round && s.pick === pick);
 	if (existing?.status === "done") return existing;
 	if (!existing && PICK_ROLES.includes(role)) {
-		const picked = await pickModels(job, cfg, role, (p, again) => roleStep(d, job, "picker", cfg, p, again), () => d.store.save(job)); // first, after the plan, after a round came back (ADR 0037)
+		const picked = await pickModels(job, cfg, role, (p, again) => roleStep(d, job, "picker", cfg, p, again), () => d.store.save(job), () => d.store.list()); // first, after the plan, after a round came back (ADR 0037)
 		if (picked && cancelRequested(d.store.dir, job.id)) throw new Error("the job was stopped while the model picker ran"); // the loop's catch returns the job
 	}
 	cfg = applyPicks(cfg, job);
