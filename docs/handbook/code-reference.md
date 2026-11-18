@@ -1827,7 +1827,7 @@ Moved from `src/panel/data.ts` for its file limit (#268).
 
 | Name | Purpose |
 | --- | --- |
-| `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. A PR carries `hold` (the `crew:hold` label is on it), which the job thread's Merge shows as a reason. |
+| `readBoard`, `BoardData`, `BoardCardIssue`, `BoardCardPr` | A repo's open issues and PRs for a page view. Reads only the origin URL from the repo, and runs `gh` from another folder. A PR carries `hold` (the `crew:hold` label is on it), which the job thread's Merge shows as a reason. It also carries `assignees`, the logins the card shows as chips. |
 
 ## src/panel/claude-skills-api.ts
 
