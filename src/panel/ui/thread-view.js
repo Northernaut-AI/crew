@@ -1,7 +1,7 @@
 // The thread of one job (Job threads, ui-review S3 and S4) at #job/<id>: a sticky header, a one-line pin to the open decision, the messages
 // (threadMessages), a note field sent only with a button answer, and the details drawer. Every job and model text goes through esc.
 import { approvalsText, parkedWhy } from "/asks.js";
-import { canChangeCap } from "/budget.js";
+import { canChangeCap, capLabel } from "/budget.js";
 import { canChangePickMode, pickerOut, pickModeFact } from "/pick-mode.js";
 import { stageBar } from "/inbox.js";
 import { answersHtml } from "/layers.js";
@@ -18,6 +18,7 @@ import { cardButtons, sandboxText, threadMessages } from "/thread.js";
 export const STEP_TONE = { done: "good", failed: "bad", running: "active" };
 /** A number from a job file, which a step can write: never markup on the page (#36). */
 const num = (v) => esc(String(Number(v)));
+const capOf = (v) => esc(capLabel(v === "unlimited" ? v : Number(v))); // #396: "$5" or "unlimited", never NaN
 const money = (v, digits) => esc(Number(v).toFixed(digits));
 const icon = (d, tone = "") => `<svg class="ico ${tone}" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const ICON = { back: "M15 5l-7 7 7 7", done: "M5 12l5 5 9-10", failed: "M6 6l12 12M18 6L6 18", answered: "M4 12a8 8 0 1 0 3-6.2M4 4v4h4", info: "M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", close: "M6 6l12 12M18 6L6 18" };
@@ -164,7 +165,7 @@ function drawer(j) {
 	return `<aside class="drawer" id="details-${esc(j.id)}" aria-labelledby="details-title" data-results ${state.detailsOpen ? "" : "hidden"}>
 		<div class="drawer-head"><h2 id="details-title" tabindex="-1">Details</h2><button type="button" class="icon-btn" data-details aria-expanded="true" aria-label="Close details">${icon(ICON.close)}</button></div>
 		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${approvalsText(j) ? `<dt>Approvals</dt><dd>${esc(approvalsText(j))}</dd>` : ""}${sandboxText(j) ? `<dt>Sandbox</dt><dd>${esc(sandboxText(j))}</dd>` : ""}${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${pickModeFact(j)}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
-		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
+		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of ${capOf(j.costCap)}</span></div>${j.costCap === "unlimited" ? "" : `<div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div>`}</div>
 		${notes}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
 		<div class="row drawer-acts" role="group" aria-label="Actions">${allActions(j)}</div>
 		<div class="cmd"><code>${esc(command)}</code><button class="btn" data-copy="${esc(command)}" aria-label="Copy the CLI command">Copy</button></div>
@@ -190,7 +191,7 @@ export async function threadScreen(id) {
 	return `<div class="thread-wrap"><article class="thread" aria-labelledby="job-title" ${state.detailsOpen ? "inert" : ""}><div class="thread-main" data-results>
 		<header class="thread-head">
 			<div class="th-row"><a class="icon-btn th-back" href="#jobs" aria-label="Back to threads">${icon(ICON.back)}</a>
-			<div class="th-text"><h2 id="job-title" class="job-title" tabindex="-1">${esc(taskParts(j.task).title)}</h2><p class="th-meta"><span class="num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span> · ${esc(folderName(jobFolder(j)))} · <span class="mono">${esc(j.branch)}</span></p></div>
+			<div class="th-text"><h2 id="job-title" class="job-title" tabindex="-1">${esc(taskParts(j.task).title)}</h2><p class="th-meta"><span class="num">$${money(j.costTotal, 2)} of ${capOf(j.costCap)}</span> · ${esc(folderName(jobFolder(j)))} · <span class="mono">${esc(j.branch)}</span></p></div>
 			<button type="button" class="icon-btn th-details" data-details aria-expanded="${!!state.detailsOpen}" aria-controls="details-${esc(j.id)}" aria-label="Job details">${icon(ICON.info)}</button></div>
 			${j.profile === "crew-plain" || skipChip(j) || stuckChip(j) || listJobChip(j) ? `<div class="row th-chips">${j.profile === "crew-plain" ? `<span class="chip bad">no gate</span>` : ""}${listJobChip(j)}${skipChip(j)}${stuckChip(j)}</div>` : ""}
 			${stageBar(j)}

@@ -1,11 +1,10 @@
-import { JOB_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
+import { checkCostCapValue, JOB_ROLES, validModelName } from "../config.ts";
 import { checkPickMode } from "../pick-mode.ts";
 
-/** `--cost-cap` for a run or a resume, or nothing; a number a typo cannot turn into no cap. */
+/** `--cost-cap` for a run or a resume, or nothing; a number in range or the exact word "unlimited" (#396), so a typo cannot turn into no cap. */
 export function costCapArgs(v: unknown): string[] {
 	if (v === undefined) return [];
-	if (typeof v !== "number" || !(v > 0 && v <= MAX_COST_CAP_USD)) throw new Error(`costCap must be a number above 0 and at most ${MAX_COST_CAP_USD}`);
-	return ["--cost-cap", String(v)];
+	return ["--cost-cap", String(checkCostCapValue(v, "costCap"))];
 }
 
 /** `--pick-mode` for a new local job, a resume, a board pass or a new list run (#381); never a CI job, where the picker never runs. */

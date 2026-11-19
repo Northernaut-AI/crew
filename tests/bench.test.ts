@@ -509,6 +509,7 @@ describe("crew bench (#178, ADR 0025)", () => {
 		await assert.rejects(benchMain(["--last", "0"], s.store, quiet, make), /--last must be/);
 		await assert.rejects(benchMain(["--jobs", "a", "--last", "2"], s.store, quiet, make), /choose one/);
 		await assert.rejects(benchMain(["--go"], s.store, quiet, make), /unknown argument --go/);
+		await assert.rejects(benchMain(["--cost-cap", "unlimited", "--yes"], s.store, quiet, make), /crew bench needs a number cap: --cost-cap <usd>/, "#396: a run cap, not a job cap");
 		assert.match(refusedInStep("bench", [], { CREW_ROLE: "worker" }) ?? "", /crew bench is for a person/);
 		assert.ok(!existsSync(join(s.home, "bench")), "no run was saved");
 	});

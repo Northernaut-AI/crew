@@ -1,6 +1,16 @@
 // Pure helpers for money on the page: crew's spending cap for all jobs (#112), and a job's own cap while it runs or waits (#113). No DOM access here.
 import { esc, MAX_COST_CAP_USD } from "./render.js";
 
+/** A job cost cap for people to read: "$5" or "unlimited" (#396). Same as capText in src/config.ts; a test keeps them equal. */
+export const capLabel = (cap) => (cap === "unlimited" ? "unlimited" : `$${cap}`);
+
+/** The box next to the cost cap field `field` (#396, ADR 0041). Checked, it turns the field off (the change listener in composer.js). */
+export const unlimitedBox = (field, checked) => `<div class="flag"><div class="row"><input type="checkbox" id="${field}-unlimited" data-cap-unlimited="${field}" aria-describedby="${field}-unlimited-help"${checked ? " checked" : ""}><label for="${field}-unlimited">No job cap (unlimited)</label></div>
+	<p id="${field}-unlimited-help" class="muted">Needs a cap for all jobs together (Settings).</p></div>`;
+
+/** What a job's cost cap field sends: "unlimited" when its box is checked, else the number typed, else undefined (blank: no change, or crew's default). */
+export const capFieldValue = (text, unlimited) => (unlimited ? "unlimited" : String(text ?? "").trim() ? Number(text) : undefined);
+
 /** Same limit as MAX_SPEND_CAP_USD in config.ts, which the browser cannot import; a test keeps them equal. */
 export const MAX_SPEND_CAP_USD = 5000;
 
@@ -28,8 +38,9 @@ export function spendShort(spend) {
 export function spendSection(settings, spend) {
 	return `<div class="group">
 			<div class="setting col"><label for="s-job-cap">Default cost cap of one job</label>
-				<input id="s-job-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" placeholder="5" value="${esc(settings.jobCostCapUsd ?? "")}" aria-describedby="s-job-cap-help">
-				<p id="s-job-cap-help">The cap of a new job that has no cap of its own. A job that reaches it stops and asks you. In dollars, at most ${MAX_COST_CAP_USD}. Blank: $5. A job's own cap or a folder's <code>.crew.json</code> beats it.</p></div>
+				<input id="s-job-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" placeholder="5" value="${typeof settings.jobCostCapUsd === "number" ? settings.jobCostCapUsd : ""}" aria-describedby="s-job-cap-help"${settings.jobCostCapUsd === "unlimited" ? " disabled" : ""}>
+				<p id="s-job-cap-help">The cap of a new job that has no cap of its own. A job that reaches it stops and asks you. In dollars, at most ${MAX_COST_CAP_USD}. Blank: $5. A job's own cap or a folder's <code>.crew.json</code> beats it.</p>
+				${unlimitedBox("s-job-cap", settings.jobCostCapUsd === "unlimited")}</div>
 			<div class="setting col"><label for="s-spend-cap">Cap for all jobs together, in dollars</label>
 				<input id="s-spend-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_SPEND_CAP_USD}" step="any" placeholder="No cap" value="${esc(settings.spendCapUsd ?? "")}" aria-describedby="s-spend-help s-spend-now">
 				<p id="s-spend-help">At the cap nothing new starts; running jobs stop at their next check. Blank: no cap for all jobs together. Each job keeps its own cap.</p></div>
@@ -52,8 +63,9 @@ export function spendUpdate(text, badInput, window) {
 	return { update: { spendCapUsd: usd, spendWindow: window } };
 }
 
-/** What the Save button sends for the default cap of a job: `{ update }`, or `{ error }` to show. Blank removes it: the built-in $5 again. */
-export function jobCapUpdate(text, badInput) {
+/** What the Save button sends for the default cap of a job: `{ update }`, or `{ error }` to show. Blank removes it: the built-in $5 again. `unlimited`: the box (#396). */
+export function jobCapUpdate(text, badInput, unlimited = false) {
+	if (unlimited) return { update: { jobCostCapUsd: "unlimited" } };
 	if (badInput) return { error: "Type the default cost cap of a job as a number of dollars, or leave it blank for $5." };
 	const t = String(text ?? "").trim();
 	if (!t) return { update: { jobCostCapUsd: null } };
@@ -72,7 +84,7 @@ export const canChangeCap = (job) => !job.ci && job.status !== "pushing" && (job
 /** The Change cost cap sheet. An over-budget job has its own sheet: Resume with a higher cap. */
 export const capCopy = (job) => ({
 	title: "Change the cost cap?",
-	body: `It has spent $${Number(job.costTotal).toFixed(2)} of its $${job.costCap} cap. A running job takes the new cap at its next check, with no restart. Below what it spent, it stops as over budget at that check. Crew's spending cap for all jobs still applies.`,
+	body: `It has spent $${Number(job.costTotal).toFixed(2)}${job.costCap === "unlimited" ? ", with no job cap (unlimited)" : ` of its ${capLabel(job.costCap)} cap`}. A running job takes the new cap at its next check, with no restart. Below what it spent, it stops as over budget at that check. Crew's spending cap for all jobs still applies.`,
 	confirm: "Set cap",
 	danger: false,
 });

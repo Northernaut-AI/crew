@@ -25,6 +25,8 @@ test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
 	assert.throws(() => runArgs(["--repo", "/r"], "/cwd"), /usage/);
 	assert.throws(() => runArgs(["x", "--cost-cap", "lots"], "/cwd"), /--cost-cap/);
 	assert.throws(() => runArgs(["x", "--cost-cap"], "/cwd"), /--cost-cap/);
+	assert.equal(runArgs(["x", "--cost-cap", "unlimited"], "/cwd").costCap, "unlimited", "#396");
+	assert.throws(() => runArgs(["x", "--cost-cap", "51"], "/cwd"), /at most 50, or "unlimited", got 51/);
 	assert.throws(() => runArgs(["x", "--confirm-pr"], "/cwd"), /--ci/);
 	assert.throws(() => runArgs(["x", "--run-hooks"], "/cwd"), /--ci/);
 	// A typo in an opt-out must not leave the global skip on (#77).
@@ -71,6 +73,16 @@ test("crew status prints a job's auto merge result with no escape sequence from 
 	const status = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "status", id], { cwd: home, env: { ...personEnv(), CREW_HOME: home, CREW_ENGINE: "" }, encoding: "utf8" });
 	assert.match(status.stdout, /auto merge: crew does not merge PR #7 itself: it touches Tier 2: src\/auth\.ts/, status.stdout + status.stderr);
 	assert.doesNotMatch(status.stdout, /\u001b|\u0007/);
+});
+
+test("crew status prints an unlimited cap as the word, never $unlimited or a number (#396)", () => {
+	const home = tempDir("crew-status-unlimited-");
+	mkdirSync(join(home, "jobs"), { recursive: true });
+	const id = "j202611190000unl1";
+	writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({ id, task: "t", repo: "/wt", branch: "crew/x", status: "needs_human", round: 1, costTotal: 60, costCap: "unlimited", createdAt: "2026-11-19T00:00:00Z", updatedAt: "", steps: [] }));
+	const status = spawnSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.ts"), "status", id], { cwd: home, env: { ...personEnv(), CREW_HOME: home, CREW_ENGINE: "" }, encoding: "utf8" });
+	assert.match(status.stdout, /\$60\.00\/unlimited /, status.stdout + status.stderr);
+	assert.doesNotMatch(status.stdout, /\$unlimited|Infinity|NaN/);
 });
 
 test("partsFor: a CI job keeps its rules when a later process approves or resumes it", () => {
@@ -162,6 +174,8 @@ test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, neve
 	assert.throws(() => resumeArgs(["--cost-cap", "10"]), /needs a job/);
 	assert.deepEqual(resumeArgs(["j1", "--cost-cap", "10", "--cap-only"]), { id: "j1", costCap: 10, capOnly: true });
 	assert.throws(() => resumeArgs(["j1", "--cap-only"]), /--cap-only needs --cost-cap/);
+	assert.deepEqual(resumeArgs(["j1", "--cost-cap", "unlimited"]), { id: "j1", costCap: "unlimited" }, "#396");
+	for (const bad of ["Unlimited", "UNLIMITED", "none"]) assert.throws(() => resumeArgs(["j1", "--cost-cap", bad]), /--cost-cap must be a number above 0 and at most 50, or "unlimited"/, bad);
 });
 
 test("crew board --pick-mode: for --issue, --issues and Auto-pick (#381)", () => {

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chatSpend } from "./chat-store.ts";
-import { MAX_COST_CAP_USD } from "./config.ts";
+import { capLeftUsd, capText, type CostCap, MAX_COST_CAP_USD, overCap, UNLIMITED } from "./config.ts";
 import { lockHolder, sendCostCap, stillHeld, takeSentCap, watchCancel, withJobLock } from "./job-lock.ts";
 import { pause, withWaitedLock } from "./lock-wait.ts";
 import { readSettings, type CrewSettings, type SpendWindow } from "./settings.ts";
@@ -101,7 +101,7 @@ export function storeCapReached(store: Store, job?: Job, now = new Date()): stri
  * is less. The jobs and the reservations are read only when a cap is set. Below 0 when one is passed.
  */
 export function remainingUsd(job: Job, store: Store, now = new Date(), reserved = true): number {
-	const own = job.costCap - job.costTotal;
+	const own = capLeftUsd(job.costCap, job.costTotal); // Infinity for an unlimited cap: then only the spending cap below bounds it (ADR 0041)
 	const settings = readSettings(dirname(store.dir));
 	if (settings.spendCapUsd === undefined) return own;
 	const { spentUsd } = spendReport(settings, readableJobs(store.dir).map((j) => (j.id === job.id ? job : j)), now);
@@ -292,34 +292,46 @@ export function refuseNewJob(store: Store): void {
 }
 
 /**
- * Why a job must stop before its next step, or undefined: its own cap (`costTotal > costCap`), then crew's spending cap. A cap a
- * person sent while the job ran is taken first (#113). Only a status that would start a model step is checked: a push spends no
- * model money, and a waiting job starts nothing.
+ * Why a job must stop before its next step, or undefined: its own cap (`costTotal > costCap`), then an unlimited cap with no spending
+ * cap (#396: someone removed it later), then crew's spending cap. A cap a person sent while the job ran is taken first (#113). Only a
+ * status that would start a model step is checked: a push spends no model money, and a waiting job starts nothing.
  */
 export function budgetStop(job: Job, store: Store): string | undefined {
 	if (takeCostCap(job, store.dir)) store.save(job);
 	if (!["planning", "reproducing", "working", "reviewing"].includes(job.status)) return undefined;
-	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`;
-	return storeCapReached(store, job);
+	if (overCap(job.costTotal, job.costCap)) return `cost $${job.costTotal.toFixed(2)} > cap ${capText(job.costCap)}`;
+	return unlimitedCapRefusal(job.costCap, readSettings(dirname(store.dir))) ?? storeCapReached(store, job);
+}
+
+/**
+ * Why an unlimited job cap cannot be used now (#396, ADR 0041), or undefined: it needs crew's spending cap for all jobs, which bounds a
+ * job that loops. Undefined for a number cap and when a spending cap is set.
+ */
+export function unlimitedCapRefusal(cap: CostCap, settings: CrewSettings): string | undefined {
+	if (cap !== UNLIMITED || settings.spendCapUsd !== undefined) return undefined;
+	return "an unlimited job cost cap needs crew's spending cap for all jobs: set spendCapUsd in settings.json (Settings in the panel), or give the job a number cap";
 }
 
 /**
  * Checks a person's new cost cap for a job (#113) before anything changes; a refused cap leaves the job as it was. Any status but
  * done, cancelled and failed for good (no `resumeFrom`), never a CI job: whoever runs it sets its budget. Lower is allowed: below
  * what the job spent, it stops as over budget at its next check. An over-budget job needs a cap above what it spent, or it cannot go on.
+ * Unlimited (#396) needs crew's spending cap in the settings of `home`.
  */
-export function checkCostCap(job: Job, costCap: number): void {
+export function checkCostCap(job: Job, costCap: CostCap, home: string): void {
 	if (job.ci) throw new Error(`Job ${job.id} is a CI job: whoever runs it sets its budget when it starts`);
 	if (job.status === "done" || job.status === "cancelled" || (job.status === "failed" && !job.resumeFrom)) throw new Error(`Job ${job.id} is ${job.status}; its cost cap can no longer change`);
 	if (job.status === "over_budget" && !job.resumeFrom) throw new Error(`Job ${job.id} went over budget before crew saved where to continue; reject it and start a new job`);
-	if (job.status === "over_budget" ? !(costCap > job.costTotal && costCap <= MAX_COST_CAP_USD) : !(costCap > 0 && costCap <= MAX_COST_CAP_USD)) {
-		throw new Error(`--cost-cap must be above ${job.status === "over_budget" ? `the $${job.costTotal.toFixed(2)} already spent` : "0"} and at most $${MAX_COST_CAP_USD}`);
+	const refusal = unlimitedCapRefusal(costCap, readSettings(home));
+	if (refusal) throw new Error(refusal);
+	if (costCap !== UNLIMITED && (job.status === "over_budget" ? !(costCap > job.costTotal && costCap <= MAX_COST_CAP_USD) : !(costCap > 0 && costCap <= MAX_COST_CAP_USD))) {
+		throw new Error(`--cost-cap must be above ${job.status === "over_budget" ? `the $${job.costTotal.toFixed(2)} already spent` : "0"} and at most $${MAX_COST_CAP_USD}, or "${UNLIMITED}"`);
 	}
 }
 
 /** What a person reads after a new cap: where it applies, and that a cap below the spend stops the job. */
-const capNote = (job: Job, costCap: number, live: boolean): string =>
-	`cost cap set to $${costCap}${live ? ": the process that runs this job takes it at its next check, with no restart" : ""}${costCap < job.costTotal ? `; it is below the $${job.costTotal.toFixed(2)} already spent, so the job stops as over_budget at that check` : ""}. Crew's spending cap for all jobs still applies.`;
+const capNote = (job: Job, costCap: CostCap, live: boolean): string =>
+	`cost cap set to ${capText(costCap)}${live ? ": the process that runs this job takes it at its next check, with no restart" : ""}${overCap(job.costTotal, costCap) ? `; it is below the $${job.costTotal.toFixed(2)} already spent, so the job stops as over_budget at that check` : ""}. Crew's spending cap for all jobs still applies.`;
 
 /** Statuses where a job waits for a person: `crew resume --cost-cap` saves the cap and runs nothing. */
 const WAITING = ["awaiting_plan_approval", "awaiting_push_approval", "needs_human"];
@@ -335,9 +347,9 @@ export const capHandedOver = (job: (Pick<Job, "status" | "ci"> & { runner?: numb
  * Sends a new cap to the process that runs the job (#113), checked first; starts no second runner. The job as it will be, with a note.
  * That process may have let go meanwhile: then this one takes the cap under the job's lock, so it is never left behind.
  */
-export async function askCostCap(store: Store, id: string, costCap: number): Promise<Job> {
+export async function askCostCap(store: Store, id: string, costCap: CostCap): Promise<Job> {
 	const job = store.load(id);
-	checkCostCap(job, costCap);
+	checkCostCap(job, costCap, dirname(store.dir));
 	sendCostCap(store.dir, id, costCap);
 	const live = { ...job, costCap, note: capNote(job, costCap, true) };
 	if (lockHolder(store.dir, id)) return live;
@@ -354,8 +366,8 @@ export async function askCostCap(store: Store, id: string, costCap: number): Pro
 }
 
 /** A person's new cap for a job this process holds (#113), saved. A cap sent earlier for it is dropped, so it cannot undo this one. */
-export function setCostCap(job: Job, costCap: number, store: Store): void {
-	checkCostCap(job, costCap);
+export function setCostCap(job: Job, costCap: CostCap, store: Store): void {
+	checkCostCap(job, costCap, dirname(store.dir));
 	takeSentCap(store.dir, job.id);
 	job.costCap = costCap;
 	store.save(job);
@@ -370,8 +382,8 @@ export function takeCostCap(job: Job, dir: string, drop = false): boolean {
 	try {
 		const sent = takeSentCap(dir, job.id);
 		if (sent === undefined) return false;
-		if (typeof sent !== "number") throw new Error(`the cost cap sent for job ${job.id} is not a number`);
-		checkCostCap(job, sent);
+		if (typeof sent !== "number" && sent !== UNLIMITED) throw new Error(`the cost cap sent for job ${job.id} is not a number or "${UNLIMITED}"`);
+		checkCostCap(job, sent, dirname(dir));
 		job.costCap = sent;
 		return true;
 	} catch (e) {

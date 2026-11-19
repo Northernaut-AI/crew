@@ -1,4 +1,5 @@
 import type { CiState } from "./ci-types.ts";
+import type { CostCap } from "./config.ts";
 import type { StartSetup } from "./flow-new-job.ts";
 import type { ReviewComment } from "./fix-review.ts";
 import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
@@ -144,7 +145,7 @@ export interface Job {
 	round: number;
 	steps: Step[];
 	costTotal: number;
-	costCap: number;
+	costCap: CostCap;
 	createdAt: string;
 	updatedAt: string;
 	verdict?: "APPROVE" | "REQUEST CHANGES" | "NEEDS HUMAN";

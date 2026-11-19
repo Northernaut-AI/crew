@@ -3,7 +3,7 @@ import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, w
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
 import { budgetStop, refuseNewJob } from "./budget.ts";
 import { handOverResume, takeResumeChanges, takeSentChanges } from "./job-change.ts";
-import { jobConfig, loadConfig, type CrewConfig, withJobModels } from "./config.ts";
+import { type CostCap, jobConfig, loadConfig, type CrewConfig, overCap, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
 import { skillsRulesNote } from "./skills-age.ts";
@@ -188,13 +188,13 @@ export class Crew {
 	 * Continue a job after a crash or restart, from the last saved point.
 	 * `costCap`, `pickMode`: a human's new cap (#113) and pick mode (#381). Never re-read from .crew.json here: the worker can write that file. `capOnly` (the panel): only save them, never run the job.
 	 */
-	async resume(id: string, costCap?: number, capOnly = false, pickMode?: PickMode): Promise<Job> {
+	async resume(id: string, costCap?: CostCap, capOnly = false, pickMode?: PickMode): Promise<Job> {
 		if ((costCap !== undefined || pickMode !== undefined) && (capOnly || lockHolder(this.store.dir, id))) return handOverResume(this.store, id, costCap, pickMode); // to the live run, or saved under the lock: no run here
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
 			takeResumeChanges(job, this.store, costCap, pickMode); // what was sent to a run that ended first, then the new cap and mode
 			personEvent(job, "resume"); // a failed or over_budget job that runs again (#177)
-			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
+			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && !overCap(job.costTotal, job.costCap)))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined, stopCause: undefined, goneOn: undefined } : job); // the old stop reason is not true while it runs (#74)
 		});
 	}

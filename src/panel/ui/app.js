@@ -262,10 +262,10 @@ document.addEventListener("click", async (ev) => {
 	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => (cardStale(d, j) ? (notify("This job changed. Check it first.", true), render()) : confirm(d.confirm, j, d.scope)), (e) => notify(e.message, true));
 	if (d.do) {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
-		const [costCap, pickMode] = [$("#cost-cap")?.value, $("#pick-mode")?.value]; // #113, #381: read before the sheet closes
+		const [costCap, pickMode] = [$("#cost-cap-unlimited")?.checked ? "unlimited" : $("#cost-cap")?.value, $("#pick-mode")?.value]; // #113, #381, #396 (the No job cap box): read before the sheet closes
 		closeSheet();
 		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }), ...(pickMode && { pickMode }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: costCap === "unlimited" ? costCap : Number(costCap) }), ...(pickMode && { pickMode }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
 		if (!run) return;
 		if ((reason || result) && state.notes) delete state.notes[d.id]; // the note went with this answer
 		await followRun(run.id);

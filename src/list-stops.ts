@@ -15,6 +15,7 @@ import { asks, type StopId } from "./stops.ts";
 const STOP_ROW: Record<string, StopId> = { "crew-always": "crewFiles", deleted: "deletes", secrets: "secrets" };
 import { bare, CREDENTIAL_SUB, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
+import { overCap } from "./config.ts";
 export { notPlain } from "./plain-shape.ts";
 
 /** One file of a change: what happened to it, the lines it lost, and whether it is a gitlink (a repo inside the repo). */
@@ -195,7 +196,7 @@ export async function stopListPush(actions: Pick<Actions, "diffChanges" | "ignor
 /** The job checks before crew merges the PR of a list job: the verdict, the cost, and that the PR's head is the commit crew reviewed and pushed. */
 export function listMergeJobStop(job: Job, head: string): string | undefined {
 	if (job.verdict !== "APPROVE") return `the review verdict is ${job.verdict ?? "missing"}, not APPROVE`;
-	if (job.costTotal > job.costCap) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`;
+	if (overCap(job.costTotal, job.costCap)) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}`;
 	if (job.pushedSha !== head) return `the PR's head ${head.slice(0, 7)} is not the commit crew reviewed and pushed (${job.pushedSha?.slice(0, 7) ?? "none"}): someone pushed to it`;
 	return undefined;
 }

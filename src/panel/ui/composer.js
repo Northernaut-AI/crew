@@ -2,6 +2,7 @@
 // rest of the old New job form; it is built once and stays in the page until a job starts, so what you set there waits for Start. Start
 // sends the same request as New job did (POST /api/actions, action run). Text from the person goes through esc.
 import { esc, filingFlags, folderName, MAX_COST_CAP_USD, newJobNotice } from "/render.js";
+import { capFieldValue, capLabel, unlimitedBox } from "/budget.js";
 import { modelRows, ROLE_INFO } from "/models.js";
 import { LIST_RISK } from "/rules.js";
 import { $, notify, perform, pref, state } from "/core.js";
@@ -19,11 +20,11 @@ const CLOSE = svg(`<path d="M6 6l12 12M18 6L6 18"/>`);
 /** The composer, under the list and outside its [data-results] part: a refresh never takes what you type. */
 export function composerHtml() {
 	const repo = pref("lastRepo");
-	const cap = $("#nj-cap")?.value;
+	const cap = capFieldValue($("#nj-cap")?.value, $("#nj-cap-unlimited")?.checked);
 	return `<div class="composer" role="group" aria-label="New job">
 		<div class="composer-chips">
 			<button type="button" class="chip-btn${repo ? "" : " bad"}" data-pick-folder="nj" aria-label="${repo ? `Folder: ${esc(folderName(repo))}. Change folder` : "Choose a folder"}" title="${esc(repo)}">${FOLDER}<span class="chip-text">${repo ? esc(folderName(repo)) : "Choose a folder"}</span>${CHEVRON}</button>
-			<button type="button" class="chip-btn" data-job-options aria-haspopup="dialog">${SLIDERS}<span class="chip-text">Options${cap ? ` · $${esc(cap)} cap` : ""}</span></button>
+			<button type="button" class="chip-btn" data-job-options aria-haspopup="dialog">${SLIDERS}<span class="chip-text">Options${cap !== undefined ? ` · ${esc(capLabel(cap))} cap` : ""}</span></button>
 			${repo ? `<a class="chip-btn" href="#chat"><span class="chip-text">Ask about this folder</span></a>` : ""}
 		</div>
 		<input type="hidden" id="nj-repo" value="${esc(repo)}">
@@ -43,6 +44,7 @@ function optionsHtml(defaults) {
 		<p class="muted">For this job only. Defaults come from Settings.</p>
 		<div class="setting"><div class="grow"><label for="nj-cap">Cost cap</label><p id="nj-cap-help">crew stops and asks when the job reaches it. In dollars, at most ${MAX_COST_CAP_USD}; empty: crew's default.</p></div>
 		<input id="nj-cap" class="field opt-num" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" placeholder="default" aria-describedby="nj-cap-help"></div>
+		${unlimitedBox("nj-cap", false)}
 		<div class="setting" id="nj-pick-wrap"><div class="grow"><label for="nj-pick-mode">Pick for</label><p id="nj-pick-help">How the AI picks models for this job, when it picks. Default: the mode in Settings, Models.</p></div>
 		${pickModeSelect("nj-pick-mode", "", { withDefault: true, describedBy: "nj-pick-help" })}</div>
 		<div id="nj-auto-wrap">
@@ -143,7 +145,7 @@ async function startJob(t) {
 	const ci = $("#nj-ci").checked;
 	const skip = !!$("#nj-skip")?.checked;
 	const issue = ci ? $("#nj-issue").value.trim() : "";
-	const cap = $("#nj-cap").value.trim();
+	const cap = capFieldValue($("#nj-cap").value, $("#nj-cap-unlimited").checked);
 	const { models, error: modelError } = readModelRows("nj", JOB_ROLES);
 	const flags = {
 		...(issue ? { issue } : { task }),
@@ -155,7 +157,7 @@ async function startJob(t) {
 		...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
 		...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
 		...(models && Object.keys(models).length ? { models } : {}),
-		...(cap ? { costCap: Number(cap) } : {}),
+		...(cap !== undefined ? { costCap: cap } : {}),
 		...(!ci && $("#nj-pick-mode").value ? { pickMode: $("#nj-pick-mode").value } : {}),
 	};
 	if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
@@ -190,6 +192,7 @@ document.addEventListener("click", async (ev) => {
 	if ("startJob" in t.dataset) return startJob(t);
 });
 document.addEventListener("change", (ev) => {
+	if (ev.target.dataset?.capUnlimited) $(`#${ev.target.dataset.capUnlimited}`).disabled = ev.target.checked; // #396: every "No job cap" box (unlimitedBox)
 	if (ev.target.id === "nj-approvals") $("#nj-approvals-warn").hidden = ev.target.value !== "list";
 	if (ev.target.id === "nj-skip-merge") return updateJobNotice();
 	const k = /^nj-ask-(plan|push)$/.exec(ev.target.id)?.[1];

@@ -14,6 +14,7 @@ import { notOnGitHub } from "./gh-hosts.ts";
 import { fromOthersIssue } from "./store.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
 import { type Actions, type CiState, type CommandAsk, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
+import { UNLIMITED } from "./config.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -238,7 +239,7 @@ export function ciPrBody(job: Job, ci: CiState): string {
 		"- [x] Nothing left uncommitted",
 		`- [x] Reviewed by ${model("reviewer")}, written by ${model("worker")}: ${job.verdict} after ${job.round} round(s)`,
 		...(files ? [`- Files changed: ${files}`] : []),
-		`- Cost: $${job.costTotal.toFixed(2)} of the $${job.costCap.toFixed(2)} cap. Crew job \`${job.id}\`.`,
+		`- Cost: $${job.costTotal.toFixed(2)}${job.costCap === UNLIMITED ? " with no job cap (unlimited)" : ` of the $${job.costCap.toFixed(2)} cap`}. Crew job \`${job.id}\`.`,
 		"",
 		"## Before you merge",
 		"",

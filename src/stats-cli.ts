@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { Bench, BENCH_LAST, formatBench, pickBenchJobs, testsWhere } from "./bench.ts";
-import { MAX_COST_CAP_USD } from "./config.ts";
+import { MAX_COST_CAP_USD, UNLIMITED } from "./config.ts";
 import { refuseNewJob, reservedUsd, spendLine, spendReport, withChatSpend } from "./budget.ts";
 import { optionValue, parseCostCap, shellTestRunner } from "./ci.ts";
 import { engineKind, jobEngine } from "./engines/select.ts";
@@ -55,7 +55,9 @@ export async function benchMain(args: string[], store: Store, io: { out: (line: 
 	if (ids && lastText !== undefined) throw new Error("choose one of --jobs and --last");
 	const last = lastText === undefined ? BENCH_LAST : Number(lastText);
 	if (!(Number.isInteger(last) && last >= 1 && last <= 50)) throw new Error("--last must be a whole number from 1 to 50");
-	const cap = parseCostCap(optionValue(args, "--cost-cap")) ?? IMPROVE_CAP_USD;
+	const given = parseCostCap(optionValue(args, "--cost-cap"));
+	if (given === UNLIMITED) throw new Error("crew bench needs a number cap: --cost-cap <usd> (unlimited is for a job, ADR 0041)");
+	const cap = given ?? IMPROVE_CAP_USD;
 	const jobs = pickBenchJobs(store, ids, last);
 	const plan = benchPlan(jobs, cap);
 	const [estimate, onHost] = [plan.estimateUsd, plan.testsOnHost];

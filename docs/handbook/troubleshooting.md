@@ -81,7 +81,10 @@ The `note` line says why the job stopped. The `next` line says what to do.
 | Message | Fix |
 | --- | --- |
 | `cost $... > cap $...` | `crew resume <job> --cost-cap <usd>`, or reject. See [Budget](budget.md). |
-| `--cost-cap must be above the $... already spent and at most $50` | Choose a value in that range. |
+| `--cost-cap must be above the $... already spent and at most $50, or "unlimited"` | Choose a value in that range, or `unlimited`. Only the exact lower-case word counts. |
+| `an unlimited job cost cap needs crew's spending cap for all jobs: set spendCapUsd ...` | Set **Cap for all jobs together** in Settings (`spendCapUsd`), or give the job a number cap. A running job with no cap stops with this note when someone removes the spending cap. See [Budget](budget.md#no-job-cap-unlimited-396). |
+| `jobCostCapUsd unlimited needs spendCapUsd` | A settings save would leave the unlimited default with no spending cap. Set a spending cap first, or a number default. |
+| `a CI job is unlimited only with --cost-cap unlimited` | `.crew.json` or the settings say `unlimited`. Pass `--cost-cap unlimited` (or a number) to `crew run --ci`. |
 | `--cost-cap only applies to an over-budget job` | Remove the flag. |
 | `... is a CI job: whoever runs it sets its budget when it starts` | Start a new CI run with a higher `--cost-cap`. |
 | `... went over budget before crew saved where to continue; ...` | Reject the job, and start a new one. |

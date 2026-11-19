@@ -130,7 +130,7 @@ export function nextHint(job, base) {
 	if (job.status === "needs_human" && job.syncMerge?.files?.length && job.syncMerge.round === undefined) return { text: `${job.syncMerge.base} moved and conflicts with this branch. Approve to let a worker resolve the conflicts, then the reviewer checks it. Or merge origin/${job.syncMerge.base} into the branch yourself, resolve, commit, and approve: crew reviews your merge. Or reject.` };
 	if (a === "approve") return { text: job.status === "needs_human" ? "Approve to send the last review to the worker, or fix it by hand first and approve to review your change. Or reject." : "Read the plan, then approve or reject." };
 	if (a === "resume") return { text: "Fix the cause, then resume." };
-	if (a === "reject") return { text: canRaiseCap(job) && job.costTotal <= job.costCap ? "Crew's spending cap for all jobs stopped this job (see the note). Raise that cap in Settings or wait for its next window, then Resume. Or reject it." : canRaiseCap(job) ? "This job reached its cost cap. Continue with a higher cap, or reject it." : "This job reached its cost cap and cannot continue. Reject it and start a new one." };
+	if (a === "reject") return { text: canRaiseCap(job) && (job.costCap === "unlimited" || job.costTotal <= job.costCap) ?"Crew's spending cap for all jobs stopped this job (see the note). Raise that cap in Settings or wait for its next window, then Resume. Or reject it." : canRaiseCap(job) ? "This job reached its cost cap. Continue with a higher cap, or reject it." : "This job reached its cost cap and cannot continue. Reject it and start a new one." };
 	if (a === "watch") return { text: "Running. This page updates when it moves on." };
 	return { text: "" };
 }
@@ -237,7 +237,7 @@ export function filterLog(entries, f = {}) {
 
 /** Cost as a 0-100 bar width, never over 100. */
 export function costPercent(job) {
-	return job.costCap > 0 ? Math.min(100, Math.round((job.costTotal / job.costCap) * 100)) : 0;
+	return typeof job.costCap === "number" && job.costCap > 0 ? Math.min(100, Math.round((job.costTotal / job.costCap) * 100)) : 0;
 }
 
 export function formatElapsed(ms) {

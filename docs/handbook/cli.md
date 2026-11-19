@@ -52,7 +52,7 @@ j202611021906ab12  awaiting_plan_approval  round 1  $0.42/5  /path/to/repo
 ## crew run
 
 ```
-crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--approvals <ask|list>] [--cost-cap <usd>]
+crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--approvals <ask|list>] [--cost-cap <usd or unlimited>]
                [--no-issues | --file-issues] [--run-tests | --no-run-tests]
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval]
@@ -69,7 +69,7 @@ The job runs in your checkout when HEAD is on the base and has origin's latest c
 | `--repo <path>` | current folder | The repository to work in. |
 | `--base <branch>` | origin's default branch | The branch the job starts from. The reviewer reviews against it, and the PR goes into it unless `crew approve --base` names another. Not with `--ci`, which starts from its checkout. |
 | `--engine <pi\|claude>` | `CREW_ENGINE`, else `settings.json` `engine`, else `pi` | The agent engine for this job (#195): `pi` (northernaut-pi) or `claude` ([Claude Code engine](configuration.md#claude-code-engine) for `anthropic/*` steps, Pi for the rest). Saved on the job (`engine`), so every later step keeps it (`crew approve`, `crew resume`, a board or list run). Refused with `--ci` and with no permission gate (`claude`). |
-| `--cost-cap <usd>` | `.crew.json`, else `settings.json` `jobCostCapUsd`, else 5 | The cap of this job: above 0, at most 50. See [Budget](budget.md). |
+| `--cost-cap <usd or unlimited>` | `.crew.json`, else `settings.json` `jobCostCapUsd`, else 5 | The cap of this job: above 0, at most 50, or the exact word `unlimited` (it needs `spendCapUsd`, #396). See [Budget](budget.md#no-job-cap-unlimited-396). |
 | `--no-issues` | settings, else off | The push files no issues. `crew issues <job> --file` still can. |
 | `--file-issues` | settings, else on | The job files what the steps reported when it stops, except when you reject it. Beats a global off. |
 | `--auto-approve` | settings, else on with the gate (#188) | Both skips: no person approves the plan or an approving review. See [Run without approval](configuration.md#run-without-approval). Refused with no permission gate. |
@@ -98,7 +98,7 @@ The checkout must be clean. If it is not clean, crew sets the job to `cancelled`
 
 ```
 crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>")
-              [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues]
+              [--handoff <dir>] [--cost-cap <usd or unlimited>] [--confirm-pr] [--run-hooks] [--file-issues]
               [--model <role>=<model>]
               [--repo <path>] [--result <file>]
 ```
@@ -112,7 +112,7 @@ Runs a job to its end with no human, unless you add `--confirm-pr`. You must giv
 | `--task-file <file>` | Reads the task from a JSON file: `{"repo", "number", "title", "body"}`. Needs no token. The PR closes the issue. |
 | `"<task>"` | The task as text. |
 | `--handoff <dir>` | Writes `fix.bundle` and `handoff.json` to this folder, and does not push. |
-| `--cost-cap <usd>` | The operator's budget: above 0, at most 50. The repo can only lower it. |
+| `--cost-cap <usd or unlimited>` | The operator's budget: above 0, at most 50, or `unlimited` (#396). The repo can only lower it. |
 | `--confirm-pr` | Every check runs, then the job waits for `crew approve` before it pushes and opens the draft PR. |
 | `--run-hooks` | Crew's commits run the repo's hooks. See [Who commits](ci-mode.md#who-commits). |
 | `--file-issues` | The push files what the steps reported. It is off by default, because this is model text that can come from an outside report. It files nothing on the `--handoff` path. |
@@ -271,7 +271,7 @@ Deletes the job file. Crew allows this only for a stopped job: `done`, `cancelle
 ## crew resume
 
 ```
-crew resume [<job>] [--cost-cap <usd>] [--pick-mode <cost|moderate|best>] [--cap-only]
+crew resume [<job>] [--cost-cap <usd or unlimited>] [--pick-mode <cost|moderate|best>] [--cap-only]
 ```
 
 Continues from the last saved point.
@@ -279,7 +279,7 @@ Continues from the last saved point.
 | Flag | Meaning |
 | --- | --- |
 | `<job>` | The job. With no job, crew resumes all jobs in `planning`, `reproducing`, `working`, `reviewing`, `pushing` or `failed`. |
-| `--cost-cap <usd>` | A new cap for the job, above 0 and at most $50. It needs a job id. |
+| `--cost-cap <usd or unlimited>` | A new cap for the job, above 0 and at most $50, or `unlimited` (it needs `spendCapUsd`, #396). It needs a job id. |
 | `--pick-mode <cost\|moderate\|best>` | A new pick mode for the job's next picks (#381). It needs a job id. Refused for a CI job, a job that is done, cancelled or failed for good, and a job with no model picker. With `--cost-cap` too, crew checks both first: a refused mode sends no cap. A running job takes it before its next pick (`<jobs>/<id>.pick`). |
 | `--cap-only` | With `--cost-cap` or `--pick-mode`: only save the cap or the mode, never run the job. The process that runs the job takes it at its next check; with none, crew saves it under the job's lock. The panel's **Change cost cap** sends it, so a run that ends just then cannot make the panel's request run the job. |
 

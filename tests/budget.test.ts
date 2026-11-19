@@ -8,7 +8,8 @@ import { describe, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { type BoardIssue, type GhBoard, runBoard, startIssue } from "../src/board.ts";
-import { askCostCap, capHandedOver, capReached, checkCostCap, dropFile, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, RESERVATIONS_LOCK_WAIT_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, windowStart } from "../src/budget.ts";
+import { askCostCap, budgetStop, capHandedOver, capReached, checkCostCap, dropFile, openReservations, remainingUsd, RESERVATION_MAX_AGE_MS, RESERVATIONS_LOCK_WAIT_MS, reservationsFile, reservedUsd, reserveBudget, spendLine, spendReport, spentSince, storeCapReached, takeCostCap, unlimitedCapRefusal, windowStart } from "../src/budget.ts";
+import { tempDir } from "./helpers/temp.ts";
 import { ciMain } from "../src/ci.ts";
 import { deleteJob, refusedInStep } from "../src/cli.ts";
 import { sendCostCap, withJobLock } from "../src/job-lock.ts";
@@ -254,7 +255,7 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 		await assert.rejects(m.crew.resume("jwait", 51), /above 0 and at most \$50/);
 		await assert.rejects(m.crew.resume("jwait", 0), /above 0/);
 		assert.equal(m.store.load("jwait").costCap, 5);
-		assert.throws(() => checkCostCap({ ...base, id: "jover", status: "over_budget", resumeFrom: "working", costTotal: 6 } as Job, 6), /above the \$6\.00 already spent/);
+		assert.throws(() => checkCostCap({ ...base, id: "jover", status: "over_budget", resumeFrom: "working", costTotal: 6 } as Job, 6, m.home), /above the \$6\.00 already spent/);
 	});
 
 	test("Change cost cap only where crew hands the cap over: a job another process runs, or a waiting job; the panel and the runner agree", () => {
@@ -277,6 +278,57 @@ describe("a person changes a job's cost cap, also while it runs (#113)", () => {
 		writeFileSync(join(m.store.dir, `${job.id}.cap`), JSON.stringify({ costCap: "lots" }));
 		assert.throws(() => takeCostCap(job, m.store.dir), /not a number/);
 		assert.equal(takeCostCap(job, m.store.dir), false, "the file went when read");
+	});
+});
+
+describe("an unlimited job cap, bounded by crew's spending cap (#396, ADR 0041)", () => {
+	const now = new Date().toISOString();
+	const unlimitedJob = (id: string, extra: Partial<Job> = {}): Job => ({ id, task: "x", repo: "/repo", branch: "crew/x", status: "working", round: 1, steps: [], costTotal: 1000, costCap: "unlimited", createdAt: now, updatedAt: now, ...extra });
+
+	test("with a spending cap: no job-cap stop at any spend; the spending cap still stops it; what a step may spend is finite", () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 100, spendWindow: "total" } });
+		const job = unlimitedJob("j202611190000unl1");
+		m.store.save(job);
+		assert.equal(budgetStop(job, m.store), undefined);
+		assert.equal(remainingUsd(job, m.store), 100, "the spending cap left, never Infinity");
+		const spent = unlimitedJob("j202611190000unl2", { steps: [step(150, now)] });
+		m.store.save(spent);
+		assert.match(budgetStop(spent, m.store) ?? "", /spending cap for all jobs is reached/);
+	});
+
+	test("with no spending cap: a running job stops with a note that names spendCapUsd, and every place that sets the cap refuses it", async () => {
+		const m = tinyCrew({ planner: [PLAN6] });
+		const job = unlimitedJob("j202611190000unl3");
+		m.store.save(job);
+		assert.match(budgetStop(job, m.store) ?? "", /unlimited job cost cap needs crew's spending cap for all jobs: set spendCapUsd/);
+		assert.equal(unlimitedCapRefusal(5, {}), undefined);
+		assert.equal(unlimitedCapRefusal("unlimited", { spendCapUsd: 1 }), undefined);
+		await assert.rejects(m.crew.start("t", "/repo", { costCap: "unlimited" }), /needs crew's spending cap/);
+		assert.equal(m.store.list().length, 1, "no job file for the refused start");
+		const waiting = await m.crew.start("t", "/repo");
+		await assert.rejects(m.crew.resume(waiting.id, "unlimited"), /set spendCapUsd/);
+		assert.equal(m.store.load(waiting.id).costCap, 5, "a refused cap changes nothing");
+		assert.throws(() => checkCostCap({ ...waiting, status: "needs_human" }, "unlimited", m.home), /spendCapUsd/);
+	});
+
+	test("an over-budget job resumed with unlimited goes on from where it stopped; a cap file with unlimited is taken", async () => {
+		const m = tinyCrew({ planner: [PLAN6], worker: [(req) => (m.actions.commit("w1"), { text: "W", cost: 0.1 })], reviewer: ["Verdict: APPROVE"] }, { settings: { spendCapUsd: 100 } });
+		const over = await m.crew.approve((await m.crew.start("t", "/repo", { costCap: 0.05 })).id);
+		assert.equal(over.status, "over_budget");
+		const job = await m.crew.resume(over.id, "unlimited");
+		assert.equal(job.costCap, "unlimited");
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
+		const live = unlimitedJob("j202611190000unl4", { costTotal: 1, costCap: 5 });
+		m.store.save(live);
+		sendCostCap(m.store.dir, live.id, "unlimited");
+		assert.equal(takeCostCap(live, m.store.dir), true);
+		assert.equal(live.costCap, "unlimited");
+		assert.match((await askCostCap(m.store, (await m.crew.start("t2", "/repo")).id, "unlimited")).note ?? "", /^cost cap set to unlimited\. Crew's spending cap for all jobs still applies\.$/);
+	});
+
+	test("a number cap keeps its limit; the message names the word", () => {
+		const base = unlimitedJob("j202611190000unl5", { status: "needs_human", costTotal: 1, costCap: 5 });
+		assert.throws(() => checkCostCap(base, 51, tempDir("crew-unl-home-")), /above 0 and at most \$50, or "unlimited"/);
 	});
 });
 

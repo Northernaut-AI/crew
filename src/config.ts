@@ -14,7 +14,7 @@ export interface CrewConfig {
 	fallbacks?: RoleModels;
 	tools: Record<Role, string[]>;
 	maxReviewRounds: number;
-	costCapUsd: number;
+	costCapUsd: CostCap;
 	branchPrefix: string;
 	/** crew board: git-ignored files copied from your checkout into each job worktree (e.g. ".env.test"). */
 	worktreeCopy: string[];
@@ -121,6 +121,20 @@ export const DEFAULTS: CrewConfig = {
 
 /** The highest cost cap any job may have (.crew.json or a CI product-pack budget). */
 export const MAX_COST_CAP_USD = 50;
+/** A job cost cap of no amount (#396, ADR 0041): only this exact word. It needs crew's spending cap for all jobs (`spendCapUsd`). */
+export const UNLIMITED = "unlimited";
+export type CostCap = number | typeof UNLIMITED;
+/** A job cost cap from any source, checked: `UNLIMITED`, or a finite number above 0 and at most MAX_COST_CAP_USD. `got`: the text a person typed, for the message. */
+export function checkCostCapValue(v: unknown, what: string, got?: string): CostCap {
+	if (v === UNLIMITED || (typeof v === "number" && v > 0 && v <= MAX_COST_CAP_USD)) return v;
+	throw new Error(`${what} must be a number above 0 and at most ${MAX_COST_CAP_USD}, or "${UNLIMITED}"${got === undefined ? "" : `, got ${got}`}`);
+}
+/** True when a job spent more than its cap; never for an unlimited cap. */
+export const overCap = (spent: number, cap: CostCap): boolean => cap !== UNLIMITED && spent > cap;
+/** What a cap leaves after `spent`: Infinity for an unlimited cap. */
+export const capLeftUsd = (cap: CostCap, spent: number): number => (cap === UNLIMITED ? Infinity : cap - spent);
+/** A cap for people to read: "$5" or "unlimited". Same as capLabel in src/panel/ui/budget.js; a test keeps them equal. */
+export const capText = (cap: CostCap): string => (cap === UNLIMITED ? UNLIMITED : `$${cap}`);
 /** The highest spending cap for all jobs together (settings.json `spendCapUsd`, #112): a typo of a few zeros is refused. */
 export const MAX_SPEND_CAP_USD = 100 * MAX_COST_CAP_USD;
 /** The thread chat's budget for one answer (#265, ADR 0031, settings `chatBudget`): the default, and the most a typo may set. */
@@ -149,7 +163,7 @@ export function validateConfig(cfg: CrewConfig, source = ".crew.json"): CrewConf
 	}
 	if (!SAFE_ARG.test(cfg.branchPrefix) || !cfg.branchPrefix.endsWith("/")) throw new Error(`${source}: branchPrefix must look like 'crew/'`);
 	if (!(cfg.maxReviewRounds >= 1 && cfg.maxReviewRounds <= 5)) throw new Error(`${source}: maxReviewRounds must be 1-5`);
-	if (!(cfg.costCapUsd > 0 && cfg.costCapUsd <= MAX_COST_CAP_USD)) throw new Error(`${source}: costCapUsd must be between 0 and ${MAX_COST_CAP_USD}`);
+	checkCostCapValue(cfg.costCapUsd, `${source}: costCapUsd`);
 	for (const f of cfg.worktreeCopy) {
 		// Relative paths inside the repo only: copied files must never come from or land outside it.
 		if (!SAFE_ARG.test(f) || f.startsWith("/") || /^[A-Za-z]:/.test(f) || f.split("/").includes("..")) throw new Error(`${source}: worktreeCopy entry not allowed: ${f}`);
@@ -215,7 +229,7 @@ export function layerModels(base: Record<Role, string>, layers: (ModelSettings |
  * `models` (CI only, from CREW_MODELS): the operator's models replace the repo's and the defaults, and the
  * repo may not raise maxReviewRounds above the default (each round is spent on the operator's key).
  */
-export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings; sandbox?: "auto" | "on" | "off"; costCap?: number } = {}): CrewConfig {
+export function loadConfig(repo: string, models?: Record<Role, string>, layers: { global?: ModelSettings; folder?: ModelSettings; sandbox?: "auto" | "on" | "off"; costCap?: CostCap } = {}): CrewConfig {
 	const local = repoConfig(repo);
 	const fromSettings = !!(layers.global || layers.folder);
 	if (!local && !models && !fromSettings && !layers.sandbox && layers.costCap === undefined) return DEFAULTS;

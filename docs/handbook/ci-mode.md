@@ -125,7 +125,7 @@ An awaiting status counts as `needs_human`, so a job that waits at `--confirm-pr
 
 ## Result file
 
-`--result <file>` writes this JSON. Crew redacts tokens. Crew writes the file even if the arguments are wrong. `costUsd` can pass `costCap` when the last review crosses it: the run still pushes and exits 0, so a runner that bills or alerts must compare the two.
+`--result <file>` writes this JSON. Crew redacts tokens. Crew writes the file even if the arguments are wrong. `costUsd` can pass `costCap` when the last review crosses it: the run still pushes and exits 0, so a runner that bills or alerts must compare the two. `costCap` is `"unlimited"` for a job with no cap (#396): check for the word before you compare.
 
 ```json
 {
@@ -206,7 +206,9 @@ CREW_MODELS='{"planner":"...","reproducer":"...","worker":"...","reviewer":"..."
 
 ### --cost-cap
 
-A number above 0, at most 50. See [Budget](budget.md#where-the-cap-comes-from).
+A number above 0, at most 50, or the exact word `unlimited` (#396). See [Budget](budget.md#where-the-cap-comes-from).
+
+`--cost-cap unlimited` is the only way to an unlimited CI job. A product-pack budget or a number `costCapUsd` in `.crew.json` still lowers it. `CREW_HOME` must have `spendCapUsd` in its `settings.json`, or the job does not start. A `costCapUsd: "unlimited"` in `.crew.json` or the settings, with no `--cost-cap` and no pack budget, is an error: "a CI job is unlimited only with --cost-cap unlimited".
 
 ### allowSameModelReview
 

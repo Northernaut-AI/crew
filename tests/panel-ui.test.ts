@@ -13,6 +13,8 @@ import { autoSelect, cardStale, inboxGroups, NAV, navTab, RAIL, STAGES, stageBar
 import { autoMergeHtml, autoMergeSection, gateProofText, settingsSkips, skipsNote, STOP_LIST, stopListNote } from "../src/panel/ui/merge.js";
 import { localStops } from "../src/list-stops.ts";
 import { layersSection } from "../src/panel/ui/layers.js";
+import { capCopy, capFieldValue, jobCapUpdate, spendSection, unlimitedBox } from "../src/panel/ui/budget.js";
+import { threadMessages } from "../src/panel/ui/thread.js";
 import { listIssueChip, listJobChip, listLight, listRunsSheet, listStatusButton, shownRuns } from "../src/panel/ui/list-runs.js";
 import { filterByState, filterSkills, importSheet, importSummary, resultNote, skillsList, skillsSection } from "../src/panel/ui/claude-skills.js";
 import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues, settingsHome, TOOLS } from "../src/panel/ui/settings-sections.js";
@@ -556,7 +558,7 @@ describe("panel UI files", () => {
 	test("app.js: the resume sheet asks for the new cost cap and sends it, with crew's own limit", () => {
 		const js = uiCode();
 		assert.match(js, /<label for="cost-cap">/);
-		assert.match(js, /costCap && \{ costCap: Number\(costCap\) \}/);
+		assert.match(js, /costCap && \{ costCap: costCap === "unlimited" \? costCap : Number\(costCap\) \}/, "a number, or the word from the No job cap box (#396)");
 		assert.equal(MAX_COST_CAP_USD, CONFIG_MAX);
 	});
 
@@ -1457,5 +1459,48 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.doesNotMatch(edit, /\/api\/settings/, "the section never writes through /api/settings");
 		const css = ui("settings.css");
 		assert.match(css, /#view\[data-sec="skills"\] \[data-part~="skills"\]/);
+	});
+});
+
+describe("#396: an unlimited job cap on the page", () => {
+	const job = { id: "j1", task: "t", branch: "crew/j1", status: "over_budget", resumeFrom: "working", costTotal: 3, costCap: "unlimited", steps: [], note: "an unlimited job cost cap needs crew's spending cap for all jobs: set spendCapUsd" };
+	const BAD = /\$unlimited|Infinity|NaN|null/;
+
+	test("no bar, the word on every card, and the stop names the cap for all jobs", () => {
+		assert.equal(costPercent(job), 0);
+		assert.equal(costPercent({ costTotal: 3, costCap: 6 }), 50);
+		assert.match(nextHint(job).text ?? "", /Crew's spending cap for all jobs stopped this job/);
+		assert.equal(confirmCopy("resume", job).title, "Resume this job?");
+		const cards = threadMessages(job);
+		assert.ok(cards.length > 0);
+		for (const c of cards) assert.doesNotMatch(`${c.title ?? ""} ${c.text ?? ""}`, BAD, JSON.stringify(c));
+		assert.match(cards.at(-1).text, /Over budget: \$3\.00 of unlimited/);
+		assert.equal(cards.at(-1).title, "Stopped by the cap for all jobs");
+		assert.match(capCopy({ ...job, status: "working" }).body, /spent \$3\.00, with no job cap \(unlimited\)\./);
+		assert.doesNotMatch(capCopy({ ...job, status: "working" }).body, BAD);
+	});
+
+	test("the box: Settings saves the word, and each cost cap field has one that turns the number off", () => {
+		assert.deepEqual(jobCapUpdate("", false, true), { update: { jobCostCapUsd: "unlimited" } });
+		assert.deepEqual(jobCapUpdate("12", false, true), { update: { jobCostCapUsd: "unlimited" } }, "the box wins over a number");
+		assert.deepEqual(jobCapUpdate("12", false), { update: { jobCostCapUsd: 12 } });
+		assert.equal(capFieldValue("7", true), "unlimited");
+		assert.equal(capFieldValue(" 7 ", false), 7);
+		assert.equal(capFieldValue("", false), undefined);
+		assert.equal(capFieldValue(undefined, undefined), undefined);
+		const box = unlimitedBox("cost-cap", true);
+		assert.match(box, /<input type="checkbox" id="cost-cap-unlimited" data-cap-unlimited="cost-cap" aria-describedby="cost-cap-unlimited-help" checked><label for="cost-cap-unlimited">No job cap \(unlimited\)<\/label>/);
+		assert.match(box, /<p id="cost-cap-unlimited-help" class="muted">Needs a cap for all jobs together \(Settings\)\.<\/p>/);
+		assert.doesNotMatch(unlimitedBox("nj-cap", false), /checked/);
+		const on = spendSection({ spendCapUsd: 100, jobCostCapUsd: "unlimited" }, { window: "month", spentUsd: 0, capUsd: 100 });
+		assert.match(on, /id="s-job-cap"[^>]*value=""[^>]*disabled>/, "the number field is off and never shows the word");
+		assert.match(on, /id="s-job-cap-unlimited"[^>]*checked>/);
+		const off = spendSection({ jobCostCapUsd: 9 }, { window: "month", spentUsd: 0 });
+		assert.match(off, /id="s-job-cap"[^>]*value="9"[^>]*aria-describedby="s-job-cap-help">/);
+		assert.doesNotMatch(off, /id="s-job-cap-unlimited"[^>]*checked/);
+		for (const file of ["composer.js", "screens.js"]) assert.match(ui(file), /unlimitedBox\("(nj-cap|cost-cap)"/, file);
+		assert.match(ui("composer.js"), /dataset\?\.capUnlimited\) \$\(`#\$\{ev\.target\.dataset\.capUnlimited\}`\)\.disabled = ev\.target\.checked/);
+		assert.match(ui("app.js"), /\$\("#cost-cap-unlimited"\)\?\.checked \? "unlimited"/);
+		for (const file of ["board.js", "thread-view.js"]) assert.match(ui(file), /capLabel\(/, file);
 	});
 });
