@@ -544,6 +544,8 @@ describe("panel UI files", () => {
 		assert.doesNotMatch(css, /theme-seg \.seg-btn[^{]*\{[^}]*min-height: 2\.25rem/, "and 44 px high, also with a mouse");
 		assert.doesNotMatch(css, /min-height: 2\.25rem|button\.bcard-title \{ min-height: 0/, "#228: no control below 44 px high, with a mouse either");
 		assert.match(css, /\.role-suggest button\.link \{ min-height: var\(--tap\);/, "#228: the models' Use buttons");
+		assert.match(css, /\.setting:not\(\.col\):has\(> select\.field\) \{ flex-wrap: wrap; \}/, "#397: a Pick for row wraps, the menu drops under its label on a narrow screen");
+		assert.match(css, /\.setting:not\(\.col\) > select\.field \{ flex: 1 1 12rem; width: auto;/, "#397: the menu beside text does not take the whole row, so the label never breaks letter by letter");
 	});
 
 	test("app.js: branch picker has a label, the chosen branch is sent, run output goes through linkify", () => {

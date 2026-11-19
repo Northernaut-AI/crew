@@ -224,6 +224,10 @@ details.entry > summary { display: list-item; min-height: var(--tap); padding: 0
 .setting.col { flex-direction: column; align-items: stretch; gap: 0.5rem; }
 .setting label { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text); cursor: pointer; }
 .setting p { margin: 0.1rem 0 0; font-size: 0.875rem; color: var(--muted); }
+/* A menu beside text takes its own width, never the whole row (#397); too narrow, it drops under the text. */
+.setting:not(.col):has(> select.field) { flex-wrap: wrap; }
+.setting:not(.col):has(> select.field) > .grow { flex: 1 1 8rem; }
+.setting:not(.col) > select.field { flex: 1 1 12rem; width: auto; min-width: 0; }
 p.warn { color: var(--attn); }
 .spend-now { margin: 0; padding: 0 0 0.8rem; font-size: 0.875rem; }
 .setting:has(.switch:checked) .when-off, .setting:not(:has(.switch:checked)) .when-on { display: none; }
