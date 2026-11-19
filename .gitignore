@@ -5,3 +5,4 @@ node_modules/
 *.pem
 *.key
 .superpowers/
+.DS_Store
