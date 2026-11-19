@@ -12,6 +12,7 @@ import { type CrewSettings, readSettings } from "./settings.ts";
 import { asks, type StopId } from "./stops.ts";
 export { liftTier2, tier2BlockNote } from "./tier2-lift.ts"; // moved for this file's limit; flow.ts and the tests import them from here
 import { type Actions, type Job, PrBaseMismatch, type Step, type TestRunner } from "./types.ts";
+import { overCap } from "./config.ts";
 
 /** A `plannedTier2` hit that is only the planner's Tier cell or marker, with no Tier 2 path behind it. */
 const isLabel = (hit: string) => /^step \d+ \(tier 2\)$|^a step marked TIER 2$/.test(hit);
@@ -90,7 +91,7 @@ export function pushNeedsPerson(job: Job, opts: { rewritten: boolean; gateOff: b
 	if (opts.gateOff && on("noGate")) return "push approval is skipped, but this run has no permission gate: a person decides";
 	if (job.pushUrlWas && on("pushUrl")) return `origin's push URL changed since crew last pushed from this folder (was ${job.pushUrlWas}, now ${job.pushUrl}): a person decides`;
 	if (opts.rewritten && on("verdictRewritten")) return "the reviewer asked for changes but listed no [must] item; crew counted it as APPROVE, so a person decides";
-	if (job.costTotal > job.costCap && on("overCap")) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
+	if (overCap(job.costTotal, job.costCap) && on("overCap")) return `cost $${job.costTotal.toFixed(2)} > cap $${job.costCap}: a person decides on the push`;
 	return undefined;
 }
 

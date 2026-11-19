@@ -329,7 +329,7 @@ If crew refuses the start, the reason shows under the field, and the task and th
 
 | Option | Default | Off | On |
 | --- | --- | --- | --- |
-| **Cost cap** | empty: crew's default | | An optional number, at most $50 (`--cost-cap`). Crew stops and asks when the job reaches it. |
+| **Cost cap** | empty: crew's default | | An optional number, at most $50 (`--cost-cap`). Crew stops and asks when the job reaches it. The **No job cap (unlimited)** box under it turns the number off and sends `unlimited` (#396). It needs a cap for all jobs together (Settings). |
 | **Ask me before the work starts** | from [Settings](#settings-tab) (off unless you turned plan approval back on, #188), hidden in CI mode | Work starts as soon as the plan is written (`--skip-plan-approval`). Refused with Skip permissions. | You approve the plan first. |
 | **Ask me before the PR** | from Settings, hidden in CI mode | When the review says APPROVE, crew pushes and opens a PR (`--skip-push-approval`). The stop list still stops the job. It merges only with **Merge my PRs** on in Settings. | Crew stops for you after the review, before the push. |
 | **Merge it for me** | off, hidden in CI mode, never from Settings | crew merges this job's PR with no person approving (`--skip-merge-approval`, #267), through Merge my PRs' checks; a red note says what still stops it (Tier 2, CI change, cost, `crew:hold`). Never an issue job. | You merge the PR yourself, or Merge my PRs does when you approved nothing. |
@@ -517,7 +517,7 @@ A folder with no filled rows has no override. A save with an invalid model name,
 
 ### Spending
 
-**Default cost cap of one job** (blank: $5, at most $50) is the cap of a new job that has no cap of its own (`jobCostCapUsd`). A job's own cap (the **Options** sheet, `--cost-cap`) or a folder's `.crew.json` `costCapUsd` beats it. It applies to new jobs only, and for all folders. It is not the cap for all jobs together: clearing that cap does not change what one job may spend.
+**Default cost cap of one job** (blank: $5, at most $50) is the cap of a new job that has no cap of its own (`jobCostCapUsd`). A job's own cap (the **Options** sheet, `--cost-cap`) or a folder's `.crew.json` `costCapUsd` beats it. It applies to new jobs only, and for all folders. It is not the cap for all jobs together: clearing that cap does not change what one job may spend. Its **No job cap (unlimited)** box saves `"unlimited"` (#396). Crew refuses that save with no **Cap for all jobs together**, and refuses to clear that cap while the default is unlimited. **Resume** and **Change cost cap** on a job page have the same box.
 
 **Cap for all jobs together** is the cap in dollars (blank: no cap), the window (each UTC day, each UTC month, all time), and the spend now in that window. It is one limit on what all jobs together spend, on top of each job's own cap: at the cap no new job or step starts, and a running job stops as over budget at its next check. **Save changes** saves it; it is for all folders, also when **Applies to** names one. A number the browser cannot read is an error, never a removed cap. See [The spending cap for all jobs](budget.md#the-spending-cap-for-all-jobs).
 

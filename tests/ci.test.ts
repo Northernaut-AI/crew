@@ -264,6 +264,15 @@ describe("crew run --ci: what is read from the target repo", () => {
 		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK }), 5, 1), 1, "never raise it");
 		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK.replace("2.00", "500"), ".crew.json": '{"costCapUsd": 0.5}' }), 0.5, 3), 0.5, ".crew.json may lower it");
 		assert.equal(ciCostCap(repo({ ".crew.json": '{"costCapUsd": 50}' }), 50, 2), 2, ".crew.json may not raise it");
+		// #396: unlimited only from the operator; the pack and a number in .crew.json still lower it.
+		assert.equal(parseCiArgs(["--ci", "x", "--cost-cap", "unlimited"], "/cwd").costCap, "unlimited");
+		assert.throws(() => parseCiArgs(["--ci", "x", "--cost-cap", "Unlimited"], "/cwd"), /--cost-cap must be/);
+		assert.equal(ciCostCap(repo(), 5, "unlimited"), "unlimited", "no pack, no .crew.json cap");
+		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK.replace("2.00", "3") }), 5, "unlimited"), 3, "the pack lowers it");
+		assert.equal(ciCostCap(repo({ ".crew.json": '{"costCapUsd": 4}' }), 4, "unlimited"), 4, "a number in .crew.json lowers it");
+		assert.equal(ciCostCap(repo({ ".crew.json": '{"costCapUsd": "unlimited"}' }), "unlimited", 2), 2, ".crew.json unlimited never raises it");
+		assert.throws(() => ciCostCap(repo({ ".crew.json": '{"costCapUsd": "unlimited"}' }), "unlimited"), /a CI job is unlimited only with --cost-cap unlimited/);
+		assert.equal(ciCostCap(repo({ "product-pack.yml": PACK }), "unlimited"), 2, "a pack budget bounds it with no operator cap");
 		const { crew, dir } = ci();
 		const job = await crew.start("t", dir, { ci: { costCap: 1.5 } });
 		assert.equal(job.costCap, 1.5, "PACK budget 2 > operator cap 1.5");
@@ -667,7 +676,7 @@ describe("crew run --ci: the flow", () => {
 		const { start } = ci({ files: { "product-pack.yml": PACK.replace("2.00", "0.35") } });
 		const job = await start();
 		assert.equal(job.status, "done");
-		assert.ok(job.costTotal > job.costCap);
+		assert.ok(job.costTotal > Number(job.costCap));
 		assert.equal(ciExitCode(ciResult(job).status), 0);
 		assert.equal(ciResult(job).costCap, 0.35, "a runner can see that costUsd went past the cap");
 	});

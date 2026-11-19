@@ -27,6 +27,7 @@ import { autoMergeFor, type CrewSettings, folderKey, readSettings } from "./sett
 import { asks } from "./stops.ts";
 import { fromOthersIssue, type Store } from "./store.ts";
 import type { Actions, AutoMergeState, Job } from "./types.ts";
+import { overCap } from "./config.ts";
 
 /** How long each phase waits: for the PR's checks, then for the base's checks on the merge commit. */
 export const AUTO_MERGE_WAIT_MS = 30 * 60_000;
@@ -146,7 +147,7 @@ async function notYet(d: MergeDeps, job: Job, s: AutoMergeState, pr: PrNow, orig
 /** One look of the checks phase: wait with the reason, leave the PR open for good, or merge it. */
 async function mergeLook(d: MergeDeps, job: Job, s: AutoMergeState): Promise<Look> {
 	if (!mergeOn(d, job)) return { leave: "Merge my PRs (autoMerge) is off now for this folder" }; // read again at each look
-	if (job.costTotal > job.costCap && asks(readSettings(d.home), "overCap")) return { leave: `its cost $${job.costTotal.toFixed(2)} is over the cap $${job.costCap}: a person decides` };
+	if (overCap(job.costTotal, job.costCap) && asks(readSettings(d.home), "overCap")) return { leave: `its cost $${job.costTotal.toFixed(2)} is over the cap $${job.costCap}: a person decides` };
 	const origin = prRepo(job);
 	const pr = await readListPr(origin, s.pr, d.exec, d.cwd);
 	// For good: a person closed it, someone merged it, or someone added commits.

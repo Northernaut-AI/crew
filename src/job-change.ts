@@ -1,4 +1,6 @@
+import { dirname } from "node:path";
 import { askCostCap, checkCostCap, setCostCap, takeCostCap } from "./budget.ts";
+import type { CostCap } from "./config.ts";
 import { lockHolder, sendPickMode, takeSentPickMode, withJobLock } from "./job-lock.ts";
 import { checkPickMode, PICK_MODE_LABELS } from "./pick-mode.ts";
 import type { Store } from "./store.ts";
@@ -66,10 +68,10 @@ async function askPickMode(store: Store, id: string, mode: PickMode): Promise<Jo
  * `crew resume --cost-cap --pick-mode` that only hands the changes over and runs no step (#113, #381). Both are checked before either is
  * sent, so a refused mode sends no cap. The job as it will be, with both notes.
  */
-export async function handOverResume(store: Store, id: string, costCap?: number, pickMode?: PickMode): Promise<Job> {
+export async function handOverResume(store: Store, id: string, costCap?: CostCap, pickMode?: PickMode): Promise<Job> {
 	const job = store.load(id);
 	const mode = pickMode === undefined ? undefined : checkPickModeChange(job, pickMode);
-	if (costCap !== undefined) checkCostCap(job, costCap);
+	if (costCap !== undefined) checkCostCap(job, costCap, dirname(store.dir));
 	const capped = costCap === undefined ? undefined : await askCostCap(store, id, costCap);
 	const moded = mode === undefined ? undefined : await askPickMode(store, id, mode);
 	if (capped && moded) return { ...moded, costCap: capped.costCap, note: [capped.note, moded.note].filter(Boolean).join(" ") };
@@ -82,7 +84,7 @@ export async function handOverResume(store: Store, id: string, costCap?: number,
  * A resume in this process (it holds the job's lock): what was sent to a run that ended first, then the person's new cap and mode,
  * saved. The mode is checked before the cap is saved, so a refused mode changes nothing.
  */
-export function takeResumeChanges(job: Job, store: Store, costCap?: number, pickMode?: PickMode): void {
+export function takeResumeChanges(job: Job, store: Store, costCap?: CostCap, pickMode?: PickMode): void {
 	if (takeSentChanges(job, store.dir)) store.save(job);
 	const mode = pickMode === undefined ? undefined : checkPickModeChange(job, pickMode);
 	if (costCap !== undefined) setCostCap(job, costCap, store);

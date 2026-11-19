@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_COST_CAP_USD, repoConfig } from "./config.ts";
+import { type CostCap, MAX_COST_CAP_USD, repoConfig, UNLIMITED } from "./config.ts";
 
 /** All `key: value` pairs of one section of a flat two-level YAML file (product-pack.yml); the first of a repeated key wins. Template placeholders (`<npm test>`) count as unset. */
 export function yamlSection(text: string, section: string): Map<string, string | undefined> {
@@ -68,12 +68,15 @@ export function ciAllowedCommands(repo: string, testCommand: string | undefined)
 
 /**
  * budgets.per_ticket_usd from product-pack.yml (never above crew's maximum), else the config's cap.
- * With `operatorCap` (--cost-cap): the lowest of it, the pack budget and `.crew.json` costCapUsd, each if set.
+ * With `operatorCap` (--cost-cap): the lowest of it, the pack budget and a number `.crew.json` costCapUsd, each if set. Unlimited
+ * (#396, ADR 0041) only when the operator said so and neither of the others sets a number: never from `.crew.json` or the settings alone.
  */
-export function ciCostCap(repo: string, fallback: number, operatorCap?: number): number {
+export function ciCostCap(repo: string, fallback: CostCap, operatorCap?: CostCap): CostCap {
 	const v = Number(yamlValue(readPack(repo), "budgets", "per_ticket_usd"));
 	const pack = Number.isFinite(v) && v > 0 ? Math.min(v, MAX_COST_CAP_USD) : undefined;
+	if (operatorCap === undefined && pack === undefined && fallback === UNLIMITED) throw new Error(`a CI job is unlimited only with --cost-cap ${UNLIMITED}: .crew.json or the settings say costCapUsd ${UNLIMITED}`);
 	if (operatorCap === undefined) return pack ?? fallback;
 	const own = repoConfig(repo)?.costCapUsd;
-	return Math.min(operatorCap, pack ?? Infinity, typeof own === "number" && own > 0 ? own : Infinity);
+	const cap = Math.min(operatorCap === UNLIMITED ? Infinity : operatorCap, pack ?? Infinity, typeof own === "number" && own > 0 ? own : Infinity);
+	return cap === Infinity ? UNLIMITED : cap;
 }

@@ -5,6 +5,7 @@
  * text is plain job or model text: the page escapes it.
  */
 import { parkedOn, shownCommand } from "./asks.js";
+import { capLabel } from "./budget.js";
 import { waitReason } from "./inbox.js";
 import { taskParts } from "./markdown.js";
 import { actionLabel, actionsFor, asksNewCap, formatElapsed, nextAction, pendingFindings, stalled, stopText } from "./render.js";
@@ -12,6 +13,7 @@ import { actionLabel, actionsFor, asksNewCap, formatElapsed, nextAction, pending
 const ROLE = { planner: "Planner", reproducer: "Reproducer", worker: "Worker", reviewer: "Reviewer", coach: "Coach", triager: "Triager" };
 const who = (role) => ROLE[role] ?? String(role ?? "");
 const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const capMoney = (cap) => (cap === "unlimited" ? capLabel(cap) : money(cap)); // #396
 const at = (t) => new Date(t ?? NaN).getTime() || 0;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const firstLine = (text, n = 120) => {
@@ -72,11 +74,11 @@ function nowCard(job) {
 		const step = steps.findLastIndex((s) => s.role === "reviewer" && s.output);
 		return { type: "decision", kind: "review", from: "crew", time, step, title: "Ready for a PR", text: `Review: ${job.verdict ?? "ready"} · create the PR?` };
 	}
-	if (asksNewCap(job)) return { type: "decision", kind: "cap", from: "crew", time, step: steps.findLastIndex((s) => s.error), title: "Cost cap reached", text: `${money(job.costTotal)} of ${money(job.costCap)} spent · continue with a new cap?` };
+	if (asksNewCap(job)) return { type: "decision", kind: "cap", from: "crew", time, step: steps.findLastIndex((s) => s.error), title: "Cost cap reached", text: `${money(job.costTotal)} of ${capMoney(job.costCap)} spent · continue with a new cap?` };
 	if (job.status === "failed" || job.status === "over_budget") {
 		const step = steps.findLastIndex((s) => s.error);
-		const text = job.status === "failed" ? `Failed: ${firstLine(stopText(job))}` : `Over budget: ${money(job.costTotal)} of ${money(job.costCap)}`;
-		return { type: "failed", from: "crew", time, step, title: job.status === "failed" ? "Failed" : "Reached its cost cap", text };
+		const text = job.status === "failed" ? `Failed: ${firstLine(stopText(job))}` : `Over budget: ${money(job.costTotal)} of ${capMoney(job.costCap)}`;
+		return { type: "failed", from: "crew", time, step, title: job.status === "failed" ? "Failed" : job.costCap === "unlimited" ? "Stopped by the cap for all jobs" : "Reached its cost cap", text };
 	}
 	if (nextAction(job.status) === "watch" && !stalled(job)) return null;
 	if (actionsFor(job).some((a) => a === "approve" || a === "reject")) {

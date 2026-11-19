@@ -1249,7 +1249,7 @@ describe("crew flow", () => {
 		const { crew, actions } = make({ planner: [PLAN6], worker: ["W"], reviewer: ["Verdict: APPROVE"] }, { ...DEFAULTS, costCapUsd: 0.25 });
 		let job = await crew.approve((await crew.start("t", "/repo")).id);
 		assert.equal(job.status, "awaiting_push_approval");
-		assert.ok(job.costTotal > job.costCap);
+		assert.ok(job.costTotal > Number(job.costCap));
 		job = await crew.approve(job.id);
 		assert.equal(job.status, "done");
 		assert.equal(actions.pushes, 1);

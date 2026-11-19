@@ -96,7 +96,7 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | `tier2Paths` | List of globs. Replaces the Tier 2 globs of its scope. Empty clears them. Each glob is trimmed, at most 200 characters, with no control character, not starting with `/` or `!` and with no `..` segment. At most 100. |
 | `tier2Exclude` | List of built-in Tier 2 entries to leave out (#143). Replaces the list of its scope. Empty clears it. Only exact entries of the built-in list, never `risk-map.yml`, `.pi/**` or `**/product-pack.yml`, and never half of `package.json` / `**/package.json` or `.env*` / `**/.env*` or `.npmrc` / `**/.npmrc`, also with the other list. |
 | `spendCapUsd` | A number above 0, at most 5000, or `null` to remove the cap and its window. Always for all folders, also with `repo`. |
-| `jobCostCapUsd` | A number above 0, at most 50, or `null` to remove it (the built-in $5 again). The default cost cap of a new job. Always for all folders, also with `repo`. |
+| `jobCostCapUsd` | A number above 0, at most 50, `"unlimited"` (#396, only with `spendCapUsd`), or `null` to remove it (the built-in $5 again). The default cost cap of a new job. Always for all folders, also with `repo`. |
 | `spendWindow` | `day`, `month` or `total`. Only with a cap. |
 | `autoAnswer` | `true` or `false` (#208): for all folders, or with `repo` that folder's own value. |
 | `summaryMinutes` | A whole number from 0 to 1440 (#182). |
@@ -182,7 +182,7 @@ Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). An
 | `engine` | `pi` or `claude` (#195). Only for `run`, not with `ci`, and `claude` is refused with `crew-plain`. |
 | `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
 | `pickMode` | `cost`, `moderate` or `best` (#381). Only for `run`, `resume`, `board` (a pass or `issueNumber`) and a new `list` run; refused for a `run` with `ci` and with `listRun`. Absent: each job takes the `pickMode` of `settings.json` when it starts. A `resume` with `pickMode` follows the `costCap` rule below: with a lock holder or a waiting job the panel adds `--cap-only`, so crew only saves the mode. |
-| `costCap` | Number above 0, at most 50. Only for `run` and `resume`. A `resume` with `costCap` is started even while another run drives the job, when a crew process holds the job's lock or the job waits for a person: the panel then adds `--cap-only`, so crew only saves the cap and never runs the job (#113). Otherwise the busy checks apply as for any resume. |
+| `costCap` | Number above 0, at most 50, or the exact string `"unlimited"` (#396; it needs `spendCapUsd`). Only for `run` and `resume`. A `resume` with `costCap` is started even while another run drives the job, when a crew process holds the job's lock or the job waits for a person: the panel then adds `--cap-only`, so crew only saves the cap and never runs the job (#113). Otherwise the busy checks apply as for any resume. |
 
 ### Examples
 

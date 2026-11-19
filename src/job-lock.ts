@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Engine, StepRequest, StepResult } from "./types.ts";
+import type { CostCap } from "./config.ts";
 
 /**
  * One process at a time moves a job (#44, #55, #75): `<jobs>/<id>.lock`. The process that holds it touches it every few
@@ -241,7 +242,7 @@ export async function requestStop(dir: string, id: string, waitMs = 20_000): Pro
  * A person's new cost cap for a job that another process runs (#113): `<jobs>/<id>.cap`, as `.cancel`. That process takes it at its
  * next check and saves it. Writing the job file instead would be lost: the runner saves its own copy of the job after each step.
  */
-export const sendCostCap = (dir: string, id: string, usd: number): void => sendChange(capFile(dir, id), "costCap", usd);
+export const sendCostCap = (dir: string, id: string, cap: CostCap): void => sendChange(capFile(dir, id), "costCap", cap);
 
 /** The cap a person sent for this job, once (the file goes when read), or undefined. A file that does not parse is an error. */
 export const takeSentCap = (dir: string, id: string): unknown => takeSentChange(capFile(dir, id), "costCap");

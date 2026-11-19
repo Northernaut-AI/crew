@@ -252,7 +252,7 @@ export async function saveSettingsForm() {
 	const { models, error: rowError } = readModelRows("s", ROLES);
 	const cap = $("#s-spend-cap");
 	const spend = spendUpdate(cap.value, cap.validity.badInput, $("#s-spend-window").value);
-	const jobCap = jobCapUpdate($("#s-job-cap").value, $("#s-job-cap").validity.badInput);
+	const jobCap = jobCapUpdate($("#s-job-cap").value, $("#s-job-cap").validity.badInput, $("#s-job-cap-unlimited").checked);
 	const summary = summaryUpdate($("#s-summary").value);
 	if (rowError) return failOn(rowError, `#s-${ROLES.find((r) => rowError.includes(`the ${r}`)) ?? ROLES[0]}-model`);
 	if (spend.error) return failOn(spend.error, "#s-spend-cap");

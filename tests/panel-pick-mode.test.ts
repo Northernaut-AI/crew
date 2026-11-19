@@ -90,7 +90,7 @@ describe("the panel's pick mode", () => {
 		assert.match(screens, /\$\{action === "pick" \? pickModeField\(job\) : ""\}/);
 		assert.match(screens, /data-do="\$\{accept \? "approve" : action === "cap" \|\| action === "pick" \? "resume" : action\}"/, "the sheet sends resume");
 		const app = ui("app.js");
-		assert.match(app, /\[\$\("#cost-cap"\)\?\.value, \$\("#pick-mode"\)\?\.value\]/, "read before the sheet closes");
+		assert.match(app, /\[\$\("#cost-cap-unlimited"\)\?\.checked \? "unlimited" : \$\("#cost-cap"\)\?\.value, \$\("#pick-mode"\)\?\.value\]/, "read before the sheet closes (#396: the No job cap box too)");
 		assert.match(app, /\.\.\.\(pickMode && \{ pickMode \}\)/);
 		assert.match(app, /\.\.\.\(\$\("#b-pick-mode"\)\?\.value && \{ pickMode: \$\("#b-pick-mode"\)\.value \}\)/, "Auto-pick");
 		assert.match(ui("board.js"), /const pickMode = \$\("#si-pick-mode"\)\?\.value;[^\n]*\n[^\n]*\.\.\.\(pickMode && \{ pickMode \}\) \};\n\tcloseSheet\(\);/, "Start job reads the select before the sheet closes");

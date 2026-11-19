@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
-import { type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, type ModelSettings } from "./config.ts";
+import { type CostCap, type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, type ModelSettings } from "./config.ts";
 import { checkJobCostCap, checkSpend, SPEND_WINDOWS, type SpendWindow } from "./settings-spend.ts";
 import { applyModelChoices, checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
@@ -80,8 +80,8 @@ export interface CrewSettings extends OwnerRules {
 	spendCapUsd?: number;
 	/** The window of `spendCapUsd`: a UTC calendar day, a UTC calendar month, or all time. Absent: month. Only with a cap. */
 	spendWindow?: SpendWindow;
-	/** The cost cap of a new job when nothing else sets it (src/settings.ts `settingsConfigFor`): above 0, at most MAX_COST_CAP_USD. `crew run --cost-cap` and a folder's `.crew.json` costCapUsd beat it. Absent: 5. Only here: a job's own cap always stays a number. */
-	jobCostCapUsd?: number;
+	/** The cost cap of a new job when nothing else sets it (src/settings.ts `settingsConfigFor`): above 0, at most MAX_COST_CAP_USD. `crew run --cost-cap` and a folder's `.crew.json` costCapUsd beat it. Absent: 5. "unlimited" (#396) only with spendCapUsd. */
+	jobCostCapUsd?: CostCap;
 	/**
 	 * Crew answers before it asks a person (#208, #179, ADR 0023): the person's precedents, the judge, one automatic first answer per cause.
 	 * Absent: on. A folder's own value under `repos` beats it. Only here, never in `.crew.json`. Off: crew stops for a person as before.
@@ -141,7 +141,7 @@ export interface SettingsUpdate extends OwnerRules {
 	/** The spending cap for all jobs, always global, also with `repo`. null removes it, and its window with it. */
 	spendCapUsd?: number | null;
 	spendWindow?: SpendWindow;
-	jobCostCapUsd?: number | null; // always global, also with `repo`; null removes it (the built-in cap again)
+	jobCostCapUsd?: CostCap | null; // always global, also with `repo`; null removes it (the built-in cap again)
 	autoAnswer?: boolean;
 	summaryMinutes?: number;
 	/** The global value, or the folder's with `repo` (#116). */

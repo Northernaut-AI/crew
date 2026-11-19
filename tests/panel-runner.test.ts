@@ -147,6 +147,8 @@ describe("panel runner: process", () => {
 			assert.throws(() => buildCommand({ action: "resume", profile: "crew", jobId: ID, costCap: bad as never }), /costCap/);
 		}
 		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, costCap: 10 }), /costCap/);
+		assert.deepEqual(buildCommand({ action: "resume", profile: "crew", jobId: ID, costCap: "unlimited" }).args, ["resume", ID, "--cost-cap", "unlimited"], "#396");
+		for (const bad of ["Unlimited", " unlimited", "unlimited "]) assert.throws(() => buildCommand({ action: "resume", profile: "crew", jobId: ID, costCap: bad as never }), /costCap must be a number above 0 and at most 50, or "unlimited"/, bad);
 	});
 
 	test("a board pass is busy for its own folder only (#61)", async () => {

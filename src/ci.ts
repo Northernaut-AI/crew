@@ -6,7 +6,7 @@ import { pinConfig } from "./git-guard.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { refuseNewJob } from "./budget.ts";
 import { redact } from "./ci-pr-body.ts";
-import { MAX_COST_CAP_USD, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS } from "./config.ts";
+import { checkCostCapValue, type CostCap, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS, UNLIMITED } from "./config.ts";
 import { killOrphans, killTree, withoutGitLogin } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import type { Handoff, Job, TestRunner } from "./types.ts";
@@ -33,8 +33,8 @@ export interface CiArgs {
 	result?: string;
 	/** Write the fix here (bundle + handoff.json) instead of pushing and opening the PR. */
 	handoff?: string;
-	/** `--cost-cap <usd>`: the operator's budget for this job; the repo may only lower it. */
-	costCap?: number;
+	/** `--cost-cap <usd or unlimited>`: the operator's budget for this job; the repo may only lower it. */
+	costCap?: CostCap;
 	/** `--confirm-pr`: wait for a human before pushing. */
 	confirmPr?: boolean;
 	/** `--run-hooks`: crew's commits run the repo's hooks. */
@@ -56,11 +56,10 @@ export function optionValue(args: string[], opt: string): string | undefined {
 	return v;
 }
 
-export function parseCostCap(text: string | undefined): number | undefined {
+/** `--cost-cap <usd or unlimited>` (#396): the exact word, or a number in range; undefined when not given. */
+export function parseCostCap(text: string | undefined): CostCap | undefined {
 	if (text === undefined) return undefined;
-	const cap = Number(text);
-	if (!(cap > 0 && cap <= MAX_COST_CAP_USD)) throw new Error(`--cost-cap must be a number above 0 and at most ${MAX_COST_CAP_USD}, got ${text}`);
-	return cap;
+	return checkCostCapValue(text === UNLIMITED ? UNLIMITED : Number(text), "--cost-cap", text);
 }
 
 /** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]` */
@@ -119,8 +118,8 @@ export interface CiResult {
 	proposal?: string;
 	reason?: string;
 	costUsd: number;
-	/** The job's cap. A push is not stopped by it, so `pr_opened` or `ready` can have `costUsd` above it. Absent if no job started. */
-	costCap?: number;
+	/** The job's cap, a number or "unlimited" (#396). A push is not stopped by it, so `pr_opened` or `ready` can have `costUsd` above it. Absent if no job started. */
+	costCap?: CostCap;
 	tests: { before: { command: string | null; exitCode: number | null }; after: { command: string | null; exitCode: number | null } };
 	steps: { role: string; round: number; status: string; costUsd: number }[];
 }
@@ -375,7 +374,7 @@ function agentResult(file: string | undefined): Pick<CiResult, "costUsd" | "cost
 	const empty = failedResult("");
 	try {
 		const r = JSON.parse(readFileSync(file!, "utf8"));
-		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, ...(typeof r.costCap === "number" ? { costCap: r.costCap } : {}), tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
+		return { costUsd: typeof r.costUsd === "number" ? r.costUsd : 0, ...(typeof r.costCap === "number" || r.costCap === UNLIMITED ? { costCap: r.costCap } : {}), tests: r.tests ?? empty.tests, steps: Array.isArray(r.steps) ? r.steps : [] };
 	} catch {
 		return { costUsd: 0, tests: empty.tests, steps: [] };
 	}

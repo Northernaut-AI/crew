@@ -860,6 +860,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `spendLine` | The `crew stats` line. |
 | `spendingLeftUsd` | What the spending cap for all jobs has left, less the running steps' reservations (Infinity with no cap): the most a trial step of `crew improve` or `crew bench` gets. |
 | `capReached` | The stop note when the spend is at the cap or above it, else undefined. |
+| `unlimitedCapRefusal` | Why an unlimited job cap cannot be used now (#396, ADR 0041): there is no `spendCapUsd`. Undefined for a number cap, or with a spending cap. `newJob`, `checkCostCap`, `budgetStop` and the CI start use it. |
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
 | `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
 | `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
@@ -1155,7 +1156,7 @@ The money keys of crew's settings, out of `src/settings.ts` for its file limit.
 | --- | --- |
 | `SPEND_WINDOWS`, `SpendWindow` | The windows of the spending cap: `day` and `month` (UTC calendar), `total`. `src/settings.ts` exports them too. |
 | `checkSpend` | Refuses a `spendCapUsd` that is not a number above 0 and at most `MAX_SPEND_CAP_USD`, a bad `spendWindow`, a window with no cap, and a bad `jobCostCapUsd`. |
-| `checkJobCostCap` | A job's default cost cap (`jobCostCapUsd`): a number above 0 and at most `MAX_COST_CAP_USD`, or an error. Returns the number. |
+| `checkJobCostCap` | A job's default cost cap (`jobCostCapUsd`): a number above 0 and at most `MAX_COST_CAP_USD`, or `"unlimited"` (#396), or an error. Returns it. `checkSpend` refuses `"unlimited"` with no `spendCapUsd`. |
 
 ## src/settings.ts
 
@@ -1317,6 +1318,9 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `ALLOWED_TOOLS` | The most each role can have. |
 | `DEFAULTS` | The default settings. |
 | `MAX_COST_CAP_USD` | The highest cap: 50. |
+| `UNLIMITED`, `CostCap` | A job cost cap of no amount: the exact word `"unlimited"` (#396, ADR 0041). `CostCap` is a number or that word. |
+| `checkCostCapValue` | A job cost cap from any source: `UNLIMITED`, or a finite number above 0 and at most `MAX_COST_CAP_USD`. Else an error that names the word. |
+| `overCap`, `capLeftUsd`, `capText` | A cap's rules: over it (never for unlimited), what it leaves (Infinity for unlimited), and its text (`$5` or `unlimited`). |
 | `MAX_SPEND_CAP_USD` | The highest spending cap for all jobs: 5000. |
 | `TEST_TIMEOUT_MS` | 30 minutes: how long crew's own test run may take, on the host or in a sandbox container. |
 | `SAFE_ARG`, `SAFE_PATH` | Patterns for values passed to Pi. |
@@ -2196,6 +2200,9 @@ Pure helpers for money on the page: the spending cap for all jobs on the Setting
 | Name | Purpose |
 | --- | --- |
 | `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
+| `capLabel` | A job cost cap as text: `$5` or `unlimited` (#396). The same as `capText` in `config.ts`; a test keeps them equal. |
+| `unlimitedBox` | The **No job cap (unlimited)** box next to a cost cap field. Checked, it turns the number field off. |
+| `capFieldValue` | What a job's cost cap field sends: `"unlimited"` when its box is checked, else the number, else nothing. |
 | `SPEND_WINDOWS` | The window choices and their labels. |
 | `spendNow`, `spendShort` | One sentence: the cap and the spend in its window; and the same in a few words for the row on the Settings list. |
 | `spendSection` | Settings, **Spending**: the default cost cap of one job, the cap for all jobs together, its window, the spend now. |

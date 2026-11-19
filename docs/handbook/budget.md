@@ -8,6 +8,7 @@ You can also set one **spending cap for all jobs** together. See [The spending c
 | --- | --- |
 | Default cap | $5 (`jobCostCapUsd` in the settings replaces it) |
 | Highest cap of any job | $50 (`MAX_COST_CAP_USD`) |
+| No job cap | `unlimited`, only with a spending cap for all jobs (`spendCapUsd`) |
 | Cap of a `crew improve` run | $5, fixed |
 | Cap of a `crew bench` run | $5 by default (`--cost-cap`, at most $50) |
 
@@ -50,9 +51,24 @@ Crew sets the cap once, when the job starts, and saves it in the job file. A lat
 | CI job, no `--cost-cap` | `product-pack.yml` `budgets.per_ticket_usd` (at most $50), else `.crew.json` `costCapUsd`, else `jobCostCapUsd`, else $5 |
 | CI job, with `--cost-cap` | The lowest of `--cost-cap`, `budgets.per_ticket_usd` and `.crew.json` `costCapUsd`, each if set |
 
-`--cost-cap` must be above 0 and at most $50.
+`--cost-cap` must be above 0 and at most $50, or the word `unlimited`.
 
-**`jobCostCapUsd` is the default of a job, not a limit for all jobs.** Set it in Settings, Spending, **Default cost cap of one job**, or in `settings.json` (above 0, at most $50). A job always has a cap: there is no "unlimited" job. If you clear **Cap for all jobs together**, each new job still gets `jobCostCapUsd`, or $5 with none. Only the highest value, $50, lets one job spend more. It changes new jobs only; a job that exists keeps its cap (see [Change the cap of a job](#change-the-cap-of-a-job)).
+**`jobCostCapUsd` is the default of a job, not a limit for all jobs.** Set it in Settings, Spending, **Default cost cap of one job**, or in `settings.json` (above 0, at most $50, or `"unlimited"`). If you clear **Cap for all jobs together**, each new job still gets `jobCostCapUsd`, or $5 with none. It changes new jobs only; a job that exists keeps its cap (see [Change the cap of a job](#change-the-cap-of-a-job)).
+
+### No job cap: unlimited (#396)
+
+A job can have no cap of its own: its cap is the exact word `unlimited` (ADR 0041). `Unlimited` or ` unlimited` is an error. Set it with `crew run --cost-cap unlimited`, `crew resume <job> --cost-cap unlimited`, `.crew.json` `"costCapUsd": "unlimited"`, `settings.json` `"jobCostCapUsd": "unlimited"`, or the **No job cap (unlimited)** box next to a cost cap field in the panel.
+
+| Rule | Why |
+| --- | --- |
+| It needs `spendCapUsd`. Without it, crew refuses the cap: a new job, a resume or cap change, and a settings save. | The spending cap for all jobs is then the only bound on a job that loops. A Claude Code step also needs a finite budget (`--max-budget-usd`). |
+| A running or waiting job with an unlimited cap stops at its next check when someone removes `spendCapUsd`. The note names `spendCapUsd`. | The same bound, also after the start. Set a spending cap, or give the job a number cap, then resume it. |
+| The spending cap for all jobs still stops it, as any job. | |
+| A number cap keeps its limit: above 0 and at most $50. | A typo of a few zeros stays an error. |
+| The built-in default stays $5. | Unlimited is never a default unless you set it. |
+| `crew bench` and `crew improve` keep a number cap. | Their cap is on the run, not on a job. |
+
+A worker can write `.crew.json`, so a job can set `costCapUsd: "unlimited"` for later jobs of the folder. The spending cap rule bounds this, and CI refuses it (see [In CI](#in-ci)).
 
 The two uses of the flag differ. On a normal job, it replaces the value in `.crew.json`, also with a higher value. On a CI job, the repo can lower your budget, but it cannot raise it, and the $5 default does not apply.
 
@@ -155,13 +171,16 @@ The next action depends on the verdict:
 - A local job that another crew process runs, or that waits for you, has **Change cost cap** (#113). The first value is the current cap.
 - If the job cannot continue, the page offers only **Reject**, and it says so.
 - New job has an optional **Cost cap** box. It is `--cost-cap` on `crew run`.
-- The API refuses a `costCap` on any action other than `run` and `resume`.
+- Each cost cap field (Settings, New job, **Resume** and **Change cost cap**) has a **No job cap (unlimited)** box (#396). Checked, it turns the number field off and sends `unlimited`. Without a cap for all jobs together, crew refuses it and the page shows the error.
+- A job with no cap shows "$3.00 of unlimited" and no bar.
+- The API refuses a `costCap` on any action other than `run` and `resume`. A `costCap` is a number or the exact word `"unlimited"`.
 
 ## In CI
 
 - The job ends with result status `over_budget` and exit code 3.
 - A CI job with a review that crosses the cap still opens its draft PR, or writes its hand-off. The PR shows the cost.
 - Set a maximum for your run with `--cost-cap`. See [Operator settings](ci-mode.md#operator-settings).
+- A CI job is unlimited only with your `--cost-cap unlimited`. A product-pack budget or a number `costCapUsd` in `.crew.json` still lowers it. A `costCapUsd: "unlimited"` in `.crew.json` or the settings alone is an error: pass `--cost-cap`. The runner's `CREW_HOME` needs `spendCapUsd` too. The result's `costCap` is then `"unlimited"`, and the PR says "with no job cap (unlimited)".
 
 ## On the board
 

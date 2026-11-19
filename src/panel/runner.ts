@@ -14,6 +14,7 @@ import { benchCommand } from "./bench-command.ts";
 import { chatCommand } from "./chat-command.ts";
 import { approvalsArgs, costCapArgs, modelArgs, pickModeArgs } from "./run-args.ts";
 import type { PickMode } from "../types.ts";
+import type { CostCap } from "../config.ts";
 
 /** Same shape as `newJobId` in store.ts. */
 export const JOB_ID = /^j\d{12}[a-z0-9]{4}$/;
@@ -74,8 +75,8 @@ export interface ActionRequest {
 	jobs?: string[];
 	/** chat (#265): the question, for a thread's chat (`jobId`) or a folder's (`repo`). */
 	message?: string;
-	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. */
-	costCap?: number;
+	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. A number, or "unlimited" (#396). */
+	costCap?: CostCap;
 	/** #381: run, board, a new list run: each job's pick mode (absent: Settings). resume: the job's new mode, also while it runs or waits. */ pickMode?: PickMode;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
 	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel" | "dismiss"; /** list, and board with issueNumber and a skip (#123). */ seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean; /** approve of a parked job: grant for this job only, no precedent (#180). */ once?: boolean;

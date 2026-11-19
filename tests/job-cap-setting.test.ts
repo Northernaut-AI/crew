@@ -13,7 +13,21 @@ describe("the default cost cap of a job, in the settings", () => {
 	test("settings.json takes a number above 0 and at most the highest job cap; anything else is refused", () => {
 		assert.deepEqual(checkSettings({ jobCostCapUsd: 20 }), { jobCostCapUsd: 20 });
 		assert.deepEqual(checkSettings({ jobCostCapUsd: MAX_COST_CAP_USD }), { jobCostCapUsd: MAX_COST_CAP_USD });
-		for (const bad of [0, -1, MAX_COST_CAP_USD + 1, "20", Number.NaN, Infinity, null]) assert.throws(() => checkSettings({ jobCostCapUsd: bad }), /jobCostCapUsd must be a number above 0 and at most 50/, String(bad));
+		for (const bad of [0, -1, MAX_COST_CAP_USD + 1, "20", Number.NaN, Infinity, null, "Unlimited", " unlimited"]) assert.throws(() => checkSettings({ jobCostCapUsd: bad }), /jobCostCapUsd must be a number above 0 and at most 50/, String(bad));
+	});
+
+	test("#396: unlimited only with crew's spending cap; a save that removes the spending cap under it is refused", () => {
+		assert.deepEqual(checkSettings({ spendCapUsd: 100, jobCostCapUsd: "unlimited" }), { spendCapUsd: 100, jobCostCapUsd: "unlimited" });
+		assert.throws(() => checkSettings({ jobCostCapUsd: "unlimited" }), /jobCostCapUsd unlimited needs spendCapUsd/);
+		const set = updateSettings({ spendCapUsd: 100 }, { jobCostCapUsd: "unlimited" });
+		assert.equal(set.jobCostCapUsd, "unlimited");
+		assert.throws(() => updateSettings(set, { spendCapUsd: null }), /needs spendCapUsd/);
+		assert.throws(() => updateSettings({}, { jobCostCapUsd: "unlimited" }), /needs spendCapUsd/);
+		const home = tempDir("crew-jobcap-home-");
+		const repo = tempDir("crew-jobcap-repo-");
+		writeFileSync(join(home, "settings.json"), JSON.stringify(set));
+		assert.equal(newJob("a task", repo, settingsConfigFor(home)(repo), {}, home).costCap, "unlimited", "a new job takes the default");
+		assert.throws(() => newJob("a task", repo, settingsConfigFor(home)(repo), { costCap: "unlimited" }, tempDir("crew-jobcap-nocap-")), /no new job: an unlimited job cost cap needs crew's spending cap/);
 	});
 
 	test("the panel's save sets, changes and removes it; it stays global with a folder in the save", () => {
