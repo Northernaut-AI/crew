@@ -20,7 +20,7 @@ export const isSecret = (name: string, value: string | undefined): boolean => !P
  * credential or a helper, and change git's behaviour. Dropped from every step of every engine (`stepEnv`); crew's own push and gh calls
  * run in crew's process and keep them.
  */
-const LOGIN_ACCESS = /^(SSH_AUTH_SOCK|GIT_SSH_COMMAND|VSCODE_GIT_IPC_HANDLE|VSCODE_IPC_HOOK_CLI|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS))$|ASKPASS|^GCM_/i;
+export const LOGIN_ACCESS = /^(SSH_AUTH_SOCK|GIT_SSH_COMMAND|VSCODE_GIT_IPC_HANDLE|VSCODE_IPC_HOOK_CLI|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS))$|ASKPASS|^GCM_/i;
 export const isLoginAccess = (name: string): boolean => LOGIN_ACCESS.test(name);
 
 /** `env` without its secrets (`isSecret`) and unset values; `keep`: names a step needs anyway (ANTHROPIC_API_KEY for Claude Code's login). */

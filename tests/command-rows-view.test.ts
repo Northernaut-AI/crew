@@ -40,7 +40,7 @@ describe("the Rules view and its save, from the installed gate (ADR 0008 phase 2
 		assert.equal(byId(v, "row:all folders:a2")?.neverFires, undefined);
 		assert.deepEqual([byId(v, "row:all folders:o")?.kind, byId(v, "row:all folders:o")?.action], ["outside", "allow"]);
 		assert.equal(b?.inactive, undefined);
-		assert.deepEqual(v.gate, { schema: 3, reads: true });
+		assert.deepEqual(v.gate, { schema: gate.GATE_RULES_SCHEMA, reads: true });
 	});
 
 	test("with a gate of schema below 3, or one whose rules did not load, owner rows are inactive, never active", () => {

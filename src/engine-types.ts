@@ -49,6 +49,8 @@ export interface StepRequest {
 	commandRules?: string;
 	/** With the `gateList` setting on (ADR 0008 phase 3): the value a Pi step sends in place of `commandRules`, with `list: 1` and the owner's exact allowed commands as allow rows. Another engine does not read it and says so (`LIST_PI_ONLY`). */
 	listRules?: string;
+	/** With `listRules`: 0 when the owner turned off every allow-list row (`BuiltRules.listLeft`), for the job-page line only. */
+	listLeft?: number;
 }
 
 /** The job-page line of a step that had `listRules` on an engine other than Pi: crew's own decision there judges a compound command as a whole. */
@@ -71,7 +73,7 @@ export interface StepResult {
 	refusalRules?: Record<string, string>;
 	/** The step's gate marker said schema 3 or later (`Step.gateLog`). */
 	gateLog?: true;
-	/** A warning about the step's gate setup that changes no decision (`gateList` not in force, and why): shown on the job page (`Step.gateNote`). */
+	/** A line about the step's gate setup that changes no decision (`gateList` not in force, and why; or in force, and what a part may be): shown on the job page (`Step.gateNote`). */
 	gateNote?: string;
 }
 

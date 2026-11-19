@@ -1,5 +1,5 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 8db78da (#103: folder writers above a Tier 2 path are Tier 2 writes; #104: compound commands judged part by part behind `list: 1`;
-// #105: `doas` in DANGEROUS, a row `cmd` with `\` or an empty word is unreadable, the marker's `rowsIgnored`; on top of #100 rule ids, GATE_ROWS, CREW_GATE_LOG and #102 CREW_COMMAND_RULES v1, GATE_RULES_SCHEMA 3),
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 5914414 (#108: CREW_TIER2_OFF=1 keeps only crew's Tier 2 globs, ADR 0009; #107: class X of the allow list, the repo's scripts and test runners, behind `run: 1`,
+// `env-not-scrubbed` on a host step, GATE_RULES_SCHEMA 5; on top of #106 the allow list, classes R and T, #103 folder writers, #104 compound commands part by part, #105 `rowsIgnored`, #100 rule ids, GATE_ROWS, CREW_GATE_LOG, #102 CREW_COMMAND_RULES v1),
 // CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
 // Verbatim apart from these four header lines.
 /**
@@ -71,6 +71,12 @@ const GIT_BRANCH_LIST = /^\s*git\s+branch(\s+(-a|-r|-v|-vv|--all|--remotes|--lis
 const GIT_REMOTE_LIST = /^\s*git\s+remote(\s+-v)?\s*$|^\s*git\s+remote\s+get-url\s+\S+\s*$|^\s*git\s+remote\s+show\s+-n\s+\S+\s*$/;
 /** The only redirections a read-only command may have: `2>&1`, `2>/dev/null` and `>/dev/null`, each a word of its own. */
 const HARMLESS_REDIRECT = /(?<=[ \t])(2>&1|2?>[ \t]*\/dev\/null)(?=[ \t\n;&|]|$)/g;
+/** `command` with each harmless redirect that stands outside quotes blanked. Text inside single or double quotes is never changed: a file may be named `k 2>&1 x`, and bash opens that name. */
+const dropHarmless = (command: string, pattern = HARMLESS_REDIRECT) => {
+	let out = command;
+	for (const m of blankQuoted(command).matchAll(pattern)) out = out.slice(0, m.index) + " ".repeat(m[0].length) + out.slice(m.index + m[0].length);
+	return out;
+};
 
 /**
  * Anything but printable ASCII and tab: PowerShell reads U+2018-U+201E as quotes, and bash splits words only on space, tab and newline
@@ -95,7 +101,7 @@ const ENV_DRIVE = /(^|[\s(;|&,=])env:|\benvironment::|\b(hkcu|hklm|hkey_current_
 export function isReadOnly(command: string, cwd?: string, bash = false, platform: NodeJS.Platform = process.platform, fsr = new RealPaths(Infinity, platform), crew = false): boolean {
 	if (NOT_PLAIN.test(command) || readsEnvironmentFile(command) || (!bash && ENV_DRIVE.test(command.replace(/['"`]/g, ""))) || homeCredentialPaths(command, cwd).length) return false;
 	if (!bash) return !SHELL_SYNTAX.test(command) && isSingleReadOnly(command) && !globMayExpandToOption(cwd, command, fsr) && !readsLinkedEnviron(cwd, command, fsr, crew);
-	const parts = readOnlyParts(command.replace(HARMLESS_REDIRECT, " "));
+	const parts = readOnlyParts(dropHarmless(command));
 	if (!parts) return false;
 	for (const part of parts) {
 		const words = shellWords(part);
@@ -162,8 +168,8 @@ export function globMayExpandToOption(cwd: string | undefined, part: string, fsr
 	return false;
 }
 
-/** Read-only commands that read the files they name (`ls`, `echo` or `git status` do not); xxd's second file is refused (`xxdWrites`). */
-const READS_FILES = /^(cat|type|head|tail|od|hexdump|xxd|sort|jq|grep|rg|wc)$/;
+/** Commands that read the files they name (`ls`, `echo` or `git status` do not); xxd's second file is refused (`xxdWrites`). The allow list's readers are here too (ADR 0008 decision 1), so a link among their words is checked as `cat`'s is. */
+const READS_FILES = /^(cat|type|head|tail|od|hexdump|xxd|sort|jq|grep|rg|wc|sed|uniq|cut|nl|column|diff|cmp|gofmt)$/;
 
 /**
  * Whether a read-only part's file words lead, through a symlink, to an environment file, or a recursive read starts at `/`, `/proc` or
@@ -1569,7 +1575,7 @@ function blankQuoted(command: string): string {
 	let quote = "";
 	for (const c of command) {
 		if (quote && c !== quote) {
-			out += "_";
+			out += "_".repeat(c.length); // one `_` for each UTF-16 unit, so a position in the result is the same position in `command`
 			continue;
 		}
 		if (quote) {
@@ -1795,16 +1801,17 @@ export function parseTier2Globs(raw: string | undefined): string[] {
 
 /**
  * Crew's changes to the Tier 2 list: `add` (CREW_TIER2_GLOBS) and `exclude` (CREW_TIER2_EXCLUDE, exact DEFAULT_TIER2
- * entries to drop). A plain array is `add` only.
+ * entries to drop). A plain array is `add` only. `off` (CREW_TIER2_OFF=1, ADR 0009): crew's headless mode, only `add` is Tier 2.
  */
-export type Tier2Extra = string[] | { add: string[]; exclude: string[] };
+export type Tier2Extra = string[] | { add: string[]; exclude: string[]; off?: boolean };
 
 /**
  * Tier 2 globs from risk-map.yml (items under `tier2:`), or the defaults when there is no map; crew's `add` is added to either.
- * Crew's `exclude` removes exact entries of the defaults only, never ALWAYS_TIER2, and is ignored when there is a map (ADR 0004).
+ * Crew's `exclude` removes exact entries of the defaults only, never ALWAYS_TIER2, and is ignored when there is a map (ADR 0004). Crew's `off`: only `add` (ADR 0009).
  */
 export function tier2Globs(cwd: string, extra: Tier2Extra = []): string[] {
-	const { add, exclude } = Array.isArray(extra) ? { add: extra, exclude: [] } : extra;
+	const { add, exclude, off } = Array.isArray(extra) ? { add: extra, exclude: [], off: false } : extra;
+	if (off) return [...add];
 	const file = join(cwd, "risk-map.yml");
 	if (!existsSync(file)) {
 		const removed = new Set(exclude.map((g) => g.trim()));
@@ -2602,7 +2609,7 @@ export function outsidePathsInCommand(cwd: string, raw: string, fsr = new RealPa
 
 /** PowerShell's `2>$null` and `>$null` (`$null` in any case): output thrown away, no file. */
 const POWERSHELL_HARMLESS = /(?<=[ \t])2?>[ \t]*\$null(?=[ \t\n;&|]|$)/gi;
-const harmlessDropped = (command: string, bash: boolean) => command.replace(bash ? HARMLESS_REDIRECT : POWERSHELL_HARMLESS, " ");
+const harmlessDropped = (command: string, bash: boolean) => dropHarmless(command, bash ? HARMLESS_REDIRECT : POWERSHELL_HARMLESS);
 
 function outsidePathsInForm(cwd: string, command: string, fsr: RealPaths, details?: Map<string, string[]>): string[] {
 	const outside = (p: string) => {
@@ -2800,7 +2807,7 @@ const MAX_OUTBOUND_DEPTH = 4;
 /** In the fallback only the rare words, so `cd crew && npm run build` still runs. */
 const CREW_PERSON_RARE = ["merge", "pr-ready", "approve", "fix-pr", "publish"];
 
-function commandName(word: string): string {
+export function commandName(word: string): string {
 	return word.replace(/\\/g, "/").split("/").pop()!.replace(/\.(exe|cmd|bat|ps1)$/i, "").toLowerCase();
 }
 
@@ -4897,14 +4904,14 @@ function mayBeEnvironFile(p: string, segs = p.split("/"), from = 0, s: string[] 
 }
 
 /** Version of what this file decides (ADR 0008); the gate marker sends it so crew can see whether the gate's copy is the one crew tested. Raise it with a rule change crew must know of. */
-export const GATE_RULES_SCHEMA = 3;
+export const GATE_RULES_SCHEMA = 5;
 
 // ---- ADR 0008 phase 2a: rule ids, GATE_ROWS and the one order function (no change to any verdict) ----
 
 /** A built-in row of the gate: `locked` rows can never be turned off by an owner (ADR 0008 decision 4.4; `parseCommandRules` ignores an `off` id of one). */
 export interface GateRow {
 	id: string;
-	kind: "danger" | "outbound" | "crew-state" | "credential" | "environment" | "outside" | "tier2" | "sandbox";
+	kind: "danger" | "outbound" | "crew-state" | "credential" | "environment" | "outside" | "tier2" | "sandbox" | "list";
 	reason: string;
 	locked: boolean;
 }
@@ -4949,6 +4956,100 @@ const dangerRule = (command: string, off: readonly string[] = []) => {
 	return hits.length ? (active.find((r) => r.locked) ?? active[0])?.id : "danger:other";
 };
 
+// ---- ADR 0008 phase 3b: the allow list, classes R (reads) and T (formatters), applied per part behind `list: 1` ----
+
+/** One program (with its subcommand) of the allow list (ADR 0008 decision 1). A part matches only with these options; anything else is unlisted and stays `judge`. */
+export interface ListEntry {
+	/** `list:<name>`: the part's rule, and what an owner puts in `off` to remove the entry. */
+	id: string;
+	/** R reads and writes nothing; T formats files inside the project. Both apply with `list: 1`. X runs the repo's own code and applies only with `list: 1` and `run: 1` (`classXBlocker`). */
+	class: "R" | "T" | "X";
+	/** The command words as typed (`docker context ls`): no path, no glob, no option between them. */
+	cmd: string;
+	/** Options that take no value. A one-letter one may sit in a cluster (`-aq`) unless `exact`. */
+	flags: string[];
+	/** Options whose value is attached (`-n5`, `--name=v`) or the next word. The value is text to the program, never a file. */
+	values: string[];
+	/** Options are whole words only, never a cluster (go's `-l`). */
+	exact?: true;
+	/** The other words: files whose content it prints (`read`: a folder is unlisted), files it only names (`name`), `text`, or a formatter's files and folders (`walk`). Absent: it takes none. */
+	operands?: "read" | "name" | "text" | "walk";
+	min?: number;
+	/** The most operands. An entry with a `max` takes no unquoted glob (bash may expand it to more words). */
+	max?: number;
+	/** Every operand must match. */
+	operand?: RegExp;
+	/** The option that makes a `walk` entry write its operands. */
+	writes?: string;
+	/** Variables that make the program read another config, reach another host or run another program: with one set (in the step's environment or the process) the entry is unlisted. */
+	env?: string[];
+	/** Class X only: the options that make the part unlisted (`refusedFlag`). Every other plain flag is accepted (decision 1): the entry runs the worker's code anyway. */
+	refuse?: string[];
+}
+/** With one of these set, the docker CLI reads another config folder (and runs each `docker-*` file in its `cli-plugins` at `docker info`) or talks to another daemon. */
+const DOCKER_ENV = ["DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"];
+const listEntry = (cls: "R" | "T", cmd: string, flags = "", values = "", more: Partial<ListEntry> = {}): ListEntry => ({ id: `list:${cmd.replace(/ /g, "-")}`, class: cls, cmd, flags: flags.split(" ").filter(Boolean), values: values.split(" ").filter(Boolean), ...more });
+const xEntry = (cmd: string, refuse = "", name = cmd.replace(/ /g, "-")): ListEntry => ({ id: `list:${name}`, class: "X", cmd, flags: [], values: [], refuse: refuse.split(" ").filter(Boolean) });
+/** npm, pnpm and yarn: another folder, another config file, another script shell, options for node. `--config` also stands for pnpm's `--config.<key>=`. */
+/** pytest: a plugin by name (`-p`), an ini override that can add one (`addopts`), a folder it deletes, an upload. */
+const PYTEST_REFUSED = "-p -o --override-ini --basetemp --pastebin";
+const PM_REFUSED = "-C --prefix --dir --cwd --userconfig --globalconfig --script-shell --node-options --use-yarnrc --config";
+
+/**
+ * The allow list, v1. Classes R and T first, then class X (phase 3c, `listedX`): the repo's scripts, test runners and the tools whose repo config can run code or write elsewhere. The programs `isReadOnly` allows keep their own rule (`readonly`, step 5, which no owner can turn off) and are not repeated here.
+ * Only options with the same meaning and arity in GNU and BSD tools are named (or that one of the two refuses). Not listed, because the pin fails: `black` (a planted `pyproject.toml` `include`
+ * makes it print a line of any file it then fails to parse) and `dart format` (an `include` in a planted `analysis_options.yaml` makes it print a line of the included file). Not listed, because
+ * no pin run was seen on a CI machine: `column`, `sw_vers`, `shfmt`. No `xargs` form is listed (a name from input can be a link or a file the direct form refuses). `tests/gate-allow-list.test.ts` pins every entry.
+ */
+export const ALLOW_LIST: readonly ListEntry[] = [
+	listEntry("R", "find", "-print -print0 -prune -o -not -a", "-name -iname -path -type -maxdepth -mindepth -mtime -size -newer", { operands: "name" }), // read by `findArgs`
+	listEntry("R", "sed", "-n", "", { operands: "read" }), // only `sed -n <N[,M]>p <files>` (`sedArgs`)
+	listEntry("R", "uniq", "-c -d -u -i --count --repeated --unique --ignore-case", "-f -s -w --skip-fields --skip-chars --check-chars", { operands: "read", max: 1 }), // a second operand is the file it writes
+	listEntry("R", "cut", "-s -z --complement --only-delimited --zero-terminated", "-b -c -f -d --bytes --characters --fields --delimiter --output-delimiter", { operands: "read" }),
+	listEntry("R", "tr", "-c -C -d -s --complement --delete --squeeze-repeats", "", { operands: "text", min: 1, max: 2 }),
+	listEntry("R", "nl", "-p", "-b -h -f -i -l -n -s -v -w -d", { operands: "read" }),
+	listEntry("R", "diff", "-u -c -q -s -w -b -B -i -a --brief --report-identical-files --ignore-all-space --ignore-space-change --ignore-blank-lines --ignore-case --text --strip-trailing-cr", "-U -C", { operands: "read", min: 2, max: 2 }),
+	listEntry("R", "cmp", "-s -l -b --silent --quiet --print-bytes --verbose", "-n -i --bytes --ignore-initial", { operands: "read", min: 1, max: 2 }),
+	listEntry("R", "stat", "-L --dereference", "-c --format --printf", { operands: "name", min: 1 }),
+	listEntry("R", "file", "-b -i -I -L -h --brief --mime --mime-type --mime-encoding --dereference --no-dereference", "", { operands: "name", min: 1, env: ["MAGIC"] }),
+	listEntry("R", "basename", "-a -z --multiple --zero", "-s --suffix", { operands: "text", min: 1 }),
+	listEntry("R", "dirname", "-z --zero", "", { operands: "text", min: 1 }),
+	listEntry("R", "realpath", "-e -m -L -P -q -s -z --canonicalize-existing --canonicalize-missing --logical --physical --quiet --strip --no-symlinks --zero", "--relative-to --relative-base", { operands: "name", min: 1 }),
+	listEntry("R", "du", "-s -h -a -c -k -m -x --summarize --human-readable --all --total --one-file-system --apparent-size", "-d --max-depth", { operands: "name" }),
+	listEntry("R", "df", "-h -H -k -m -P -i -l -a --human-readable --si --portability --inodes --local --all --total", "", { operands: "name" }),
+	// Any operand but `+FORMAT` sets the clock; `-s`, `--set`, `-f`, `--file`, `-d` and `-r` (which GNU and BSD read differently) are not named.
+	listEntry("R", "date", "-u -R -I -Idate -Ihours -Iminutes -Iseconds -Ins --utc --universal --rfc-email --iso-8601 --iso-8601=date --iso-8601=hours --iso-8601=minutes --iso-8601=seconds --iso-8601=ns --rfc-3339=date --rfc-3339=seconds --rfc-3339=ns", "", { operands: "text", max: 1, operand: /^\+/ }),
+	listEntry("R", "uname", "-a -s -n -r -v -m -p -i -o --all --kernel-name --nodename --kernel-release --kernel-version --machine --processor --hardware-platform --operating-system", "", { max: 0 }),
+	listEntry("R", "arch", "", "", { max: 0 }), // macOS `arch -x86_64 <program>` runs a program: no word at all
+	listEntry("R", "whoami", "", "", { max: 0 }),
+	listEntry("R", "docker ps", "-a -q -s -l --all --quiet --size --latest --no-trunc", "-n -f --last --filter --format", { max: 0, env: DOCKER_ENV }),
+	listEntry("R", "docker images", "-a -q --all --quiet --digests --no-trunc", "-f --filter --format", { operands: "text", max: 1, env: DOCKER_ENV }),
+	listEntry("R", "docker info", "", "-f --format", { max: 0, env: DOCKER_ENV }),
+	listEntry("R", "docker version", "", "-f --format", { max: 0, env: DOCKER_ENV }),
+	listEntry("R", "docker context ls", "-q --quiet", "--format", { max: 0, env: DOCKER_ENV }),
+	listEntry("R", "docker volume ls", "-q --quiet", "-f --filter --format", { max: 0, env: DOCKER_ENV }),
+	listEntry("R", "docker network ls", "-q --quiet --no-trunc", "-f --filter --format", { max: 0, env: DOCKER_ENV }),
+	listEntry("T", "gofmt", "-l -d -w -s -e", "", { operands: "walk", exact: true, writes: "-w" }),
+	...["npm", "pnpm", "yarn"].flatMap((pm) => [xEntry(`${pm} test`, PM_REFUSED), xEntry(`${pm} run`, PM_REFUSED)]),
+	xEntry("yarn", PM_REFUSED), // `yarn <script>`: only a script of `package.json` that is no yarn command (`yarnScript`); after `yarn test` and `yarn run`, which match first
+	xEntry("npx --no-install", "", "npx"), // only a tool of `NPX_TOOLS` that `node_modules/.bin` holds
+	xEntry("make", "-f -C -E -I --file --makefile --directory --eval --include-dir"), // plain target words only, and unlisted while a block or ask row exists
+	xEntry("pytest", PYTEST_REFUSED),
+	xEntry("python -m pytest", PYTEST_REFUSED, "python-pytest"),
+	xEntry("python3 -m pytest", PYTEST_REFUSED, "python3-pytest"),
+	...["test", "vet", "build"].map((sub) => xEntry(`go ${sub}`, "-exec -toolexec -C -fix")),
+	...["test", "check", "clippy", "build", "fmt"].map((sub) => xEntry(`cargo ${sub}`, "--config -Z -C --manifest-path")),
+	xEntry("rustfmt"),
+	xEntry("tsc"),
+	...["flutter", "dart"].flatMap((p) => [xEntry(`${p} test`), xEntry(`${p} analyze`)]),
+	xEntry("eslint", "--rulesdir --resolve-plugins-relative-to --inspect-config"),
+	xEntry("prettier"),
+	xEntry("mypy", "--install-types"),
+	xEntry("ruff"),
+];
+/** The classes of `ALLOW_LIST` that apply with `list: 1` alone (the gate marker's `listClasses`, which adds `"X"` when `classXBlocker` gives none). */
+export const LIST_CLASSES: readonly ("R" | "T")[] = ["R", "T"];
+
 /** Every built-in row of the gate with a stable id (`^[A-Za-z0-9._:-]{1,64}$`). An owner may turn off only the rows with `locked: false` (ADR 0008 decision 4.4, ruling 2). */
 export const GATE_ROWS: readonly GateRow[] = [
 	{ id: "crew-state", kind: "crew-state", reason: "the panel token, settings, job and run files are off limits to every step", locked: true },
@@ -4969,18 +5070,21 @@ export const GATE_ROWS: readonly GateRow[] = [
 	{ id: "tier2:product-pack", kind: "tier2", reason: "product-pack.yml (the CI allow list) can never be changed by a step", locked: true },
 	{ id: "tier2:git", kind: "tier2", reason: "a hook or config in .git runs at the next host git command", locked: true },
 	{ id: "bash-not-sandbox", kind: "sandbox", reason: "with CREW_SANDBOX, bash must be sandbox-bash and powershell is refused", locked: true },
+	{ id: "env-not-scrubbed", kind: "environment", reason: "on a host step class X is listed only when the step's environment holds no secret by name and no git login, and Pi's settings hold no shellCommandPrefix and no shellPath other than bash (ADR 0008 decision 4.5)", locked: true },
+	// The allow list (decision 4.4): off makes the part unlisted, so it goes to Jev.
+	...ALLOW_LIST.map((e): GateRow => ({ id: e.id, kind: "list", reason: e.class === "R" ? `${e.cmd} with the options the gate knows only reads` : e.class === "T" ? `${e.cmd} formats files inside the project` : `${e.id === "list:yarn" ? "yarn <script>" : e.cmd} runs the repo's own code: only with run: 1`, locked: false })),
 ];
 
 /** What the order function and the gate return for one call (ADR 0008, "Order of checks"). */
 export interface GateVerdict {
 	verdict: "allow" | "refuse" | "judge";
-	/** The rule that decided (decision 7): `readonly`, `grant`, `allowed`, `danger:<row>`, `crew-state`, `outbound`, `outside`, `tier2`, `credential`, `environment`, `unchecked`, `jev`... */
+	/** The rule that decided (decision 7): `readonly`, `grant`, `allowed`, `danger:<row>`, `crew-state`, `outbound`, `outside`, `tier2`, `credential`, `environment`, `unchecked`, `jev`... A `judge` has `jev`, or `env-not-scrubbed` when a class X part was unlisted only because the host step's environment is not scrubbed. */
 	rule: string;
 	/** A refusal: what a gate with no one to ask returns. It ends with ` [rule <id>]`, so crew's `Refusals` can read the rule. */
 	note?: string;
 	/** A refusal a person may approve in a session with a UI: the title and the detail they are shown. Absent: never asked. */
 	ask?: { title: string; detail: string };
-	/** `allow` by rule `parts` (ADR 0008 phase 3a): the rule of each part in order (`cd`, `readonly`, `row:<id>`), for the gate log. */
+	/** `allow` by rule `parts` (ADR 0008 phase 3): the rule of each part in order (`cd`, `readonly`, `row:<id>`, `list:<name>`), for the gate log. */
 	parts?: string[];
 	/** `judge` with CREW_COMMAND_RULES read: what the shadow fields ask for (ADR 0008, phase 2b). `exposes`: ask Jev's second question and log it. `runsCode`: a part would be refused as `runs-code`. Neither changes a verdict. */
 	shadow?: { exposes: boolean; runsCode: boolean };
@@ -4999,9 +5103,9 @@ export const askVerdict = (title: string, detail: string, rule: string): GateVer
 export const crewStateNote = (role: string, tool: string, state: string) =>
 	ruleNote(`crew ${role} may not read or change crew's own state (the panel token, settings, job and run files): ${tool}: ${state}`, "crew-state");
 
-/** Tier 2 globs crew adds, and the built-in entries it removes (ADR 0004): for crew roles only. A bad CREW_TIER2_EXCLUDE parses to [] (no excludes). */
+/** Tier 2 globs crew adds, and the built-in entries it removes (ADR 0004): for crew roles only. A bad CREW_TIER2_EXCLUDE parses to [] (no excludes); only CREW_TIER2_OFF `1` is off (ADR 0009). */
 export const crewTier2Extra = (role: string | undefined, env: Readonly<Record<string, string | undefined>>): Tier2Extra =>
-	role ? { add: parseTier2Globs(env.CREW_TIER2_GLOBS), exclude: parseTier2Globs(env.CREW_TIER2_EXCLUDE) } : [];
+	role ? { add: parseTier2Globs(env.CREW_TIER2_GLOBS), exclude: parseTier2Globs(env.CREW_TIER2_EXCLUDE), off: env.CREW_TIER2_OFF === "1" } : [];
 
 export interface CommandGateInput {
 	tool: "bash" | "powershell";
@@ -5021,6 +5125,10 @@ export interface CommandGateInput {
 	fsr?: RealPaths;
 	/** Whether the shell settings leave `*` matching no dotfile for this command (Pi's shell files are the caller's to read, #75). Absent: dotfiles match. */
 	skipsDotfiles?: (command: string) => boolean;
+	/** With CREW_SANDBOX set: the caller checked that the active `bash` tool is sandbox-bash (decision 6 item 3). Absent or false: class X is unlisted on a sandboxed step. */
+	sandboxBash?: boolean;
+	/** The caller read Pi's shell settings (`piShells`) and found a `shellCommandPrefix`, a `shellPath` that is not bash, or settings it cannot read: class X is unlisted (rule `env-not-scrubbed`: the prefix runs before every command and can add names the environment check never sees). Absent: no change. */
+	piShellChanged?: boolean;
 }
 
 /**
@@ -5122,9 +5230,10 @@ export function commandVerdict(i: CommandGateInput): GateVerdict {
 	// 8. owner ask rows: a person decides
 	const asked = rules && rowHit(command, cwd, rules.rows.filter((r) => r.do === "ask"));
 	if (asked) return { verdict: "refuse", rule: `row:${asked.id}`, note: ruleNote(settingText(asked), `row:${asked.id}`), ask: { title: `Your setting asks first: ${asked.id}${asked.note ? ` (${asked.note})` : ""}`, detail: command } };
-	// 9. the parts of a compound command (phase 3a; the allow list's R, T and X entries are the next PR). Not over an environment reader, which step 10 refuses.
+	// 9. the parts of a command: read-only, a `cd` into the project, an owner's row or an allow-list entry (class X only with `run: 1` and its own checks). Not over an environment reader, which step 10 refuses.
+	const x: ClassX = { off: rules ? classXBlocker(rules, env, i.sandboxBash, i.piShellChanged) : "run" };
 	if (rules?.list === 1 && tool === "bash" && !readsEnvironment(command) && link === undefined && !perPartBlocker(env, cwd, fsr)) {
-		const parts = allowedParts(command, cwd, rules, fsr, platform);
+		const parts = allowedParts(command, cwd, rules, fsr, platform, extraTier2, env, x);
 		if (parts) return { verdict: "allow", rule: "parts", parts };
 	}
 	// 10. What cannot be checked (a link that cannot be resolved, over a budget) is asked about too; a reader that follows links goes to Jev.
@@ -5132,7 +5241,7 @@ export function commandVerdict(i: CommandGateInput): GateVerdict {
 	// 10a. an unlisted code runner on a host step with no `run`: shadow only in this phase, logged and never acted on (`exposes` the same, asked by the caller)
 	if (!rules) return { verdict: "judge", rule: "jev" };
 	const shadowed = (v: 0 | 1 | "shadow" | undefined) => v === "shadow" || v === 1;
-	return { verdict: "judge", rule: "jev", shadow: { exposes: shadowed(rules.exposes), runsCode: shadowed(rules.runsCode) && !env.CREW_SANDBOX && !rules.run && runsCode(command) } };
+	return { verdict: "judge", rule: x.unscrubbed ? "env-not-scrubbed" : "jev", shadow: { exposes: shadowed(rules.exposes), runsCode: shadowed(rules.runsCode) && !env.CREW_SANDBOX && !rules.run && runsCode(command) } };
 }
 
 
@@ -5724,14 +5833,14 @@ const statSafe = (p: string) => {
 };
 
 /**
- * ADR 0008 step 9 for `list: 1` (phase 3a): the rule of each part when EVERY part is a `cd` into the project (decision 1), a part that is plainly read-only by `isReadOnly` (run in the folder
- * the earlier `cd`s lead to, after a harmless `NAME=value` prefix), or an owner's exact allow row; undefined for anything else, which stays `judge`. Steps 1 to 3 and 6 ran on the whole text.
+ * ADR 0008 step 9 for `list: 1` (phases 3a to 3c; `x`: whether class X applies): the rule of each part when EVERY part is a `cd` into the project (decision 1), a part that is plainly read-only by `isReadOnly` (run in the folder
+ * the earlier `cd`s lead to, after a harmless `NAME=value` prefix), an owner's exact allow row, or an allow-list entry (`listedPart`); undefined for anything else, which stays `judge`. Steps 1 to 3 and 6 ran on the whole text.
  * A `#` outside quotes may hide the rest of the line from bash, so it is not read. A `cd` counts only where a failing `cd` stops everything after it: it follows `;`, `&&` or nothing, the joiner after it is `&&`, and every
  * later joiner is `&&` or `|`, so no part can run in the folder before the `cd`. A git part runs only in the project root itself (a folder the worker made can
  * pass for a git directory, and its config runs a program).
  */
-export function allowedParts(command: string, cwd: string, rules: CommandRules, fsr: RealPaths, platform: NodeJS.Platform): string[] | undefined {
-	const text = command.replace(HARMLESS_REDIRECT, " ");
+export function allowedParts(command: string, cwd: string, rules: CommandRules, fsr: RealPaths, platform: NodeJS.Platform, tier2: Tier2Extra = [], env: Readonly<Record<string, string | undefined>> = {}, x: ClassX = { off: "run" }): string[] | undefined {
+	const text = dropHarmless(command);
 	if (/(^|[\s;&|])#/.test(blankQuoted(text))) return undefined;
 	const parts = readOnlyParts(text);
 	if (!parts) return undefined;
@@ -5755,8 +5864,310 @@ export function allowedParts(command: string, cwd: string, rules: CommandRules, 
 		}
 		const bare = part.replace(HARMLESS_ASSIGNMENTS, "");
 		const walked = walkWrappers(shellWords(bare));
-		if (walked.index !== 0 || walked.unknown || walked.wrappers.length || !isReadOnly(bare, dir, true, platform, fsr, true)) return undefined;
-		used[k] = "readonly";
+		if (walked.index === 0 && !walked.unknown && !walked.wrappers.length && isReadOnly(bare, dir, true, platform, fsr, true)) {
+			used[k] = "readonly";
+			continue;
+		}
+		const entry = listedPart(bare, dir, cwd, rules, fsr, tier2, env, x);
+		if (!entry) return undefined;
+		used[k] = entry;
 	}
 	return used;
+}
+
+// ---- ADR 0008 phase 3b: how a part matches an allow-list entry ----
+
+interface ListWord {
+	text: string;
+	/** A `*`, `?` or `[` outside quotes: bash expands the word. */
+	glob: boolean;
+}
+
+/** A part's words with quotes dropped (`readOnlyParts` already refused `$`, backticks and a `\` outside single quotes), each with whether bash may expand it as a glob. */
+function listWords(part: string): ListWord[] {
+	const out: ListWord[] = [];
+	let [cur, quote, glob, inWord] = ["", "", false, false];
+	for (const c of `${part} `) {
+		if (quote) {
+			if (c === quote) quote = "";
+			else cur += c;
+		} else if (c === "'" || c === '"') [quote, inWord] = [c, true];
+		else if (c === " " || c === "\t") {
+			if (inWord) out.push({ text: cur, glob });
+			[cur, glob, inWord] = ["", false, false];
+		} else {
+			if (GLOB_CHARS.test(c)) glob = true;
+			cur += c;
+			inWord = true;
+		}
+	}
+	return out;
+}
+
+type ListArgs = { opts: Set<string>; operands: ListWord[] };
+
+/**
+ * The options and operands of an entry's words, or undefined when one is not named by the entry: an unknown option, a long option by a shorter spelling, an option after the first operand
+ * (BSD tools read it as a file), an operand that starts with `-`, a glob in an option or its value, or a glob where the entry bounds its operands.
+ */
+function listArgs(e: ListEntry, words: ListWord[]): ListArgs | undefined {
+	const opts = new Set<string>();
+	const operands: ListWord[] = [];
+	let ended = false;
+	for (let i = 0; i < words.length; i++) {
+		const { text, glob } = words[i];
+		const value = () => (words[++i] && !words[i].glob ? true : undefined);
+		if (ended || operands.length || !text.startsWith("-") || text === "-") {
+			if ((text.startsWith("-") && text !== "-") || (glob && e.max !== undefined)) return undefined;
+			operands.push(words[i]);
+		} else if (glob) return undefined;
+		else if (text === "--") ended = true;
+		else if (e.flags.includes(text)) opts.add(text);
+		else if (e.values.includes(text)) {
+			if (!value()) return undefined;
+			opts.add(text);
+		} else if (text.startsWith("--") || e.exact) {
+			if (!text.startsWith("--") || !text.includes("=") || !e.values.includes(text.split("=")[0])) return undefined;
+			opts.add(text.split("=")[0]);
+		} else {
+			for (let c = 1; c < text.length; c++) {
+				const o = `-${text[c]}`;
+				if (e.flags.includes(o)) opts.add(o);
+				else if (!e.values.includes(o) || (c === text.length - 1 && !value())) return undefined;
+				else {
+					opts.add(o);
+					break;
+				}
+			}
+		}
+	}
+	return { opts, operands };
+}
+
+/** find as an allow set of primaries (decision 1): the start paths, then only the entry's tests, each value one word that bash does not expand. `-newer`'s file is an operand too. */
+function findArgs(e: ListEntry, words: ListWord[]): ListArgs | undefined {
+	let i = 0;
+	while (i < words.length && !words[i].text.startsWith("-")) i++;
+	const operands = words.slice(0, i);
+	if (operands.some((o) => /^[!(),]/.test(o.text))) return undefined; // find's operators, not start paths
+	for (; i < words.length; i++) {
+		const test = words[i].text;
+		if (words[i].glob || !(e.flags.includes(test) || e.values.includes(test))) return undefined;
+		if (!e.values.includes(test)) continue;
+		if (!words[++i] || words[i].glob) return undefined;
+		if (test === "-newer") operands.push(words[i]);
+	}
+	return { opts: new Set(), operands };
+}
+
+/** The only sed: `sed -n <N[,M]>p <files>`, which prints lines and can write or run nothing. */
+function sedArgs(words: ListWord[]): ListArgs | undefined {
+	const [n, script, ...files] = words;
+	if (n?.text !== "-n" || !script || !/^\d+(,\d+)?p$/.test(script.text) || files.some((f) => f.text.startsWith("-"))) return undefined;
+	return { opts: new Set(["-n"]), operands: files };
+}
+
+/**
+ * The id of the allow-list entry (classes R and T) that `part` matches when it runs in `dir`, or undefined: the part is unlisted and the command stays `judge` (decision 1, "How an entry matches").
+ * The program word is as typed; only the entry's options; a character outside printable ASCII or a glob that may expand to an option is unlisted; an entry in `off` is gone.
+ * File operands pass the checks `cat`'s do (`listFilesOk`). What cannot be checked (a budget, an error) is unlisted. Steps 1 and 6 ran on the whole text first, so a `~` word, a path outside
+ * the project, a Tier 2 path, a credential file in the home folder and a git config with a token never get here: those rules are not repeated.
+ */
+function listedPart(part: string, dir: string, cwd: string, rules: CommandRules, fsr: RealPaths, tier2: Tier2Extra, env: Readonly<Record<string, string | undefined>>, x: ClassX): string | undefined {
+	if (NOT_PLAIN.test(part)) return undefined;
+	const words = listWords(part);
+	const e = ALLOW_LIST.find((x) => x.cmd.split(" ").every((w, i) => words[i]?.text === w));
+	if (!e || rules.off.includes(e.id) || e.env?.some((n) => env[n] ?? process.env[n])) return undefined;
+	if (e.class === "X" && x.off) {
+		x.unscrubbed ||= x.off === "env-not-scrubbed";
+		return undefined;
+	}
+	try {
+		if (globMayExpandToOption(dir, part, fsr)) return undefined;
+		const rest = words.slice(e.cmd.split(" ").length);
+		if (e.class === "X") return listedX(e, rest, dir, cwd, rules, fsr, tier2) ? e.id : undefined;
+		const args = e.id === "list:find" ? findArgs(e, rest) : e.id === "list:sed" ? sedArgs(rest) : listArgs(e, rest);
+		if (!args || args.operands.length < (e.min ?? 0) || args.operands.length > (e.max ?? (e.operands ? Infinity : 0)) || args.operands.some((o) => e.operand && !e.operand.test(o.text))) return undefined;
+		const files = e.operands === "text" ? [] : args.operands.map((o) => o.text);
+		return listFilesOk(e, files, args.opts.has(e.writes ?? ""), dir, cwd, fsr, tier2) ? e.id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether an entry's file words (typed in `dir`, a folder of the project reached through no link) pass the existing checks (decision 1, "Every file operand goes through the existing checks"):
+ * no environment file or unresolved link (`environFileLink`), no credential name and no link out of the project or to a Tier 2 path (`readerLinkHits`), nothing outside the project (step 6
+ * refuses a typed outside path first; kept so the walk never leaves the project), and no folder for an entry that prints content (`diff a b` reads every file of two folders). A formatter's
+ * operand (`walk`) is reached through no link, holds no link below it (it may read through one), and when it writes (`writes`) it holds no Tier 2 path (`listWalkHit`; step 6 refuses an operand that is one).
+ */
+function listFilesOk(e: ListEntry, files: string[], writes: boolean, dir: string, cwd: string, fsr: RealPaths, tier2: Tier2Extra): boolean {
+	const root = resolve(cwd);
+	const realRoot = fsr.real(root);
+	// Named from the project root, where the checks know what is outside.
+	const named = files.map((f) => (isAbsolute(f) ? f : join(relative(root, resolve(dir)), f)));
+	if (environFileLink(cwd, named, fsr) !== undefined || readerLinkHits(cwd, ["cat", ...named], fsr).length) return false;
+	const globs = writes ? tier2Globs(cwd, tier2).map((g) => globMatcher(g)) : [];
+	const left = { n: FOLDER_WALK_LIMIT };
+	for (const p of named.flatMap((f) => wordPaths(cwd, f, fsr))) {
+		const abs = resolve(root, p);
+		const rel = relative(root, abs).split(sep).join("/");
+		if (!isUnder(abs, root) || !isUnder(fsr.real(abs), realRoot)) return false;
+		const folder = statSafe(abs)?.isDirectory() ?? false;
+		if (e.operands === "read" && folder) return false;
+		if (e.operands !== "walk") continue;
+		if (relative(join(realRoot, rel), fsr.real(abs)) !== "") return false;
+		if (folder && listWalkHit(abs, rel, globs, left)) return false;
+	}
+	return true;
+}
+
+/**
+ * Whether folder `abs` (`rel` from the project) holds something a formatter must not meet: a symbolic link at any depth, and with `globs` (a part that writes) a Tier 2 path or `.git`.
+ * A folder that cannot be listed, or more than `left` folders, counts (fails closed). `.git` is not entered. Unlike `walkForTier2`, `node_modules` is: a link there is read too.
+ */
+function listWalkHit(abs: string, rel: string, globs: { test(path: string): boolean }[], left: { n: number }): boolean {
+	if (--left.n < 0) return true;
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(abs, { withFileTypes: true });
+	} catch {
+		return true;
+	}
+	return entries.some((d) => {
+		const at = rel ? `${rel}/${d.name}` : d.name;
+		const git = GIT_DIR.test(at);
+		if (d.isSymbolicLink() || (globs.length > 0 && (git || globs.some((g) => g.test(at) || g.test(`${at}/`))))) return true;
+		return d.isDirectory() && !git && listWalkHit(join(abs, d.name), at, globs, left);
+	});
+}
+
+// ---- ADR 0008 phase 3c: class X (runs the repo's code), behind `list: 1` and `run: 1`, and the scrubbed-environment check of a host step ----
+
+/** Crew's secret-name pattern, copied verbatim from crew `src/run.ts` (`SECRET_ENV`: what `scrubbedEnv` drops). A crew test keeps the two equal. */
+export const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_KEY/i;
+/** Crew's no-git-login variables, copied verbatim from crew `src/engine.ts` (`NO_GIT_LOGIN`: what `withoutGitLogin` and `stepEnv` set). A crew test keeps the two equal. */
+export const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass=' 'http.extraHeader='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+/** The one login-access name crew sets itself on a step that drops tokens, copied verbatim from crew `src/engine.ts` (`noGitHubLogin`: an ssh command with no key, no agent, no prompt). A crew test keeps it equal. */
+export const NO_GITHUB_LOGIN = { GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes" };
+/** Names `SECRET_ENV` matches that crew itself sets for a step, which the step needs (crew `stepEnv`: the Jev broker's token). No other `CREW_*` name crew sets matches the pattern. */
+const SCRUB_KEEPS = new Set(["CREW_JEV_TOKEN"]);
+/** Crew's login-access names, copied verbatim from crew `src/engines/secrets.ts` (`LOGIN_ACCESS`: what `isLoginAccess` drops from every step). A crew test keeps the two equal. */
+export const LOGIN_ACCESS = /^(SSH_AUTH_SOCK|GIT_SSH_COMMAND|VSCODE_GIT_IPC_HANDLE|VSCODE_IPC_HOOK_CLI|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS))$|ASKPASS|^GCM_/i;
+
+/** The first name in `env` (the step's bash environment) that shows it is not scrubbed as crew's own test run is (decision 4.5), or undefined: a name `SECRET_ENV` matches, a `LOGIN_ACCESS` name whose value is not exactly what crew sets for it (`NO_GIT_LOGIN`, `NO_GITHUB_LOGIN`), or a `NO_GIT_LOGIN` variable that is missing or has another value. */
+export function unscrubbedName(env: Readonly<Record<string, string | undefined>>): string | undefined {
+	return Object.keys(env).find((k) => env[k] !== undefined && ((SECRET_ENV.test(k) && !SCRUB_KEEPS.has(k)) || (LOGIN_ACCESS.test(k) && env[k] !== ({ ...NO_GIT_LOGIN, ...NO_GITHUB_LOGIN } as Record<string, string>)[k]))) ?? Object.entries(NO_GIT_LOGIN).find(([k, v]) => env[k] !== v)?.[0];
+}
+
+/**
+ * Why class X does not apply, or undefined when it does (decision 4.5): `run` (not `list: 1` with `run: 1`), `bash-not-sandbox` (CREW_SANDBOX is set and the caller did not
+ * confirm that the active bash is sandbox-bash), `env-not-scrubbed` (a host step whose environment `unscrubbedName` names). `env` is the step's bash environment, never read from the process here.
+ */
+export function classXBlocker(rules: CommandRules, env: Readonly<Record<string, string | undefined>>, sandboxBash = false, piShellChanged = false): "run" | "bash-not-sandbox" | "env-not-scrubbed" | undefined {
+	if (rules.list !== 1 || rules.run !== 1) return "run";
+	if (piShellChanged) return "env-not-scrubbed";
+	if (env.CREW_SANDBOX) return sandboxBash ? undefined : "bash-not-sandbox";
+	return unscrubbedName(env) === undefined ? undefined : "env-not-scrubbed";
+}
+
+/** Class X for one command: `off` is `classXBlocker`'s answer; `unscrubbed` is set when a part named a class X entry that only `env-not-scrubbed` kept off the list (the gate log's rule). */
+export interface ClassX {
+	off?: "run" | "bash-not-sandbox" | "env-not-scrubbed";
+	unscrubbed?: boolean;
+}
+
+/**
+ * Whether `text` is an option of `refuse` (a class X entry's refused set), read wide so that a miss is never an allow: a one-letter option anywhere in a one-dash word (`-kf`, `-fx`);
+ * a `--long` option by its name, any shorter spelling of it (npm and GNU getopt take `--pre`, `--f`), with `=value`, or as `--name.key`; a one-dash long option (go's `-exec`) with one dash or two.
+ */
+function refusedFlag(text: string, refuse: string[]): boolean {
+	if (!text.startsWith("-") || text === "-" || text === "--") return false;
+	const name = text.split("=")[0];
+	return refuse.some((r) => (r.length === 2 ? !name.startsWith("--") && name.slice(1).includes(r[1]) : r.startsWith("--") ? name.startsWith("--") && (r.startsWith(name) || name.startsWith(`${r}.`)) : name.replace(/^--/, "-") === r));
+}
+
+/** The tools `npx --no-install` may run: each must be a file of `node_modules/.bin`, so npx can never download a package of that name (decision 1). */
+const NPX_TOOLS = ["eslint", "prettier", "tsc", "vitest", "jest"];
+/** yarn's own commands (classic and berry): `yarn <name>` runs these, never a script of that name, and several run or fetch code (`exec`, `dlx`, `node`, `add`). */
+const YARN_COMMANDS = new Set("access add audit autoclean bin cache check config constraints create dedupe dlx exec explain generate-lock-entry generateLockEntry global help import info init install licenses link list lockfile login logout node npm outdated owner pack patch patch-commit plugin policies prune publish rebuild remove run search set stage tag team test unlink unplug up upgrade upgrade-interactive upgradeInteractive version versions why workspace workspaces".split(" "));
+const MAKE_TARGET = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
+/** Options that make any other class X tool write the files it is given (`cargo clippy --fix`, `tsc -w`), with or without `=value` (`--write=true`), and `-w` in a cluster (`-wc`): read wide, a false walk only unlists. */
+const X_WRITES = /^(--(write|fix|fix-only|add-noqa)(=|$)|-[A-Za-z]*w)/;
+/** Entries that can write files whatever their words are (config files, `--fix=true`, `--add-noqa`, `ruff.toml` `fix = true`, `cargo fmt` over the whole crate): they always walk their folder. */
+const X_WRITERS = new Set(["list:prettier", "list:eslint", "list:ruff", "list:cargo-fmt", "list:rustfmt"]);
+/** tsc options that write files or run another mode (read in lower case: tsc takes option names in any case): build mode, `--init`, emit and build-info files, traces. A `=value` spelling is read the same. */
+const TSC_WRITES = /^--?(build|b|init|incremental|composite|tsbuildinfofile|outdir|outfile|declarationdir|declaration|declarationmap|emitdeclarationonly|sourcemap|generatetrace|generatecpuprofile)(=|$)/;
+/** A key of a `tsconfig*.json` that makes `tsc --noEmit` write anyway (a `.tsbuildinfo`) or names an output folder, or `extends` (a base config the gate does not read may set them): plain text match, so a comment or a string that holds the word also counts (fail closed). */
+const TSCONFIG_WRITES = /incremental|composite|tsBuildInfoFile|outDir|outFile|declarationDir|extends/i;
+
+/** Whether `tsc` is only a type check: `--noEmit` as its own word (no `false` word, no emit or build option), `-p` naming `.` or a `tsconfig*.json` of `dir`, and no `tsconfig*.json` in `dir` or the project root `cwd` that holds a `TSCONFIG_WRITES` word. */
+function tscChecksOnly(rest: ListWord[], dir: string, cwd: string): boolean {
+	const t = rest.map((w) => w.text.toLowerCase());
+	if (!rest.some((w) => w.text === "--noEmit") || t.includes("false") || t.some((w) => TSC_WRITES.test(w))) return false;
+	const p = t.findIndex((w) => /^--?p(roject)?$/.test(w));
+	if (p >= 0 && !(rest[p + 1] && !rest[p + 1].glob && (rest[p + 1].text === "." || /^tsconfig[^/\\]*\.json$/i.test(rest[p + 1].text)))) return false;
+	if (t.some((w) => /^--?p(roject)?=/.test(w))) return false;
+	try {
+		return [...new Set([dir, cwd])].every((d) => readdirSync(d).filter((n) => /^tsconfig.*\.json$/i.test(n)).every((n) => !TSCONFIG_WRITES.test(readRegularFile(join(d, n)))));
+	} catch {
+		return false;
+	}
+}
+
+/** The short flags of npm, pnpm and yarn that a one-dash word of several letters (`-dd`, `-sq`) may spell. Any other such word is read as a long option (npm's nopt takes `-prefix=x`) and is refused or unlisted. */
+const PM_SHORT = /^-[sdqvhgwfyalnS]+$/;
+
+/** Whether `name` is a script of the `package.json` in `dir` that `yarn <name>` runs: no yarn command, and a key of `scripts`. An unreadable file: no. */
+function yarnScript(name: string | undefined, dir: string): boolean {
+	if (!name || YARN_COMMANDS.has(name) || !/^[A-Za-z0-9_][\w:.-]*$/.test(name)) return false;
+	try {
+		const scripts = (JSON.parse(readRegularFile(join(dir, "package.json"))) as { scripts?: Record<string, unknown> }).scripts;
+		return !!scripts && Object.hasOwn(scripts, name) && typeof scripts[name] === "string";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether the words after a class X entry's command (`rest`, typed in `dir`) keep the part listed (decision 1, "Class X takes plain flags except a per-entry refused set"). Unlisted: an option of the
+ * entry's refused set, an `@file` response file (typed, or a name an unquoted glob may expand to), a `make` word that is no plain target (`VAR=value`, a glob) or any `make` while a block or ask row exists,
+ * `yarn <name>` that is no script, `npx` without one of its tools in `node_modules/.bin` of `dir` (a folder reached through no link, the tool's file inside the project). After `--` npm, pnpm and yarn pass
+ * every word to the script, so those words are plain. Every word that is no option, and every `--name=value` value, passes the file checks of `listFilesOk` (links, credential names, the environment file,
+ * inside the project). A tool's part that can write (`X_WRITERS`, whatever its words; or a word of `X_WRITES`) walks every file and folder word and the part's folder for Tier 2, as a class T formatter does.
+ */
+function listedX(e: ListEntry, rest: ListWord[], dir: string, cwd: string, rules: CommandRules, fsr: RealPaths, tier2: Tier2Extra): boolean {
+	let refuse = e.refuse ?? [];
+	let id = e.id;
+	if (e.id === "list:npx") {
+		const tool = rest[0]?.text ?? "";
+		const bin = resolve(dir, "node_modules", ".bin");
+		const realRoot = fsr.real(resolve(cwd));
+		if (rest[0]?.glob || !NPX_TOOLS.includes(tool) || !statSafe(join(bin, tool))?.isFile()) return false;
+		if (relative(join(realRoot, relative(resolve(cwd), bin)), fsr.real(bin)) !== "" || !isUnder(fsr.real(join(bin, tool)), realRoot)) return false;
+		const entry = ALLOW_LIST.find((t) => t.cmd === tool);
+		refuse = entry?.refuse ?? [];
+		id = entry?.id ?? id;
+		rest = rest.slice(1);
+	}
+	if (id === "list:tsc" && !tscChecksOnly(rest, dir, resolve(cwd))) return false;
+	if (e.id === "list:yarn" && (rest[0]?.glob || !yarnScript(rest[0]?.text, dir))) return false;
+	if (e.id === "list:make" && (rules.rows.some((r) => r.do !== "allow") || rest.some((w) => w.glob || (!w.text.startsWith("-") && !MAKE_TARGET.test(w.text))))) return false;
+	const pm = /^list:(npm|pnpm|yarn)/.test(e.id);
+	const end = pm ? rest.findIndex((w) => w.text === "--") : -1;
+	const opts = end < 0 ? rest : rest.slice(0, end);
+	if (opts.some((w) => w.text.startsWith("@") || refusedFlag(w.text, refuse))) return false;
+	// npm's parser reads `-node-options=x` as `--node-options=x` (and any abbreviation of it): read a one-dash word of several letters as the long option it names
+	// npm's parser splits `-q=--node-options=x` and `--force=--script-shell=x` into two options: no option word before `--` holds an `=`
+	if (pm && opts.some((w) => w.text.startsWith("-") && w.text.includes("="))) return false;
+	if (pm && opts.some((w) => /^-[^-].+/.test(w.text) && (refusedFlag(`-${w.text}`, refuse) || !PM_SHORT.test(w.text.split("=")[0])))) return false;
+	// `tsc *` with a file named `@args`: bash gives the tool a response file
+	if (rest.some((w) => w.glob && GLOB_CHARS.test(w.text[0])) && readdirSync(dir).some((n) => n.startsWith("@"))) return false;
+	const files = rest.flatMap((w) => (!w.text.startsWith("-") ? [w.text] : w.text.includes("=") ? [w.text.slice(w.text.indexOf("=") + 1)] : [])).filter(Boolean);
+	// A script or a Makefile writes what its own code says, whatever the words: no walk can bound it. A writer walks its folder always: no option can say it writes nothing.
+	const writes = !pm && id !== "list:make" && (X_WRITERS.has(id) || rest.some((w) => X_WRITES.test(w.text)));
+	if (writes) files.push(".");
+	// cargo finds Cargo.toml upward and `--all`, `-p` or rustfmt's `mod` reach files outside the part's folder: these walk the whole project
+	if (writes && (id.startsWith("list:cargo") || id === "list:rustfmt")) files.push(resolve(cwd));
+	return listFilesOk({ ...e, operands: writes ? "walk" : "name" }, files, writes, dir, cwd, fsr, tier2);
 }

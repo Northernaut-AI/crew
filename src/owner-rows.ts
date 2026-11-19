@@ -4,7 +4,7 @@ import { loadRowsApi, type RowsApi } from "./gate-rows-api.ts";
 import { deleterProblem, type OutsideRow, RESERVED_PREFIX } from "./owner-row-keys.ts";
 import { ownerCommandsFor } from "./owner-job.ts";
 import { ownerRulesFor } from "./owner-rules.ts";
-import { warnOnce } from "./pi-markers.ts";
+import { isListId, warnOnce } from "./pi-markers.ts";
 import { sandboxWidens } from "./sandbox.ts";
 import { readSettings, repoEntry } from "./settings.ts";
 import type { Job } from "./types.ts";
@@ -14,7 +14,7 @@ import type { CommandRow } from "./owner-row-keys.ts";
  * The owner's command rows for one step, as CREW_COMMAND_RULES v1 (northernaut-pi ADR 0008 decision 4, ADR 0029), built only from the new settings keys:
  *   `commandRows` (block, ask)  -> `rows` with the same `do`
  *   `outsideRows`               -> `outside`
- *   `turnedOff`                 -> `off`, only ids the installed gate marks `locked: false`, never a folder deleter (`FOLDER_DELETERS`)
+ *   `turnedOff`                 -> `off`, only ids the installed gate marks `locked: false`, never a folder deleter (`FOLDER_DELETERS`); an allow-list id (`list:<name>`, a `GATE_ROWS` row of kind `list`) only in the `list: 1` value
  * `allowedCommands` and `askOnly` are NOT mapped: they keep their behaviour on every engine (grants, CREW_ALLOWED_COMMANDS, crew's own list mode).
  * No new key set: no variable and no gate rules loaded, so a step behaves as before. `exposes` and `runsCode` are never sent (northernaut-pi #101).
  * `gateList` on (ADR 0008 phase 3, #299 item 3): a second value, `list`, for Pi steps only, with `list: 1` and the owner's exact allowed commands as `allow` rows
@@ -30,6 +30,8 @@ export interface BuiltRules {
 	json?: string;
 	/** With `gateList` on: the value a Pi step sends in place of `json` (`list: 1`, and the owner's exact allowed commands as allow rows). */
 	list?: string;
+	/** With `list`: 0 when the owner turned off every allow-list row of the installed gate (absent otherwise). For the job-page line; the gate does not read it. */
+	listLeft?: number;
 }
 
 /** The gate's limit on `rows` (ADR 0008 decision 4). */
@@ -55,8 +57,8 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 	const own = !job.ci && !job.pushTo && !job.plain; // off and outside allow lower a refusal: only for the person's own local job (as `ownerCommandsFor`)
 	const rows = mine.commandRows.map((r: CommandRow) => ({ ...r }));
 	const outside = mine.outsideRows.filter((r: OutsideRow) => own || r.do !== "allow");
-	const wantOff = own ? mine.turnedOff : [];
 	const listed = mine.gateList && !job.plain;
+	const wantOff = own ? mine.turnedOff.filter((id) => listed || !isListId(id)) : []; // an allow-list id is sent only with `list: 1`: without it, it is no reason to load the gate's rules
 	if (!rows.length && !outside.length && !wantOff.length && !listed) return undefined;
 	const slash = backslashProblem(rows); // before loading the gate: the reason is crew's own and needs no gate
 	if (slash) throw unreadable(slash);
@@ -64,8 +66,12 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 		throw new Error(`crew refuses this step: crew could not load the installed gate's rules to check your command rows (${e instanceof Error ? e.message : String(e)})`);
 	}));
 	const unlocked = new Set(gate.GATE_ROWS.filter((r) => !r.locked).map((r) => r.id));
-	const off = wantOff.filter((id) => unlocked.has(id) && !deleterProblem(id));
-	const value = (list: 0 | 1, all: object[]) => JSON.stringify({ v: 1, list, run: runsWorkerCode(job) ? 1 : 0, ...(all.length ? { rows: all } : {}), ...(off.length ? { off } : {}), ...(outside.length ? { outside } : {}) });
+	const listIds = new Set(gate.GATE_ROWS.filter((r) => r.kind === "list").map((r) => r.id));
+	const usable = mine.turnedOff.filter((id) => unlocked.has(id) && !deleterProblem(id));
+	const off = usable.filter((id) => own && !listIds.has(id));
+	// An allow-list row (`list:<name>`) applies only with `list: 1`, and turning it off only asks more: it goes with that value alone, for every job that sends it.
+	const offFor = (list: 0 | 1) => (list ? [...off, ...usable.filter((id) => listIds.has(id))] : off);
+	const value = (list: 0 | 1, all: object[]) => JSON.stringify({ v: 1, list, run: runsWorkerCode(job) ? 1 : 0, ...(all.length ? { rows: all } : {}), ...(offFor(list).length ? { off: offFor(list) } : {}), ...(outside.length ? { outside } : {}) });
 	const read = (json: string) => gate.parseCommandRules(json, env);
 	const checked = (json: string): string => {
 		const parsed = read(json);
@@ -80,7 +86,7 @@ export async function commandRulesFor(job: Job, home: string, api?: RowsApi, env
 	const taken = exact.filter((cmd) => read(value(1, [...rows, row(cmd, 0)])).status === "ok").slice(0, MAX_ROWS - rows.length).map(row);
 	const allow = read(value(1, [...rows, ...taken])).status === "ok" ? taken : [];
 	if (allow.length < exact.length) warnOnce(`crew: ${exact.length - allow.length} of your allowed commands ${exact.length - allow.length === 1 ? "is" : "are"} not matched inside a compound command (the gate's limits on rows); each still runs alone.`);
-	return { ...(json === undefined ? {} : { json }), list: checked(value(1, [...rows, ...allow])) };
+	return { ...(json === undefined ? {} : { json }), list: checked(value(1, [...rows, ...allow])), ...([...listIds].every((id) => usable.includes(id)) ? { listLeft: 0 } : {}) };
 }
 
 /**

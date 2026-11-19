@@ -43,6 +43,8 @@ export interface RuleRow {
 export const BLOCK_NOTE = "stops the command when it is typed; it does not stop code the worker writes and then runs";
 const NO_ROWS = (gate: GateView | undefined) => (gate?.problem ? `the installed gate's rules could not be read (${gate.problem})` : `the installed gate (schema ${gate?.schema ?? "unknown"}) does not read command rows: update northernaut-pi`);
 
+/** The `kind` of a `GATE_ROWS` row that is an allow-list entry (northernaut-pi e9a7596): it allows a part of a command, with `gateList` on. */
+export const LIST_KIND = "list";
 const REPLACED = "a row of this folder has the same id and replaces it here";
 /** The gate's marker names such a row in `rowsIgnored` (northernaut-pi 8db78da). */
 export const DEAD_ROW = "the gate ignores this row: its path leads into your home folder, crew's home or Pi's agent folder, so it allows nothing";
@@ -60,7 +62,7 @@ export function rulesView(settings: CrewSettings, folder?: string, gate?: GateVi
 	const inheritedOff = own ? (settings.turnedOff ?? []).filter((id) => !off.includes(id)) : [];
 	const fromGate = (gate?.rows ?? []).map((r): RuleRow => {
 		const keep = r.locked ? GATE_LOCK : deleterProblem(r.id) ? DELETER_LOCK : undefined;
-		return { id: r.id, source: "gate", action: "refuse", kind: r.kind, pattern: r.id, reason: r.reason, ...(keep ? { locked: keep } : inheritedOff.includes(r.id) ? { off: true as const, inherited: true as const } : { canTurnOff: true as const, ...(off.includes(r.id) ? { off: true as const } : {}) }) };
+		return { id: r.id, source: "gate", action: r.kind === LIST_KIND ? "allow" : "refuse", kind: r.kind, pattern: r.id, reason: r.reason, ...(keep ? { locked: keep } : inheritedOff.includes(r.id) ? { off: true as const, inherited: true as const } : { canTurnOff: true as const, ...(off.includes(r.id) ? { off: true as const } : {}) }) };
 	});
 	const gateRows = live ? fromGate : [
 		...GATE_DANGEROUS.map((r, i): RuleRow => ({ id: `dangerous:${i}`, source: "gate", action: "refuse", pattern: r.pattern, reason: r.reason, locked: GATE_LOCK })),

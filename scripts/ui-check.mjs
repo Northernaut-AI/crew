@@ -299,7 +299,7 @@ try {
 				// ADR 0008 phase 3: the compound-commands switch is off by default, shows its risk line, and a save keeps it.
 				if (await page.locator("#s-gate-list").isChecked()) throw new Error("gateList is on by default");
 				const risk = await page.locator("#s-gate-list-risk").innerText();
-				if (!risk.startsWith("Compound commands whose every part is read-only run without asking. A part may also be one of your exact allowed commands")) throw new Error(`the gateList risk line reads: ${risk}`);
+				if (!risk.startsWith("Compound commands whose every part is read-only or on the gate's allow list run without asking. A part may also be one of your exact allowed commands")) throw new Error(`the gateList risk line reads: ${risk}`);
 				for (const on of [true, false]) {
 					await page.locator("#s-gate-list").setChecked(on);
 					await page.click("[data-save-settings]");

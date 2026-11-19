@@ -21,6 +21,8 @@ export const COMMAND_RULES_VAR = "CREW_COMMAND_RULES";
 export const RESTRICTING_VARS: readonly string[] = [COMMAND_RULES_VAR];
 /** The first GATE_RULES_SCHEMA whose gate reads CREW_COMMAND_RULES (northernaut-pi c189c06, ADR 0008 phase 2b). */
 export const COMMAND_RULES_SCHEMA = 3;
+/** The first GATE_RULES_SCHEMA whose gate has the allow list and names its classes in the marker's `listClasses` (northernaut-pi e9a7596, ADR 0008 phase 3b). */
+const LIST_SCHEMA = 4;
 /**
  * Sent variables whose loss only makes a gate ask more (ADR 0008 decision 6, item 4): a missing or silent gate marker is warned about and the step runs.
  * CREW_TIER2_EXCLUDE removes built-in entries and CREW_TIER2_OFF (ADR 0036) turns the rest off, so a gate that drops either is stricter, never looser.
@@ -39,14 +41,19 @@ export interface RulesSent {
 	outsideAllow?: string[];
 	list?: number;
 	run?: number;
+	/** How many `off` ids are allow-list rows (`list:<name>`): the owner turned those off. */
+	listOff?: number;
 }
+
+/** An id of an allow-list row of the gate (`GATE_ROWS` kind `list`), by its form: for crew's own text, and before the gate's rules are loaded. */
+export const isListId = (id: unknown): boolean => typeof id === "string" && id.startsWith("list:");
 
 /** The counts in the value crew built for a step (a JSON object it made itself), or undefined when it sent none. */
 export function commandRulesSent(env: NodeJS.ProcessEnv): RulesSent | undefined {
 	if (env[COMMAND_RULES_VAR] === undefined) return undefined;
 	const v = JSON.parse(env[COMMAND_RULES_VAR]) as { rows?: { do: string }[]; outside?: { id: string; do: string }[]; off?: unknown[]; list?: number; run?: number };
 	const count = (d: string) => (v.rows ?? []).filter((r) => r.do === d).length;
-	return { block: count("block"), ask: count("ask"), allow: count("allow"), outside: v.outside?.length ?? 0, ...(v.rows ? { rows: true as const } : {}), ...(v.off ? { off: v.off.length } : {}), ...(v.outside?.some((r) => r.do === "allow") ? { outsideAllow: v.outside.filter((r) => r.do === "allow").map((r) => r.id) } : {}), ...(v.list !== undefined ? { list: v.list } : {}), ...(v.run !== undefined ? { run: v.run } : {}) };
+	return { block: count("block"), ask: count("ask"), allow: count("allow"), outside: v.outside?.length ?? 0, ...(v.rows ? { rows: true as const } : {}), ...(v.off ? { off: v.off.length } : {}), ...(v.off?.some(isListId) ? { listOff: v.off.filter(isListId).length } : {}), ...(v.outside?.some((r) => r.do === "allow") ? { outsideAllow: v.outside.filter((r) => r.do === "allow").map((r) => r.id) } : {}), ...(v.list !== undefined ? { list: v.list } : {}), ...(v.run !== undefined ? { run: v.run } : {}) };
 }
 
 /** What a step needs from the markers: a sandbox marker (the step runs in a container) and, for each restricting variable crew sent, how many entries it held. */
@@ -186,6 +193,32 @@ export function listRunNote(d: unknown, sent: RulesSent): string | undefined {
 	const off = (["list", "run"] as const).filter((k) => sent[k] !== undefined && d[k] !== sent[k]);
 	if (off.length) return `crew: the gate did not echo ${off.join(" and ")} as sent (${off.map((k) => `${k} ${said(d[k])}, sent ${sent[k]}`).join("; ")}); the step ran: it only asks more.`;
 	return sent.list === 1 && d.listLive !== true ? whole(typeof d.path === "string" && d.path ? said(d.path) : "the installed gate has no part-by-part judgement: update northernaut-pi") : undefined;
+}
+
+/** The allow-list classes crew knows by name (northernaut-pi ADR 0008 decision 1): reads, formatters, programs that run project code. */
+const LIST_CLASS_NAMES: readonly string[] = ["R", "T", "X"];
+/** The first GATE_RULES_SCHEMA with class X (northernaut-pi 90e935a, ADR 0008 phase 3c): its marker names X only when X applies in the step. */
+const X_SCHEMA = 5;
+/** Said when crew sent `run: 1` and the gate did not list class X: the gate checks these itself (ADR 0008 decision 4.5, #273) and does not say which one failed. */
+export const NO_CLASS_X = "; the repo's scripts and test runners (class X) are not listed in this step: the gate lists them on this machine only when the step's environment holds no secret by name and no git login, and Pi's settings hold no shellCommandPrefix and no shellPath other than bash; in a sandbox only through sandbox-bash";
+
+/**
+ * With `list: 1` sent and in force (`listLive`): what a part of a command may be in this step. Not a warning: the job page says it.
+ * The classes are the marker's `listClasses`, each known letter once, and only from a gate of schema 4 or later (northernaut-pi e9a7596); any other gate has no allow list, and that is said.
+ * `listLeft`: 0 when every allow-list row is turned off (`BuiltRules.listLeft`); no listed program is named then.
+ * With `run: 1` sent to a gate of schema 5 or later that names no X, `NO_CLASS_X` says why the repo's scripts and test runners still go to Jev.
+ */
+export function listLiveNote(d: unknown, sent: RulesSent, listLeft?: number): string | undefined {
+	if (sent.list !== 1 || !isObject(d) || "error" in d || d.rules !== "ok" || d.list !== 1 || d.listLive !== true) return undefined;
+	const has = typeof d.schema === "number" && d.schema >= LIST_SCHEMA && Array.isArray(d.listClasses);
+	const classes = has ? LIST_CLASS_NAMES.filter((c) => (d.listClasses as unknown[]).includes(c)) : [];
+	const may = [
+		"read-only",
+		...(classes.length && listLeft !== 0 ? [`listed ${classes.join("/")} programs${sent.listOff ? " (rows you turned off excluded)" : ""}`] : []),
+		...(sent.allow ? ["your exact allowed commands"] : []),
+	];
+	const noX = sent.run === 1 && has && (d.schema as number) >= X_SCHEMA && !classes.includes("X") && listLeft !== 0;
+	return `gateList: the gate judged each command of this step per part: ${may.join(", ")}${classes.length ? "" : " (the installed gate has no allow list: update northernaut-pi)"}${noX ? NO_CLASS_X : ""}`;
 }
 
 const warned = new Set<string>();
