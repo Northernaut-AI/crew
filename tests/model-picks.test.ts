@@ -3,11 +3,11 @@ import { describe, test } from "node:test";
 import { ALLOWED_TOOLS, applyPicks, DEFAULTS, jobConfig } from "../src/config.ts";
 import { configModels } from "../src/gate-proof.ts";
 import { checkSettings } from "../src/settings.ts";
-import { laterPick, parsePicks, pickedWhy, routableChoices } from "../src/model-picks.ts";
+import { laterPick, parsePicks, pastResults, pickedWhy, routableChoices } from "../src/model-picks.ts";
 import { stepModel } from "../src/review-model.ts";
 import { prBody } from "../src/flow-steps.ts";
 import { judgeModel } from "../src/flow-judge.ts";
-import type { Job, Role } from "../src/types.ts";
+import type { Job, Role, Step } from "../src/types.ts";
 
 /** ADR 0037: the model picker. */
 
@@ -147,5 +147,68 @@ describe("review fixes (ADR 0037)", () => {
 		const judge = judgeModel(DEFAULTS, job);
 		assert.notEqual(judge.model, DEFAULTS.models.reviewer);
 		assert.equal(judgeModel(DEFAULTS).model, DEFAULTS.models.reviewer, "no picks: as before");
+	});
+});
+
+describe("pastResults: each entry's past results in this folder (#374)", () => {
+	const W1 = "anthropic/w1:high";
+	const W2 = "anthropic/w2:low";
+	const R1 = "openai/r1";
+	const lists = { worker: [W1, W2], reviewer: [R1, "zai/r2"] };
+	const now = { id: "now", repo: "/repo", createdAt: "2026-11-18T12:00:00.000Z" };
+	const step = (role: Role, round: number, model: string, cost = 0, output = ""): Step => ({ role, round, sessionId: "s", model, status: "done", startedAt: "", cost, output });
+	let n = 0;
+	const past = (steps: Step[], o: Partial<Job> = {}): Job => {
+		n++;
+		const createdAt = `2026-11-01T00:00:${String(n % 60).padStart(2, "0")}.000Z`;
+		return { id: `j${n}`, task: "t", repo: "/repo", branch: "b", status: "done", round: 1, steps, costTotal: 0, costCap: 1, createdAt, updatedAt: "", ...o };
+	};
+	const line = (lines: string[], entry: string) => lines.find((l) => l.startsWith(`- worker ${entry}:`) || l.startsWith(`- reviewer ${entry}:`));
+
+	test("counts first-review approvals, review rounds and cost per role and entry", () => {
+		const j1 = past([step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: APPROVE")]);
+		const j2 = past([step("worker", 1, W1, 0.3), step("reviewer", 1, R1, 0.1, "Verdict: REQUEST CHANGES\n- [must] x"), step("worker", 2, W2, 0.5), step("reviewer", 2, R1, 0.1, "Verdict: APPROVE")]);
+		assert.deepEqual(pastResults([j1, j2], now, lists), [
+			`- worker ${W1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.25 per job`,
+			`- worker ${W2}: 1 job, 1 approved by their first review, 1 review rounds, $0.50 per job`,
+			`- reviewer ${R1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.15 per job`,
+			"- reviewer zai/r2: no past jobs",
+		]);
+	});
+
+	test("only done jobs of this folder count", () => {
+		const jobs = [past([step("worker", 1, W2)], { status: "needs_human" }), past([step("worker", 1, W2)], { status: "failed" }), past([step("worker", 1, W2)], { repo: "/other" })];
+		assert.equal(line(pastResults(jobs, now, lists), W2), `- worker ${W2}: no past jobs`);
+		const worktree = past([step("worker", 1, W2), step("reviewer", 1, R1, 0, "Verdict: APPROVE")], { repo: "/wt/x", baseRepo: "/repo" });
+		assert.match(line(pastResults([...jobs, worktree], now, lists), W2) ?? "", /: 1 job, 1 approved/, "a worktree job counts for its main checkout");
+		assert.match(line(pastResults([worktree], { ...now, repo: "/wt/y", baseRepo: "/repo" }, lists), W2) ?? "", /: 1 job/, "and for a worktree job of the same checkout");
+	});
+
+	test("never the job itself or a later job", () => {
+		const self = past([step("worker", 1, W2)], { id: "now" });
+		const later = past([step("worker", 1, W2)], { createdAt: "2026-11-19T00:00:00.000Z" });
+		assert.equal(line(pastResults([self, later], now, lists), W2), `- worker ${W2}: no past jobs`);
+	});
+
+	test("only the last 20 done jobs", () => {
+		const at = (i: number) => `2026-11-0${1 + Math.floor(i / 10)}T00:00:${String(i).padStart(2, "0")}.000Z`;
+		const jobs = Array.from({ length: 21 }, (_, i) => past([step("worker", 1, i === 0 ? W2 : W1)], { createdAt: at(i) }));
+		const lines = pastResults(jobs.reverse(), now, lists);
+		assert.equal(line(lines, W2), `- worker ${W2}: no past jobs`, "the oldest of 21 is left out, whatever the list order");
+		assert.match(line(lines, W1) ?? "", /: 20 jobs,/);
+	});
+
+	test("a fallback step counts for the model it ran on", () => {
+		const j = past([{ ...step("worker", 1, W2, 0.4), fallbackFrom: { model: W1, reason: "down" } }, step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
+		const lines = pastResults([j], now, lists);
+		assert.equal(line(lines, W1), `- worker ${W1}: no past jobs`);
+		assert.equal(line(lines, W2), `- worker ${W2}: 1 job, 1 approved by their first review, 1 review rounds, $0.40 per job`);
+	});
+
+	test("a REQUEST CHANGES with no [must] item counts as approved", () => {
+		const j = past([step("worker", 1, W1), step("reviewer", 1, R1, 0, "Verdict: REQUEST CHANGES\n- [nit] a name")]);
+		assert.match(line(pastResults([j], now, lists), W1) ?? "", /: 1 job, 1 approved by their first review/);
+		const unreviewed = past([step("worker", 1, W1)]);
+		assert.match(line(pastResults([unreviewed], now, lists), W1) ?? "", /: 1 job, 0 approved by their first review, 0 review rounds/, "no review: not approved");
 	});
 });

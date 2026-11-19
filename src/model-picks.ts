@@ -1,12 +1,16 @@
 import { type CrewConfig, PICK_ROLES } from "./config.ts";
+import { jobRepo } from "./decisions.ts";
 import { runsOnClaudeCode } from "./gate-proof.ts";
-import { cleanModelText } from "./issues.ts";
+import { cleanModelText, withoutFindings } from "./issues.ts";
+import { reviewVerdict } from "./prompts.ts";
+import { folderKey } from "./run-options.ts";
 import { ranWork } from "./sandbox.ts";
 import type { Job, Role } from "./types.ts";
 
 /**
  * The model picker's picks (ADR 0037): which lists are still to pick for a job, first and later, the picker's `crew-picks` answer
- * checked against them, and the `modelWhy` a step gets for its picked (or not picked) model. Pure: src/flow-pick.ts runs the step.
+ * checked against them, the `modelWhy` a step gets for its picked (or not picked) model, and each entry's past results in the job's
+ * folder (#374). Pure: src/flow-pick.ts runs the step and reads the job files.
  */
 
 const BLOCK = /^[ \t]*```crew-picks[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm;
@@ -90,4 +94,56 @@ export function pickedWhy(job: Pick<Job, "picks">, role: Role, model: string): s
 	if (p.models[role] === model) return `the model picker chose it: ${p.why[role] ?? ""} (ADR 0037)`;
 	if (p.asked.includes(role) && p.models[role] === undefined) return `the model picker did not pick (${p.problem ?? "no answer"}): the role's own model (ADR 0037)`;
 	return undefined;
+}
+
+/** How many of the folder's last done jobs `pastResults` counts (#374). */
+export const PAST_PICK_JOBS = 20;
+
+const approves = (output: string | undefined) => reviewVerdict(withoutFindings(output ?? "")) === "APPROVE";
+const round2 = (x: number) => Math.round(x * 100) / 100;
+
+/**
+ * One line per list entry (#374): how the entry did in the last `PAST_PICK_JOBS` done jobs of `job`'s folder (its main checkout, so a
+ * worktree job counts) created before `job`, or "no past jobs". A job counts for an entry when one of its done steps of that role ran
+ * on exactly that entry (a fallback step counts for the model it ran on). From that role's first round on the entry: was the first
+ * review an approve (the flow's rule: a REQUEST CHANGES with no [must] item approves; a person's approve does not count), how many
+ * review rounds ran, and the role's cost on the entry.
+ */
+export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): string[] {
+	const folder = folderKey(jobRepo(job));
+	const recent = jobs
+		.filter((j) => j.status === "done" && j.id !== job.id && j.createdAt < job.createdAt && folderKey(jobRepo(j)) === folder)
+		.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
+		.slice(0, PAST_PICK_JOBS);
+	return (Object.entries(lists) as [Role, string[]][]).flatMap(([role, list]) =>
+		list.map((entry) => {
+			let count = 0;
+			let approved = 0;
+			let rounds = 0;
+			let cost = 0;
+			for (const j of recent) {
+				const own = j.steps.filter((s) => s.role === role && s.status === "done" && s.model === entry);
+				if (!own.length) continue;
+				const from = Math.min(...own.map((s) => s.round));
+				const reviews = j.steps.filter((s) => s.role === "reviewer" && s.status === "done" && s.round >= from);
+				const first = role === "reviewer" ? own.find((s) => s.round === from) : reviews.findLast((s) => s.round === from);
+				count++;
+				if (first && approves(first.output)) approved++;
+				rounds += new Set(reviews.map((s) => s.round)).size;
+				cost += own.reduce((sum, s) => sum + s.cost, 0);
+			}
+			if (!count) return `- ${role} ${entry}: no past jobs`;
+			const counts = `${count} ${count === 1 ? "job" : "jobs"}, ${approved} approved by their first review`;
+			return `- ${role} ${entry}: ${counts}, ${round2(rounds / count)} review rounds, $${(cost / count).toFixed(2)} per job`;
+		}),
+	);
+}
+
+/** `pastResults` from the job files `read` gives. Job files it cannot read give one line that says so: a pick never stops for them. */
+export function readPastResults(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): string[] {
+	try {
+		return pastResults(read(), job, lists);
+	} catch (e) {
+		return [`past results unknown: crew could not read its job files (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`];
+	}
 }

@@ -361,11 +361,11 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 
 | Name | Purpose |
 | --- | --- |
-| `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
+| `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. Every pick also gets each entry's past results in this folder (`readPastResults`, from the job files the `pastJobs` reader gives; a read error becomes a "past results unknown" line, and the pick goes on). Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
 
 ## src/model-picks.ts
 
-The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
+The model picker's picks (ADR 0037), and each entry's past results (#374). Pure: `src/flow-pick.ts` runs the step and reads the job files.
 
 | Name | Purpose |
 | --- | --- |
@@ -373,6 +373,7 @@ The model picker's picks (ADR 0037). Pure: `src/flow-pick.ts` runs the step.
 | `laterPick` | The later pick due before a new worker step, from the first pick's saved lists only (the gate proof saw them): for the worker and the reviewer once the plan exists, then for both each round that came back (the tests failed or the review asked for changes). None for a round that came back with no worker list, or for a job from before the lists were saved. |
 | `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. |
 | `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. |
+| `pastResults`, `PAST_PICK_JOBS`, `readPastResults` | One line per list entry for the picker's prompt (#374): of the last `PAST_PICK_JOBS` (20) done jobs of the job's folder (`jobRepo`, so a worktree job counts) created before the job, those with a done step of that role on exactly that entry (a fallback step counts for the model it ran on). For each: was the first review from that round an approve (`reviewVerdict` on `withoutFindings`; a person's approve does not count), the review rounds, and the role's cost on the entry, as means. "no past jobs" when none. `readPastResults` takes a reader for the job files: when it throws, one "past results unknown" line says why, so neither a job's pick nor `crew bench --picker` stops for a broken job file. |
 
 ## src/review-model.ts
 
@@ -1077,7 +1078,7 @@ The base branch (#131), for `src/actions.ts`.
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
 | `planFixPrompt` | The message that goes on in the planner's session with the plan-shape errors (#231). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
-| `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the best-entry rule (cost only breaks a tie), the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. A later pick adds `PickFacts`: the plan, and after a round that came back, what came back and the worker entries tried (each at most 6000 characters, as data), with the rule to move the worker up unless it was a small slip. |
+| `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the best-entry rule (cost only breaks a tie), the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. `PickFacts.past`, under the lists: each entry's past results in this folder (`pastResults`), as data, with the note that a small count is weak evidence (#374). A later pick adds to `PickFacts`: the plan, and after a round that came back, what came back and the worker entries tried (each at most 6000 characters, as data), with the rule to move the worker up unless it was a small slip. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |

@@ -58,3 +58,12 @@ The owner wants the best entry for each job, not the cheapest one that is enough
 - Not changed: `crew bench --picker` asks only the first pick (`src/bench.ts` is at the file limit). A job from before this update has no `picks.lists` and gets no later pick.
 
 Options considered: a fixed rule (move to the next entry in the list after a round that came back): free, but the lists have no strength order. A pick before every step: the reviewer and the planner gain little from it. A track record per model from past jobs: strong facts, but picks so far are few and biased by the tasks they got; later.
+
+## Update (2026-11-18, #374: each entry's past results)
+The track record is now in, as data for the picker, not as a rule in code. Every pick, the first and the later ones, gets one line for each list entry (`pastResults`, `src/model-picks.ts`): of the last 20 done jobs of the job's folder (its main checkout) created before the job, those that ran a done step of that role on exactly that entry. The line gives the job count, the approvals of the first review from that round (the flow's rule: a REQUEST CHANGES with no `[must]` item approves; a person's approve does not count), the mean review rounds, and the role's mean cost on the entry. An entry with none says "no past jobs". A fallback step counts for the model it ran on, never for the picked entry.
+
+- The prompt shows the lines under the lists, fenced as data, and says that a small count is weak evidence and that each entry got different tasks: the picker weighs them with the task, never instead of it. The best-entry rule does not change.
+- crew reads the job files through `Store.list()`. When that throws (a broken job file), the line says the past results are unknown and why. The pick goes on: a pick never stops the job.
+- `crew bench --picker` gets the same lines, from the jobs created before the replayed job only, so its own result never leaks into its pick. A job file it cannot read gives the same "past results unknown" line as in a job, and the picker still runs (`readPastResults`). Bench still asks only the first pick.
+
+Options considered: weighting or ranking entries in code: the counts are small and mixed over tasks, so the picker judges them with the task. Counting per entry over all folders: one repo's tests and reviews say little about another's. Counting every job, not done ones only: a failed or cancelled job often failed for reasons a model did not cause.

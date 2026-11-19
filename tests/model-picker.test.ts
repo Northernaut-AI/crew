@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { type CrewConfig, DEFAULTS } from "../src/config.ts";
+import { pickModels } from "../src/flow-pick.ts";
 import { askToStop } from "../src/job-lock.ts";
-import type { StepRequest } from "../src/types.ts";
+import type { Job, Step, StepRequest } from "../src/types.ts";
 import { PLAN6, type Reply, tinyCrew } from "./fake-crew.ts";
 
 /** ADR 0037: one picker step per job, at its first planner, worker or reviewer step. */
@@ -139,5 +140,41 @@ describe("the model picker in a job", () => {
 		]);
 		await c.crew.start("Fix a typo", "/repo", {});
 		assert.deepEqual(roles(c.engine.calls), ["picker"]);
+	});
+});
+
+describe("the picker reads each entry's past results in this folder (#374)", () => {
+	const step = (role: Step["role"], model: string, output = ""): Step => ({ role, round: 1, sessionId: "s", model, status: "done", startedAt: "", cost: 0.1, output });
+	const pastJob = (id: string, repo: string, steps: Step[]): Job => ({ id, task: "t", repo, branch: "b", status: "done", round: 1, steps, costTotal: 0, costCap: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "" });
+
+	test("each pick's prompt holds this folder's past results, or no past jobs", async () => {
+		const c = flow([good]);
+		c.store.save(pastJob("old-here", "/repo", [step("worker", W1), step("reviewer", R1, "Verdict: APPROVE")]));
+		c.store.save(pastJob("old-there", "/other", [step("worker", W2), step("reviewer", R1, "Verdict: APPROVE")]));
+		const planned = await c.crew.start("Fix a typo", "/repo", {});
+		await c.crew.approve(planned.id);
+		const picks = c.engine.calls.filter((r) => r.role === "picker");
+		assert.equal(picks.length, 2, "the first pick and the pick after the plan");
+		for (const p of picks) {
+			assert.ok(p.prompt.includes(`- worker ${W1}: 1 job, 1 approved by their first review, 1 review rounds, $0.10 per job`), p.prompt);
+			assert.ok(p.prompt.includes(`- worker ${W2}: no past jobs`), "an entry used only in another folder");
+		}
+	});
+
+	test("job files crew cannot read never stop the pick", async () => {
+		const job = pastJob("now", "/repo", []);
+		job.status = "planning";
+		job.createdAt = new Date().toISOString();
+		const prompts: string[] = [];
+		const runStep = async (prompt: string): Promise<Step> => {
+			prompts.push(prompt);
+			return { ...step("picker", DEFAULTS.models.picker, good), status: "done" };
+		};
+		const unreadable = (): Job[] => {
+			throw new Error("bad json");
+		};
+		assert.equal(await pickModels(job, cfg, "planner", runStep, () => {}, unreadable), true);
+		assert.match(prompts[0], /past results unknown: crew could not read its job files \(bad json\)/);
+		assert.deepEqual(job.picks?.models, { worker: W1, reviewer: R1 });
 	});
 });
