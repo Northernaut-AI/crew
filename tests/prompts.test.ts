@@ -182,6 +182,21 @@ describe("the model picker's prompt (ADR 0037)", () => {
 		assert.doesNotMatch(p, /cheapest|least cost/);
 	});
 
+	test("with no pickMode the rule is today's text (#381)", () => {
+		assert.deepEqual(pickerPrompt(job, { worker: ["a/b:low", "a/c:high"] }).split("\n").slice(0, 3), [
+			`You are the MODEL PICKER in crew job ${job.id}. For each role below, pick the entry that will do this task best.`,
+			"Best means right the first time: a plan that covers the whole task, code that passes the tests and the review in its first round, a review that finds the real problems. An extra round costs more than a stronger entry.",
+			"Cost is never a reason to pick a weaker entry. An entry is one model at one reasoning level (the part after the colon). Only when two entries will do the task equally well, pick the one at the lower level.",
+		]);
+		assert.match(pickerPrompt({ ...job, pickMode: "cost" }, { worker: ["a/b", "a/c"] }), /pick the cheapest entry that can do this task/);
+	});
+
+	test("a later pick keeps the job's mode (#381)", () => {
+		const back = pickerPrompt({ ...job, round: 2, pickMode: "moderate" }, { worker: ["a/b", "a/c"] }, false, { plan: "p", sentBack: { feedback: "f", triedWorkers: ["a/b (round 1)"] } });
+		assert.match(back, /the owner set this job to moderate/);
+		assert.match(back, /Pick a stronger worker entry than those/);
+	});
+
 	test("a later pick: the plan, and after a round came back what came back and the entries tried, all as data", () => {
 		const lists = { worker: ["a/b", "a/c"], reviewer: ["o/d", "o/e"] };
 		const plan = pickerPrompt(job, lists, false, { plan: "## Plan\n```\nstep 1" });

@@ -464,7 +464,7 @@ Each item in `steps`:
 | `granted` | The one-time grant this step ran with. |
 | `precedents` | Your earlier grants in this folder that the gate allowed this step (#180). |
 | `judge` | The judge's call on what this step asked: `model`, `modelWhy`, `commands`, `decision`, `reason`, `cost` (also in `cost`). |
-| `modelWhy` | Why the step ran on another model than its role's (#181). |
+| `modelWhy` | Why the step ran on another model than its role's (#181), or who chose it (the model picker, ADR 0037). A picker step's names the job's pick mode, for example `mode: cost effective (ADR 0037)` (#381). |
 
 ## Tier 2
 

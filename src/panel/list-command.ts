@@ -3,13 +3,14 @@ import { resolve } from "node:path";
 import { LIST_ID, listRuns } from "../list-state.ts";
 import type { RunRecord } from "./data.ts";
 import type { ActionRequest, PanelRunner } from "./runner.ts";
+import { pickModeArgs } from "./run-args.ts";
 
 const DO = ["resume", "skip", "cancel", "dismiss"];
 
 /** A new run (`repo`, `issues`) or an existing one (`listRun`, `listDo`), never both. */
 export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string): string[] {
 	if (r.listRun !== undefined) {
-		if (r.issues !== undefined || r.repo !== undefined) throw new Error("listRun goes alone: the run knows its folder and issues");
+		if (r.issues !== undefined || r.repo !== undefined || r.pickMode !== undefined) throw new Error("listRun goes alone: the run knows its folder, issues and pick mode");
 		if (typeof r.listRun !== "string" || !LIST_ID.test(r.listRun)) throw new Error("invalid list run id");
 		if (r.listDo !== undefined && !DO.includes(r.listDo)) throw new Error("listDo must be resume, skip, cancel or dismiss");
 		return ["board", "--list", r.listRun, ...(r.listDo && r.listDo !== "resume" ? [`--${r.listDo}`] : []), ...seenArgs(r.seen)];
@@ -18,7 +19,7 @@ export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string):
 	const issues = r.issues;
 	if (!Array.isArray(issues) || !issues.length || issues.length > 20 || !issues.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0)) throw new Error("issues must be 1 to 20 issue numbers");
 	if (new Set(issues).size !== issues.length) throw new Error("an issue is in the list twice");
-	return ["board", "--repo", repoPath(r.repo), "--issues", issues.join(","), ...seenArgs(r.seen)];
+	return ["board", "--repo", repoPath(r.repo), "--issues", issues.join(","), ...seenArgs(r.seen), ...pickModeArgs(r.pickMode)];
 }
 
 /**
@@ -34,7 +35,7 @@ export function boardIssueCommand(r: ActionRequest, repo: string): string[] {
 	// The panel always shows the text it sends the time of: a skip without it would start from text nobody saw (the CLI keeps its own rule).
 	const seen = r.seen && typeof r.seen === "object" ? (r.seen as Record<string, unknown>)[String(r.issueNumber)] : undefined;
 	if ((plan || push) && seen === undefined) throw new Error(`a skip needs seen for issue ${r.issueNumber}: when you read its text`);
-	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(plan ? ["--skip-plan-approval"] : []), ...(push ? ["--skip-push-approval"] : []), ...seenArgs(r.seen)];
+	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(plan ? ["--skip-plan-approval"] : []), ...(push ? ["--skip-push-approval"] : []), ...seenArgs(r.seen), ...pickModeArgs(r.pickMode)];
 }
 
 /** `seen` (#96): issue number to GitHub's updatedAt as the page showed it; the CLI refuses an issue changed since. */

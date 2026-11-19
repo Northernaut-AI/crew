@@ -25,6 +25,7 @@ const safeId = (id: string) => {
 const lockFile = (dir: string, id: string) => join(dir, `${safeId(id)}.lock`);
 const cancelFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cancel`);
 const capFile = (dir: string, id: string) => join(dir, `${safeId(id)}.cap`);
+const pickFile = (dir: string, id: string) => join(dir, `${safeId(id)}.pick`);
 const undenyFile = (dir: string, id: string) => join(dir, `${safeId(id)}.undeny`);
 
 /**
@@ -240,23 +241,32 @@ export async function requestStop(dir: string, id: string, waitMs = 20_000): Pro
  * A person's new cost cap for a job that another process runs (#113): `<jobs>/<id>.cap`, as `.cancel`. That process takes it at its
  * next check and saves it. Writing the job file instead would be lost: the runner saves its own copy of the job after each step.
  */
-export function sendCostCap(dir: string, id: string, usd: number): void {
-	const file = capFile(dir, id);
-	writeFileSync(`${file}.tmp`, JSON.stringify({ costCap: usd, at: new Date().toISOString() }));
+export const sendCostCap = (dir: string, id: string, usd: number): void => sendChange(capFile(dir, id), "costCap", usd);
+
+/** The cap a person sent for this job, once (the file goes when read), or undefined. A file that does not parse is an error. */
+export const takeSentCap = (dir: string, id: string): unknown => takeSentChange(capFile(dir, id), "costCap");
+
+/** A person's new pick mode for a job that another process runs (#381): `<jobs>/<id>.pick`, as the cap. Taken before the next pick. */
+export const sendPickMode = (dir: string, id: string, mode: string): void => sendChange(pickFile(dir, id), "pickMode", mode);
+
+/** The pick mode a person sent for this job, once (the file goes when read), or undefined. A file that does not parse is an error. */
+export const takeSentPickMode = (dir: string, id: string): unknown => takeSentChange(pickFile(dir, id), "pickMode");
+
+function sendChange(file: string, key: string, value: unknown): void {
+	writeFileSync(`${file}.tmp`, JSON.stringify({ [key]: value, at: new Date().toISOString() }));
 	renameSync(`${file}.tmp`, file);
 }
 
-/** The cap a person sent for this job, once (the file goes when read), or undefined. A file that does not parse is an error. */
-export function takeSentCap(dir: string, id: string): unknown {
+function takeSentChange(file: string, key: string): unknown {
 	let raw: string;
 	try {
-		raw = readFileSync(capFile(dir, id), "utf8");
+		raw = readFileSync(file, "utf8");
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw e;
 	}
-	rmSync(capFile(dir, id), { force: true });
-	return (JSON.parse(raw) as { costCap?: unknown })?.costCap;
+	rmSync(file, { force: true });
+	return (JSON.parse(raw) as Record<string, unknown> | null)?.[key];
 }
 
 /**
@@ -296,8 +306,11 @@ export const dropUndenies = (dir: string, id: string): void => {
 	rmSync(`${undenyFile(dir, id)}.taken`, { force: true });
 };
 
-/** Removes a cap sent for a job that is deleted (#113): nothing will take it. */
-export const dropSentCap = (dir: string, id: string): void => rmSync(capFile(dir, id), { force: true });
+/** Removes a cap (#113) and a pick mode (#381) sent for a job that is deleted: nothing will take them. */
+export const dropSentCap = (dir: string, id: string): void => {
+	rmSync(capFile(dir, id), { force: true });
+	rmSync(pickFile(dir, id), { force: true });
+};
 
 /** An AbortSignal that fires when someone asks to stop this job; `stop()` ends the watch. */
 export function watchCancel(dir: string, id: string): { signal: AbortSignal; stop: () => void } {

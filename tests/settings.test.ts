@@ -482,6 +482,16 @@ describe("modelChoices: the lists the model picker may choose from (ADR 0037)", 
 	});
 });
 
+test("pickMode: checked, global only, and best removes the key (#381)", () => {
+	assert.equal(checkSettings({ pickMode: "moderate" }).pickMode, "moderate");
+	assert.throws(() => checkSettings({ pickMode: "cheap" }), /pickMode must be one of cost, moderate, best/);
+	assert.throws(() => checkSettings({ repos: { "/a": { pickMode: "cost" } } }), /repos: pickMode cannot be set for one folder/);
+	assert.equal(updateSettings({}, { pickMode: "moderate" }).pickMode, "moderate");
+	assert.equal(updateSettings({ pickMode: "cost" }, { pickMode: "best" }).pickMode, undefined);
+	assert.equal(updateSettings({ pickMode: "cost" }, { fileIssues: false }).pickMode, "cost");
+	assert.throws(() => updateSettings({}, { pickMode: "cheap" } as never), /pickMode must be one of/);
+});
+
 test("a panel save sets allowSameModelReview; off removes the key (#352)", () => {
 	assert.equal(updateSettings({}, { allowSameModelReview: true }).allowSameModelReview, true);
 	assert.equal("allowSameModelReview" in updateSettings({ allowSameModelReview: true }, { allowSameModelReview: false }), false);

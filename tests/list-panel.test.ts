@@ -23,6 +23,12 @@ describe("panel: list runs (#96)", () => {
 		assert.throws(() => buildCommand({ action: "list", profile: "crew-plain", repo: "/repo", issues: [1] }), /permission gate/, "the gate is required");
 	});
 
+	test("a new list run takes a pick mode; an existing run refuses one (#381)", () => {
+		assert.deepEqual(buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [3, 1], pickMode: "cost" }).args, ["board", "--repo", "/repo", "--issues", "3,1", "--pick-mode", "cost"]);
+		assert.throws(() => buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", pickMode: "cost" }), /listRun goes alone: the run knows its folder, issues and pick mode/);
+		assert.throws(() => buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [1], pickMode: "x" as never }), /pickMode must be one of/);
+	});
+
 	test("the panel resumes a running list whose process is gone; never a paused one or one a process drives", async () => {
 		const home = tempDir("crew-list-panel-");
 		const now = new Date().toISOString();

@@ -5,6 +5,7 @@ import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote,
 import { tier2PathsChange, tier2Section } from "/riskmap.js";
 import { askForChanges, headlessSection, STOP_ROW, stopRowsSection } from "/stops.js";
 import { modelChoicesChange, modelChoicesSection, PICK_ROLES } from "/model-choices.js";
+import { pickModeChange } from "/pick-mode.js";
 import { drawPickRows } from "/model-choices-edit.js";
 import "/riskmap-edit.js";
 import { approvalsWarning, askSection, rulesSection, rulesUpdate } from "/rules.js";
@@ -121,7 +122,7 @@ export const unsavedSections = () => new Set(changedFields().map(sectionIdOf));
 let carried = null;
 let carrying = null;
 /** A value that belongs to the folder on screen (the engine, the models, Merge my PRs, Answer before asking): another folder shows its own. */
-const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && !/^s-(scripts|same-review|picker|choices-)/.test(el.id)) || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns", "s-tier2-paths"].includes(el.id) || !!el.dataset.askName;
+const perFolder = (el) => (["models", "rules", "house-rules"].includes(sectionIdOf(el)) && !/^s-(scripts|same-review|picker|pick-mode|choices-)/.test(el.id)) || ["s-merge", "s-auto", "s-engine", "s-approvals", "s-ask-patterns", "s-tier2-paths"].includes(el.id) || !!el.dataset.askName;
 
 const FIELD_NAME = { "s-engine": "Agent engine", "s-merge": "Merge my PRs", "s-auto": "Answer before asking", "s-approvals": "Who is asked", "s-ask-patterns": "Commands you want to be asked for", "s-allowed": "Allowed commands", "s-command-rows": "Block or ask for a command", "s-outside-rows": "Places outside the project", "s-gate-list": "Judge a compound command part by part", "s-tier2-paths": "Your Tier 2 files and folders", "s-tier2-except": "Exceptions to Skip Tier 2 rules" };
 /** A folder value as the toast names it: "Merge my PRs", "worker model", "worker fallback reasoning". */
@@ -260,7 +261,7 @@ export async function saveSettingsForm() {
 	const choices = modelChoicesChange(PICK_ROLES.map((role) => ({ role, value: $(`#s-choices-${role}`).value, initial: JSON.parse($(`#s-choices-${role}`).dataset.initial) })), state.settingsScope);
 	if (choices.error) return failOn(choices.error, choices.field);
 	try {
-		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker") }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...jobCap.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker"), ...pickModeChange($("#s-pick-mode").value, $("#s-pick-mode").dataset.initial, state.settingsScope) }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...jobCap.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
 		state.settingsShown = null;
 		return true;

@@ -25,6 +25,9 @@ export type { Answer, AutoCause, AutoMergeState, Checkpoint, JudgeCall } from ".
  */
 export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | "triager" | "picker" | "chat";
 
+/** How the model picker weighs cost (#381, ADR 0037): the cheapest entry that is enough, a middle way, or the best entry. */
+export type PickMode = "cost" | "moderate" | "best";
+
 export type JobStatus =
 	| "planning"
 	| "awaiting_plan_approval"
@@ -277,6 +280,11 @@ export interface Job {
 		after?: "plan" | "review";
 		round?: number;
 	};
+	/**
+	 * How the model picker weighs cost (#381, ADR 0037): set at the start from `--pick-mode`, else `settings.json`, else `best`, and only
+	 * when the picker picks for the job. Every pick reads it, never Settings. Absent (also on a job from before #381) means `best`.
+	 */
+	pickMode?: PickMode;
 	/** Local sandbox container (`crew-<id>`) the job's steps run `bash` in; removed when the job ends. */
 	sandbox?: string;
 	/** The sandbox settings from `.crew.json` (or the default sandbox, #186) at the job's first step; every container of the job uses these. */

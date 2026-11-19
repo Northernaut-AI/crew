@@ -682,6 +682,8 @@ try {
 			await visit("options-sheet", async () => {
 				await page.locator("[data-job-options]").click();
 				await page.waitForSelector("dialog#opt-sheet[open] #nj-cap", { timeout: 10_000 });
+				const firstPick = await page.locator("#nj-pick-mode option").first().textContent();
+				if (firstPick !== "Default (Settings)") throw new Error(`#381: the composer's Pick for starts with ${JSON.stringify(firstPick)}, not "Default (Settings)"`);
 				await targets("options sheet", "#opt-sheet");
 			});
 			await page.keyboard.press("Escape");

@@ -94,6 +94,11 @@ describe("the picks", () => {
 		assert.equal(pickedWhy(job, "planner", "p/0"), undefined);
 		assert.equal(pickedWhy({}, "worker", "w/1"), undefined);
 	});
+
+	test("the picker step's why names the job's pick mode (#381)", () => {
+		assert.equal(pickedWhy({ pickMode: "cost" }, "picker", "x"), "mode: cost effective (ADR 0037)");
+		assert.equal(pickedWhy({}, "picker", "x"), "mode: the best (ADR 0037)");
+	});
 });
 
 describe("allowSameModelReview: #181 off when the owner says so", () => {

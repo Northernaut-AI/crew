@@ -2,6 +2,7 @@ import { type CrewConfig, PICK_ROLES } from "./config.ts";
 import { jobRepo } from "./decisions.ts";
 import { runsOnClaudeCode } from "./gate-proof.ts";
 import { cleanModelText, withoutFindings } from "./issues.ts";
+import { pickModeWhy } from "./pick-mode.ts";
 import { reviewVerdict } from "./prompts.ts";
 import { folderKey } from "./run-options.ts";
 import { ranWork } from "./sandbox.ts";
@@ -87,8 +88,12 @@ export function parsePicks(text: string, choices: Choices): Omit<Picks, "asked">
 	return { models, why, ...(problems.length ? { problem: oneLine(problems.join("; "), 300) } : {}) };
 }
 
-/** A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. Undefined for a role it was not asked. */
-export function pickedWhy(job: Pick<Job, "picks">, role: Role, model: string): string | undefined {
+/**
+ * A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. Undefined for a role it was not asked. A
+ * picker step's says the job's pick mode (#381).
+ */
+export function pickedWhy(job: Pick<Job, "picks" | "pickMode">, role: Role, model: string): string | undefined {
+	if (role === "picker") return pickModeWhy(job.pickMode);
 	const p = job.picks;
 	if (!p) return undefined;
 	if (p.models[role] === model) return `the model picker chose it: ${p.why[role] ?? ""} (ADR 0037)`;

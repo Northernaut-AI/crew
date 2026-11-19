@@ -4,6 +4,7 @@ import { fenced, grantedTo } from "./flow-asks.ts";
 import { testsFail, testsLocally } from "./flow-steps.ts";
 import { listNote } from "./list-mode.ts";
 import { withoutFindings } from "./issues.ts";
+import { pickRule } from "./pick-mode.ts";
 import type { IssueRef, Job, Role } from "./types.ts";
 
 /**
@@ -119,16 +120,14 @@ const PICK_DUTIES: Partial<Record<Role, string>> = {
 const pickData = (text: string, max: number) => ["```", text.slice(0, max).replaceAll("```", "'''"), "```"];
 
 /**
- * The model picker (ADR 0037): no tools, one short answer. It picks the entry that does the work best: cost only breaks a tie. The
- * task, the plan and what came back are data. Crew keeps a pick only when it is exactly an entry of the role's list (src/model-picks.ts).
+ * The model picker (ADR 0037): no tools, one short answer. It picks by the job's pick mode (#381, `pickRule`; no mode is the best entry,
+ * cost only breaks a tie). The task, the plan and what came back are data. Crew keeps a pick only when it is exactly an entry of the role's list (src/model-picks.ts).
  */
 export function pickerPrompt(job: Job, choices: Partial<Record<Role, string[]>>, allowSameModelReview = false, facts: PickFacts = {}): string {
 	const roles = Object.entries(choices) as [Role, string[]][];
 	const back = facts.sentBack;
 	return [
-		`You are the MODEL PICKER in crew job ${job.id}. For each role below, pick the entry that will do this task best.`,
-		"Best means right the first time: a plan that covers the whole task, code that passes the tests and the review in its first round, a review that finds the real problems. An extra round costs more than a stronger entry.",
-		"Cost is never a reason to pick a weaker entry. An entry is one model at one reasoning level (the part after the colon). Only when two entries will do the task equally well, pick the one at the lower level.",
+		`You are the MODEL PICKER in crew job ${job.id}. ${pickRule(job.pickMode)}`,
 		...(allowSameModelReview || !choices.reviewer || !choices.worker ? [] : ["For the reviewer, pick a model that is not the model you pick for the worker."]),
 		...(back
 			? [

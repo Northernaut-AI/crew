@@ -2,6 +2,7 @@
 import { esc } from "/render.js";
 import { $, closeSheet, perform, sheet, state } from "/core.js";
 import { listRunsSheet } from "/list-runs.js";
+import { pickModeSelect } from "/pick-mode.js";
 
 function pickRows() {
 	const order = state.listPick ?? [];
@@ -18,6 +19,7 @@ function listSheet() {
 		<p class="warn">Crew merges code into the base branch that no person has read. It stops for a person on a <code>.env</code> file, a deleted file, a changed binary file or many removed lines, a Tier 2 path, CI, dependencies or git config, and on every job stop.</p>
 		<div id="list-picks">${pickRows()}</div>
 		<p id="list-order" class="meta">Order: none</p>
+		<div class="setting"><div class="grow"><label for="list-pick-mode">Pick for</label><p id="list-pick-help">For every job of this run.</p></div>${pickModeSelect("list-pick-mode", "", { withDefault: true, describedBy: "list-pick-help" })}</div>
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-list-start disabled>Start the list</button></div>`, true);
 }
 
@@ -53,8 +55,9 @@ document.addEventListener("click", async (ev) => {
 	if ("listStatus" in d) return sheet(listRunsSheet(state.boardLists, state.boardJobs), true);
 	if ("listStart" in d) {
 		const issues = [...(state.listPick ?? [])];
+		const pickMode = $("#list-pick-mode")?.value; // #381, read before the sheet closes
 		closeSheet();
-		if (await perform({ action: "list", profile: "crew", repo: state.boardData?.repo, issues, seen: seenFor(issues) })) window.dispatchEvent(new Event("crew:render"));
+		if (await perform({ action: "list", profile: "crew", repo: state.boardData?.repo, issues, seen: seenFor(issues), ...(pickMode && { pickMode }) })) window.dispatchEvent(new Event("crew:render"));
 		return;
 	}
 	if (d.listDo) {

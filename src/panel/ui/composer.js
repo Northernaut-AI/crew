@@ -6,6 +6,7 @@ import { modelRows, ROLE_INFO } from "/models.js";
 import { LIST_RISK } from "/rules.js";
 import { $, notify, perform, pref, state } from "/core.js";
 import { rememberFolder } from "/picker.js";
+import { pickModeSelect } from "/pick-mode.js";
 import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, readModelRows, skipFlags } from "/settings.js";
 
 const svg = (body, cls = "ico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
@@ -42,6 +43,8 @@ function optionsHtml(defaults) {
 		<p class="muted">For this job only. Defaults come from Settings.</p>
 		<div class="setting"><div class="grow"><label for="nj-cap">Cost cap</label><p id="nj-cap-help">crew stops and asks when the job reaches it. In dollars, at most ${MAX_COST_CAP_USD}; empty: crew's default.</p></div>
 		<input id="nj-cap" class="field opt-num" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" placeholder="default" aria-describedby="nj-cap-help"></div>
+		<div class="setting" id="nj-pick-wrap"><div class="grow"><label for="nj-pick-mode">Pick for</label><p id="nj-pick-help">How the AI picks models for this job, when it picks. Default: the mode in Settings, Models.</p></div>
+		${pickModeSelect("nj-pick-mode", "", { withDefault: true, describedBy: "nj-pick-help" })}</div>
 		<div id="nj-auto-wrap">
 			${ask("plan", "Ask me before the work starts", "You approve the plan first.", "Work starts as soon as the plan is written. No person reads it first.")}
 			<input type="checkbox" id="nj-skip-plan" hidden data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}>
@@ -114,6 +117,7 @@ export function updateJobNotice() {
 	$("#nj-ci-opts").hidden = !ci;
 	$("#nj-auto-wrap").hidden = ci;
 	if ($("#nj-engine-wrap")) $("#nj-engine-wrap").hidden = ci;
+	$("#nj-pick-wrap").hidden = ci; // #381: the model picker never runs in a CI job
 	for (const k of ["plan", "push"]) $(`#nj-ask-${k}`).checked = !$(`#nj-skip-${k}`).checked; // engineSwitched may have changed a skip
 	const n = (state.jobNotice = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, skipMergeApproval: $("#nj-skip-merge").checked, ...filingFlags(ci, $("#nj-issues").checked) }));
 	const el = $("#nj-notice");
@@ -152,6 +156,7 @@ async function startJob(t) {
 		...(!ci && $("#nj-engine")?.value ? { engine: $("#nj-engine").value } : {}), // "": Default, no --engine
 		...(models && Object.keys(models).length ? { models } : {}),
 		...(cap ? { costCap: Number(cap) } : {}),
+		...(!ci && $("#nj-pick-mode").value ? { pickMode: $("#nj-pick-mode").value } : {}),
 	};
 	if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
 	if (!repo) return problem("Choose a folder: tap the folder chip.", $("[data-pick-folder]"));

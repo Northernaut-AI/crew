@@ -152,9 +152,9 @@ describe("start one issue", () => {
 		const store = new Store(home);
 		const log: string[] = [];
 		const gates: (() => void)[] = [];
-		const starts: { opts: { assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }; task: string }[] = [];
+		const starts: { opts: { pickMode?: string; assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }; task: string }[] = [];
 		const crew = {
-			start: (task: string, repo: string, opts: { issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }) => {
+			start: (task: string, repo: string, opts: { pickMode?: string; issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }) => {
 				const j = { ...job(opts.issue!, "planning"), id: `j${opts.issue}${starts.length}`, baseRepo: repo, assignedByCrew: opts.assignedByCrew };
 				store.save(j);
 				starts.push({ opts, task });
@@ -276,6 +276,17 @@ describe("start one issue", () => {
 		const r = await run;
 		assert.deepEqual(r.started.map((j) => j.issue).sort(), [1, 2]);
 		assert.deepEqual(s.starts.map((x) => [x.opts.issue, x.opts.assignedByCrew, x.opts.skipPlanApproval, x.opts.handPickedSkips]).sort(), [[1, true, undefined, undefined], [2, true, undefined, undefined]]);
+	});
+
+	test("a pass with a pick mode gives it to every job it starts (#381)", async () => {
+		const s = setup([issue(1, { labels: ["bug"] }), issue(2, { labels: ["bug"] })]);
+		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { pickMode: "cost" });
+		for (let i = 0; i < 2; i++) {
+			while (s.gates.length <= i) await settle();
+			s.gates[i]();
+		}
+		await run;
+		assert.deepEqual(s.starts.map((x) => x.opts.pickMode), ["cost", "cost"]);
 	});
 
 	test("tier2: skip keeps a pass off risk:tier2 issues; proposal goes on the job; a proposal holds its issue but no slot (#100)", async () => {

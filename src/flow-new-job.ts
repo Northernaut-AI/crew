@@ -5,12 +5,14 @@ import { type CrewConfig, loadConfig, type RoleModels, sandboxSetBy } from "./co
 import { repoCommandsAt } from "./repo-scripts.ts";
 import { engineKind } from "./engines/select.ts";
 import { jobGateProven } from "./gate-proof.ts";
+import { routableChoices } from "./model-picks.ts";
+import { checkPickMode } from "./pick-mode.ts";
 import type { Approvals } from "./owner-rules.ts";
 import { ownerRulesOf, readSettings } from "./settings.ts";
 import { asks } from "./stops.ts";
 import { newJobId } from "./store.ts";
 import type { StartAt } from "./git-base.ts";
-import type { Actions, EngineKind, Job, ReviewComment } from "./types.ts";
+import type { Actions, EngineKind, Job, PickMode, ReviewComment } from "./types.ts";
 
 /** The start options a New job's setup needs after its triage (#114): `Crew.start`'s, without the ones newJob already saved. */
 export interface StartSetup {
@@ -23,8 +25,11 @@ export interface StartSetup {
 /** The note of an issue or fix job that was asked to run with approvals set to `list`: the setting never loosens a job that acts on other people's text and code (#123, ADR 0029). */
 export const APPROVALS_IGNORED = "approvals \"list\" is ignored for this job: it works from an issue or a PR fix, text and code other people wrote, so a person is asked as in the default mode";
 
+/** The note of a job started with `--pick-mode` that the model picker has nothing to pick for (#381): no silent ignore. */
+export const PICK_MODE_IGNORED = "--pick-mode is ignored for this job: the model picker has nothing to pick (it is off, it has no lists in Settings, Models, or --model names every listed role)";
+
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; /** ADR 0034: the logged-in user wrote the issue. */ issueByOwner?: boolean; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; approvals?: Approvals; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; /** ADR 0034: the logged-in user wrote the issue. */ issueByOwner?: boolean; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; approvals?: Approvals; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: number; engine?: EngineKind; /** #381: beats settings.json. */ pickMode?: PickMode; ci?: { issue?: string; handoff?: string; costCap?: number; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
@@ -43,6 +48,8 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 	const listIgnored = !!rules && !ownJob && (opts.approvals ?? rules.approvals) === "list"; // asked for, and silently dropped before (#299)
 	const engine = opts.engine ?? engineKind(process.env, opts.ci ? undefined : readSettings(home).engine); // #194, #195: its approve and resume run on it
 	if (engine === "claude" && cfg.sandbox && !opts.ci) throw new Error(`the Claude Code engine does not support the sandbox; ${sandboxSetBy(cfg.sandboxFrom)}, or start this job on another engine`);
+	const picks = !opts.ci && Object.keys(routableChoices(cfg, { models: opts.models, engine })).length > 0; // the first pick's own rule (#381)
+	const startNote = [listIgnored ? APPROVALS_IGNORED : "", opts.pickMode && !picks ? PICK_MODE_IGNORED : ""].filter(Boolean).join("; ");
 	const job: Job = {
 		id, task, repo, branch: `${cfg.branchPrefix}${id}`, status: "planning", round: 1,
 		steps: [], events: [], costTotal: 0, costCap: opts.ci ? ciCostCap(repo, cfg.costCapUsd, opts.ci.costCap) : (opts.costCap ?? cfg.costCapUsd), createdAt: now, updatedAt: now,
@@ -52,7 +59,9 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		// Skip Tier 2 rules (ADR 0034): only a job that works from your own text. Read once here, so a later change reaches only new jobs.
 		...(!opts.ci && !opts.fixBranch && !opts.listRun && (opts.issue === undefined || opts.issueByOwner) && readSettings(home).skipTier2 ? { skipTier2: true as const } : {}),
 		...(!opts.ci && !asks(readSettings(home), "tier2Gate") ? { tier2Off: true as const } : {}), // the Tier 2 gate row off, or headless (ADR 0036): no Tier 2 at all
-		...(listIgnored ? { startNote: APPROVALS_IGNORED } : {}),
+		...(startNote ? { startNote } : {}),
+		// Read once here (#381): every pick reads the job's mode, so a later Settings change reaches only new jobs.
+		...(picks ? { pickMode: checkPickMode(opts.pickMode ?? readSettings(home).pickMode ?? "best", "pickMode") } : {}),
 		...(opts.fixBranch ? { pushTo: opts.fixBranch, ...(opts.mergeBase ? { mergeBase: opts.mergeBase } : {}), ...(opts.fixPr ? { fixPr: opts.fixPr } : {}), ...(opts.reviewComments ? { reviewComments: opts.reviewComments, ...(opts.reviewNote ? { reviewNote: opts.reviewNote } : {}) } : {}) } : {}),
 		...(opts.noIssues ? { noIssues: true } : {}), ...(opts.fileEnhancements && !opts.ci ? { fileEnhancements: true } : {}), ...(opts.listRun && !opts.ci ? { listRun: opts.listRun } : {}), ...(opts.handPickedSkips && opts.issue !== undefined && !opts.ci && !opts.listRun && !opts.fixBranch ? { handPickedSkips: true } : {}),
 		// Opt-in only: the worker can edit what the test command runs, and crew runs it on the host, outside the gate (#76).

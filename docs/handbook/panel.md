@@ -259,6 +259,8 @@ The card's buttons, by job state (the details drawer has these and Change cost c
 
 Any state that is not running also has **File issues (N)** when reported issues are not filed yet. **Change cost cap** is in the details drawer.
 
+**Pick mode (#381).** The details drawer shows **Pick for** when the model picker picks for the job, and has **Change pick mode** while the job runs or waits. Its sheet has a **Pick for** select (Cost effective, Moderate, The best); the job takes the new mode from its next pick. A picker step's output starts with its mode line. To set the mode for all jobs: Settings, **Models**, **Let the AI pick models**, **Pick for** (for all folders; disabled in a folder scope). For one new job: **Pick for** in the composer's Options sheet (not for a CI job), the Board's Start job, Run a list and Auto-pick sheets. **Default (Settings)** sends no mode. See [Let the AI pick models](configuration.md#let-the-ai-pick-models).
+
 The main action is filled; on a phone it has its own row, and from 768 px it is the last of the row. If the job moved on since the card was drawn (another status, or other commands to grant), the page says **This job changed. Check it first.** and redraws instead of opening a sheet. Each button opens a confirm sheet that says what will happen. Esc or a tap outside the sheet closes it. Reject asks for an optional reason. After you confirm, a sheet shows the live output of the command.
 
 Each confirm sheet starts the same CLI command that you could type:
@@ -272,6 +274,7 @@ Each confirm sheet starts the same CLI command that you could type:
 | Resume | `crew resume <job>` |
 | Resume, over budget | `crew resume <job> --cost-cap <usd>` |
 | Change cost cap | `crew resume <job> --cost-cap <usd>` |
+| Change pick mode | `crew resume <job> --pick-mode <mode>` |
 | File issues (N) | `crew issues <job> --file` |
 
 ### Create PR

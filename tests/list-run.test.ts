@@ -59,7 +59,7 @@ interface Options {
 	onSleep?: (h: Harness) => void;
 	access?: Record<string, string>;
 }
-type StartOpts = { issue?: number; fixPr?: number; fixBranch?: string; fixSha?: string; listRun?: string; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean; reviewComments?: unknown[]; worktree?: boolean };
+type StartOpts = { pickMode?: string; issue?: number; fixPr?: number; fixBranch?: string; fixSha?: string; listRun?: string; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean; reviewComments?: unknown[]; worktree?: boolean };
 type Harness = ReturnType<typeof harness>;
 
 /** A crew that ends each job at once, GitHub's issues, and gh for the PR reads, the fix jobs and the merge, all in memory. */
@@ -151,6 +151,21 @@ function harness(o: Options) {
 	};
 	return h;
 }
+
+describe("list run: the pick mode (#381)", () => {
+	test("saved on the run: every job gets it, also when the run goes on in a process that has no mode", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList({ ...h.deps, jobOptions: { pickMode: "cost" } }, "/repo", [1, 2]);
+		assert.equal(loadList(h.home, run.id)?.pickMode, "cost");
+		await driveList(h.deps, run.id);
+		assert.deepEqual(h.starts.map((s) => s.pickMode), ["cost", "cost"]);
+	});
+
+	test("--list <run> refuses --pick-mode: the run keeps the mode it started with", () => {
+		assert.throws(() => listArgs(["--list", "l202611060000abcd", "--pick-mode", "cost"]), /--list does not go with --pick-mode/);
+		assert.deepEqual(listArgs(["--issues", "1,2", "--pick-mode", "cost"]), { issues: [1, 2], seen: {} });
+	});
+});
 
 describe("list run: the start (#96)", () => {
 	test("refuses at the start, with each reason: closed, already has a job, blocked by an issue not earlier in the list", async () => {

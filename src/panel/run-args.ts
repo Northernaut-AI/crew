@@ -1,10 +1,18 @@
 import { JOB_ROLES, MAX_COST_CAP_USD, validModelName } from "../config.ts";
+import { checkPickMode } from "../pick-mode.ts";
 
 /** `--cost-cap` for a run or a resume, or nothing; a number a typo cannot turn into no cap. */
 export function costCapArgs(v: unknown): string[] {
 	if (v === undefined) return [];
 	if (typeof v !== "number" || !(v > 0 && v <= MAX_COST_CAP_USD)) throw new Error(`costCap must be a number above 0 and at most ${MAX_COST_CAP_USD}`);
 	return ["--cost-cap", String(v)];
+}
+
+/** `--pick-mode` for a new local job, a resume, a board pass or a new list run (#381); never a CI job, where the picker never runs. */
+export function pickModeArgs(v: unknown, ci = false): string[] {
+	if (v === undefined) return [];
+	if (ci) throw new Error("pickMode is for local jobs: the model picker never runs in a CI job");
+	return ["--pick-mode", checkPickMode(v, "pickMode")];
 }
 
 /** `--approvals ask|list` for one local job (#273, ADR 0029): not for a CI job, and `list` not with crew-plain, which has no gate to refuse what is not listed. */

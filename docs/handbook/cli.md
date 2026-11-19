@@ -57,6 +57,7 @@ crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--ap
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval]
                [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
+               [--pick-mode <cost|moderate|best>]
 ```
 
 Starts a job. The command returns when the job stops for a person or ends. With [Auto merge](configuration.md#auto-merge) on (the default), a `crew run` in a terminal then waits for the PR's checks, merges and watches the base (up to an hour), and prints `auto merge:` with the result; one the panel started ends at done, and the panel waits.
@@ -86,6 +87,7 @@ The job runs in your checkout when HEAD is on the base and has origin's latest c
 | `--no-triage` | | Beats a global on, for this job. |
 | `--file-enhancements` | settings (`fileEnhancements`), else off | File the ideas the steps report right after each step, labelled `enhancement` (#118), at most 20 in the job. Bugs wait for the stop. Not with `--no-issues`. See [When crew files](issues.md#when-crew-files). |
 | `--no-file-enhancements` | | Beats a global on, for this job. |
+| `--pick-mode <cost\|moderate\|best>` | settings (`pickMode`), then `best` | How the model picker weighs cost for this job (#381): `cost` (the cheapest entry that can do the task), `moderate` (the cheapest entry that will very likely do it right the first time) or `best`. The job keeps it for every pick. With no picker for the job (no lists, or `--model` on every listed role), the flag is ignored and the first stop says so. See [Let the AI pick models](configuration.md#let-the-ai-pick-models). |
 | `--model <role>=<model>` | settings, then `.crew.json` | The model and reasoning of one role for this job, such as `worker=anthropic/claude-sonnet-5-5:high`. Roles: `planner`, `reproducer`, `worker`, `reviewer`, `triager`. Can repeat. |
 
 All words that are not flags become the task. `--confirm-pr` and `--run-hooks` need `--ci`: without it, they are an error. Any other unknown flag is an error too, so a typo such as `--no-auto-aprove` cannot leave a skip on.
@@ -269,7 +271,7 @@ Deletes the job file. Crew allows this only for a stopped job: `done`, `cancelle
 ## crew resume
 
 ```
-crew resume [<job>] [--cost-cap <usd> [--cap-only]]
+crew resume [<job>] [--cost-cap <usd>] [--pick-mode <cost|moderate|best>] [--cap-only]
 ```
 
 Continues from the last saved point.
@@ -278,7 +280,8 @@ Continues from the last saved point.
 | --- | --- |
 | `<job>` | The job. With no job, crew resumes all jobs in `planning`, `reproducing`, `working`, `reviewing`, `pushing` or `failed`. |
 | `--cost-cap <usd>` | A new cap for the job, above 0 and at most $50. It needs a job id. |
-| `--cap-only` | With `--cost-cap`: only save the cap, never run the job. The process that runs the job takes it at its next check; with none, crew saves it under the job's lock. The panel's **Change cost cap** sends it, so a run that ends just then cannot make the panel's request run the job. |
+| `--pick-mode <cost\|moderate\|best>` | A new pick mode for the job's next picks (#381). It needs a job id. Refused for a CI job, a job that is done, cancelled or failed for good, and a job with no model picker. With `--cost-cap` too, crew checks both first: a refused mode sends no cap. A running job takes it before its next pick (`<jobs>/<id>.pick`). |
+| `--cap-only` | With `--cost-cap` or `--pick-mode`: only save the cap or the mode, never run the job. The process that runs the job takes it at its next check; with none, crew saves it under the job's lock. The panel's **Change cost cap** sends it, so a run that ends just then cannot make the panel's request run the job. |
 
 `--cost-cap` works on a job in any status but `done`, `cancelled` and `failed` with no `resumeFrom`, and never on a CI job (#113). When another crew process runs the job, crew hands the cap to that process, which takes it at its next check; it starts no second run. A lower cap is allowed: below the money spent, the job stops as `over_budget` at its next check. For an `over_budget` job the cap must be above the money spent, and the job saved `resumeFrom`. A crew step cannot run it (`CREW_ROLE`). See [Change the cap of a job](budget.md#change-the-cap-of-a-job).
 
@@ -489,6 +492,7 @@ Full guide: [Control panel](panel.md).
 | `--approvals <ask\|list>` | `run` |
 | `--run-tests`, `--no-run-tests` | `run` |
 | `--model <role>=<model>` | `run`, `run --ci` |
+| `--pick-mode <cost\|moderate\|best>` | `run`, `resume`, `board` (not `run --ci`, not `board --list`) |
 | `--file` | `issues` |
 | `--json` | `stats`, `bench`, `retro` |
 | `--days <n>`, `--folder <path>` | `stats` |

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test } from "node:test";
-import { type CrewConfig, DEFAULTS } from "../src/config.ts";
+import { type CrewConfig, DEFAULTS, loadConfig } from "../src/config.ts";
 import { pickModels } from "../src/flow-pick.ts";
 import { askToStop } from "../src/job-lock.ts";
 import type { Job, Step, StepRequest } from "../src/types.ts";
 import { PLAN6, type Reply, tinyCrew } from "./fake-crew.ts";
+import { tempDir } from "./helpers/temp.ts";
 
 /** ADR 0037: one picker step per job, at its first planner, worker or reviewer step. */
 
@@ -140,6 +143,64 @@ describe("the model picker in a job", () => {
 		]);
 		await c.crew.start("Fix a typo", "/repo", {});
 		assert.deepEqual(roles(c.engine.calls), ["picker"]);
+	});
+});
+
+describe("the pick mode reaches the job when it starts (#381)", () => {
+	const BEST = /pick the entry that will do this task best/;
+	const COST = /pick the cheapest entry that can do this task/;
+	const MODERATE = /the owner set this job to moderate/;
+	const pickerPrompts = (calls: StepRequest[]) => calls.filter((r) => r.role === "picker").map((r) => r.prompt);
+
+	test("the Settings mode: saved on the job, in the picker's prompt and in its step's why", async () => {
+		const c = tinyCrew({ picker: [good], planner: [PLAN6] }, { cfg, settings: { pickMode: "cost" } });
+		const job = await c.crew.start("Fix a typo", "/repo", {});
+		assert.equal(job.pickMode, "cost");
+		assert.match(pickerPrompts(c.engine.calls)[0], COST);
+		assert.equal(job.steps.find((s) => s.role === "picker")?.modelWhy, "mode: cost effective (ADR 0037)");
+	});
+
+	test("a job's own mode beats Settings, and a later Settings change does not reach its later picks", async () => {
+		const c = tinyCrew({ picker: [good, good], planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] }, { cfg, settings: { pickMode: "cost" } });
+		const planned = await c.crew.start("Fix a typo", "/repo", { pickMode: "best" });
+		assert.equal(planned.pickMode, "best");
+		writeFileSync(join(c.home, "settings.json"), JSON.stringify({ pickMode: "moderate" }));
+		const job = await c.crew.approve(planned.id);
+		assert.equal(job.pickMode, "best");
+		const prompts = pickerPrompts(c.engine.calls);
+		assert.equal(prompts.length, 2);
+		for (const p of prompts) assert.match(p, BEST);
+	});
+
+	test("no setting and no flag: best", async () => {
+		const c = tinyCrew({ picker: [good], planner: [PLAN6] }, { cfg });
+		assert.equal((await c.crew.start("Fix a typo", "/repo", {})).pickMode, "best");
+	});
+
+	test("a pickMode in .crew.json has no effect: a worker can write that file", async () => {
+		const repo = tempDir("crew-pick-repo-");
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ pickMode: "cost" }));
+		const c = tinyCrew({ picker: [good], planner: [PLAN6] }, { cfg: { ...loadConfig(repo), modelChoices: choices } });
+		const job = await c.crew.start("Fix a typo", repo, {});
+		assert.equal(job.pickMode, "best");
+		assert.match(pickerPrompts(c.engine.calls)[0], BEST);
+	});
+
+	test("a round that came back: every pick keeps the job's mode", async () => {
+		const NO = "Verdict: REQUEST CHANGES\n- [must] x";
+		const c = tinyCrew({ picker: [good, good, good], planner: [PLAN6], worker: ["did it", "fixed"], reviewer: [NO, "Verdict: APPROVE"] }, { cfg, settings: { pickMode: "moderate" } });
+		const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+		const prompts = pickerPrompts(c.engine.calls);
+		assert.ok(prompts.length >= 3, `${prompts.length} picks`);
+		for (const p of prompts) assert.match(p, MODERATE);
+	});
+
+	test("--pick-mode with nothing to pick: not saved, and the first stop says so", async () => {
+		const c = tinyCrew({ planner: [PLAN6] }, { cfg: DEFAULTS });
+		const job = await c.crew.start("Fix a typo", "/repo", { pickMode: "cost" });
+		assert.equal(job.pickMode, undefined);
+		assert.match(job.note ?? "", /--pick-mode is ignored for this job: the model picker has nothing to pick/);
 	});
 });
 

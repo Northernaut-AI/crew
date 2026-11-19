@@ -7,6 +7,7 @@
 import { FOR_ALL_FOLDERS } from "./layers.js";
 import { joinModel, modelSelect, REASONING_LEVELS, ROLE_INFO, splitModel } from "./models.js";
 import { esc } from "./render.js";
+import { PICK_MODE_HELP, PICK_MODE_OPTIONS, pickModeSelect } from "./pick-mode.js";
 
 /** The roles the picker picks for, and the most models one list may have: src/config.ts and src/settings-models.ts (a test keeps them equal). */
 export const PICK_ROLES = ["planner", "worker", "reviewer"];
@@ -74,6 +75,9 @@ export function modelChoicesSection(settings, scope, row, models = [], pickerRow
 	<h3 id="s-choices-title">Let the AI pick models</h3>
 	<div class="group">${row("s-picker", "Pick models for each job", `Each role runs on its model above.${all}`, `Before a job starts, an AI step picks the best of your lists for the planner, the worker and the reviewer. It picks the worker and the reviewer again after the plan, and after each round that comes back.${all}`, on, { initial: true, disabled: !!scope })}</div>
 	<div class="pick-lists">
+		<div class="pick-mode"><label for="s-pick-mode"><b>Pick for</b></label>${pickModeSelect("s-pick-mode", settings.pickMode, { initial: settings.pickMode ?? "best", disabled: !!scope, describedBy: "s-pick-mode-help" })}
+		<ul class="pick-help" id="s-pick-mode-help">${PICK_MODE_OPTIONS.map(([v, l]) => `<li><b>${l}</b>: ${PICK_MODE_HELP[v]}</li>`).join("")}</ul>
+		<p class="pick-help">A job keeps the mode it starts with. A job's own Pick for beats this one.${all}</p></div>
 		<p class="pick-help">The picker runs on this model. A stronger one picks better. A job asks it at the start, after the plan, and after each round that comes back.</p>
 		<div class="group">${pickerRow}</div>
 		<p class="pick-help">Give a role 2 to ${MAX_MODEL_CHOICES} models. A role with no models keeps its model above.</p>

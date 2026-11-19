@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { lockHolder, withJobLock } from "./job-lock.ts";
+import type { PickMode } from "./types.ts";
 
 export const LIST_ID = /^l\d{12}[a-z0-9]{4}$/;
 
@@ -42,6 +43,8 @@ export interface ListRun {
 	repo: string;
 	status: "running" | "paused" | "done" | "cancelled";
 	note?: string;
+	/** The pick mode of every job of the run (#381), from `--issues --pick-mode`: a resume of the run keeps it. Absent: each job's from Settings. */
+	pickMode?: PickMode;
 	/** The current issue; equal to `issues.length` when every issue is resolved. */
 	index: number;
 	issues: ListEntry[];

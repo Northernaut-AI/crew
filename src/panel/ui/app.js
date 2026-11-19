@@ -262,10 +262,10 @@ document.addEventListener("click", async (ev) => {
 	if (d.confirm) return api(`/api/jobs/${d.id}`).then((j) => (cardStale(d, j) ? (notify("This job changed. Check it first.", true), render()) : confirm(d.confirm, j, d.scope)), (e) => notify(e.message, true));
 	if (d.do) {
 		const [reason, result] = [$("#reason")?.value.trim(), $("#result")?.value.trim()]; // result: a parked job's Go on (#101)
-		const costCap = $("#cost-cap")?.value;
+		const [costCap, pickMode] = [$("#cost-cap")?.value, $("#pick-mode")?.value]; // #113, #381: read before the sheet closes
 		closeSheet();
 		const once = $('input[name="grant-scope"]:checked')?.value === "once"; // a parked job's grant for this job only (#180)
-		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
+		const run = await perform({ action: d.do, jobId: d.id, ...(reason && { reason }), ...(d.base && { base: d.base }), ...(d.asks && { asks: d.asks }), ...(once && { once: true }), ...(result && { result }), ...(d.post && { post: true }), ...(costCap && { costCap: Number(costCap) }), ...(pickMode && { pickMode }), ...(d.benchJobs && { jobs: d.benchJobs.split(",") }) });
 		if (!run) return;
 		if ((reason || result) && state.notes) delete state.notes[d.id]; // the note went with this answer
 		await followRun(run.id);
@@ -284,7 +284,7 @@ document.addEventListener("click", async (ev) => {
 	if ("saveSettings" in d) return (await saveSettingsForm()) && render();
 	if ("removePrecedent" in d) return removePrecedent(d).then(render);
 	if (d.board) {
-		const run = await perform({ action: "board", repo: state.boardRepo, max: Number($("#b-max").value), dryRun: d.board === "dry" });
+		const run = await perform({ action: "board", repo: state.boardRepo, max: Number($("#b-max").value), dryRun: d.board === "dry", ...($("#b-pick-mode")?.value && { pickMode: $("#b-pick-mode").value }) });
 		return run && followRun(run.id);
 	}
 	if ("improve" in d) {
