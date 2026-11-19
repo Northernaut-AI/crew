@@ -3,7 +3,7 @@
 crew and northernaut-pi run on three Earendil packages: `@earendil-works/pi-coding-agent` (the `pi` CLI),
 `@earendil-works/pi-durable` and `@earendil-works/pi-ai`. They release together, about every one to two
 weeks. crew's Claude Code engine also runs on `@anthropic-ai/claude-code` (#202), which releases more often.
-`.github/workflows/upstream-watch.yml` checks every morning whether a newer release exists.
+`.github/workflows/upstream-watch.yml` checks whether a newer release exists. It runs by hand only while GitHub Actions does not run for this repo (#378); before, it ran every morning.
 
 ## What it does
 

@@ -1,7 +1,7 @@
 name: CI
-# Manual only: the `test` gate is the owner's local run (Linux and Windows, end-to-end tests required), posted as the commit status `test`
-# (CONTRIBUTING, "The local gate"). Run this by hand for macOS: Actions > CI > Run workflow. Adding `pull_request:` back brings the PR run
-# with its `changes` path gating (macos and ui only when their paths change).
+# Manual only, and GitHub Actions does not run for this repo now (#378): every check is the local gate (Linux, Windows, the browser check and
+# macOS on our own machines), recorded in a PR comment; the commit status `test` is optional (CONTRIBUTING, "The local gate", #379).
+# Adding `pull_request:` back brings the PR run with its `changes` path gating (macos and ui only when their paths change).
 on:
   workflow_dispatch:
 permissions:

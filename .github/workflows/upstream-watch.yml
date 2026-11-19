@@ -1,12 +1,11 @@
 name: Upstream watch
-# Daily: is there a newer pi-coding-agent, pi-durable, pi-ai or Claude Code than we pin? If so, run crew's tests and northernaut-pi's
+# By hand (Actions > Upstream watch > Run workflow): is there a newer pi-coding-agent, pi-durable, pi-ai or Claude Code than we pin? If so, run crew's tests and northernaut-pi's
 # (the gate CI pins) on it, read upstream's CHANGELOG for what touches our code, and open one issue per set of versions.
 # It never changes a pin or pushes code; adopting goes through a person (docs/upstream-watch.md).
 # Three jobs (#198): the code of the newest upstream release runs only in `test`, whose token can read the repo and nothing else; only
 # `report`, which runs none of it, can write issues. No checkout keeps a token in .git/config (persist-credentials: false).
+# No schedule while GitHub Actions does not run for this repo (#378): a scheduled run only failed every day. Put the cron back when it works.
 on:
-  schedule:
-    - cron: "23 12 * * *" # 07:23 Toronto (EST), 08:23 in summer
   workflow_dispatch:
 permissions:
   contents: read
