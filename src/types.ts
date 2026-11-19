@@ -83,7 +83,7 @@ export interface Step {
 	refusalRules?: Record<string, string>;
 	/** The step's gate marker said schema 3 or later: the gate wrote this step's commands to the job's gate log (src/gate-log.ts). Absent: an older gate or another engine. */
 	gateLog?: true;
-	/** A warning about the step's gate setup that changed no decision (`gateList` not in force, and why; `StepResult.gateNote`): the job page shows it. */
+	/** A line about the step's gate setup that changed no decision (`gateList` not in force, and why, or in force, and what a part may be; `StepResult.gateNote`): the job page shows it. */
 	gateNote?: string;
 	/** The one-time grant this step ran with (#101): kept here for the record once the job's grant is cleared. */
 	granted?: string[];

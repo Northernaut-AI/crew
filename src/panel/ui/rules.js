@@ -13,11 +13,14 @@ export const ASK_NAMES = {
 /** The risk the owner reads next to the allowed commands: the same words in the confirm and the page, and a test keeps them. */
 export const ALLOWED_RISK = "Allowed commands run on this machine without asking.";
 /** The risk the owner reads at the compound-commands switch (`gateList`, ADR 0008 phase 3); a test keeps the words. */
-export const GATE_LIST_RISK = "Compound commands whose every part is read-only run without asking.";
+export const GATE_LIST_RISK = "Compound commands whose every part is read-only or on the gate's allow list run without asking.";
+/** The group of the gate's allow-list rows (`kind: "list"`, northernaut-pi e9a7596) in The rules in force, and what turning one off does; a test keeps the words. */
+export const LIST_GROUP = "Allow list (with compound commands per part)";
+export const LIST_OFF = "Allow list: in force only with gateList on. A program on it runs as a part of a command without asking, with the options the gate knows. A row you turn off goes to Jev again, or is asked about.";
 /** With it: what a part may also be, and where it then runs. */
 export const GATE_LIST_ALSO = "A part may also be one of your exact allowed commands, which then runs in each project folder a cd leads to (cd ./sub && make test).";
 /** Shown at the switch when the installed gate does not read crew's command rules: with allowed commands a step would stop. */
-export const GATE_LIST_OLD = "The installed gate does not read crew's command rules (they need northernaut-pi c189c06 or later, and part-by-part judgement 8db78da): with gateList on, a step that has allowed commands stops, and any other step runs as with it off.";
+export const GATE_LIST_OLD = "The installed gate does not read crew's command rules (they need northernaut-pi c189c06 or later, and part-by-part judgement 8db78da, its allow list e9a7596): with gateList on, a step that has allowed commands stops, and any other step runs as with it off.";
 export const LIST_RISK = "In list mode a person is asked only for the entries below. Everything else runs, or, when crew's gate cannot check it, is refused with no one asked. Hard refusals never change. The plan, the push and the merge still follow the switches above.";
 
 const SOURCE = { "built-in": "Built-in", gate: "Gate", yours: "Yours" };
@@ -88,7 +91,9 @@ export function askSection(rules, scope) {
  * of the built-in and gate lists sit in closed groups, the owner's own rows first.
  */
 export function rulesSection(rules, scope) {
-	const by = (source) => rules.rows.filter((r) => r.source === source);
+	const isList = (r) => r.source === "gate" && r.kind === "list";
+	const by = (source) => rules.rows.filter((r) => r.source === source && !isList(r));
+	const listed = rules.rows.filter(isList);
 	const group = (title, rows, open = false) => `<details class="more"${open ? " open" : ""}><summary>${esc(title)} (${rows.length})</summary><ul class="risk-list" aria-label="${esc(title)}">${rows.map(ruleRow).join("")}</ul></details>`;
 	return `<h3>Allowed commands</h3>
 		<p class="note warn" id="s-allowed-risk">${esc(ALLOWED_RISK)}</p>
@@ -100,7 +105,7 @@ export function rulesSection(rules, scope) {
 		<p class="note warn" id="s-gate-list-old" role="status" ${rules.gate?.reads === false ? "" : "hidden"}>${esc(GATE_LIST_OLD)}</p>
 		<div class="setting"><div class="grow"><label for="s-gate-list">Judge a compound command part by part (<code>gateList</code>)</label>
 			<p class="when-off" id="s-gate-list-off">Off: a command joined with <code>&amp;&amp;</code>, <code>;</code> or <code>|</code> is rated as a whole by Jev, or asked about.</p>
-			<p class="when-on" id="s-gate-list-on">On${scope ? " in this folder (its own value, or the one for all folders)" : " for all folders"}: such a command runs when every part is plainly read-only, a <code>cd</code> into a folder of the project, or one of your exact allowed commands. Pi steps only; hard refusals never change.</p></div>
+			<p class="when-on" id="s-gate-list-on">On${scope ? " in this folder (its own value, or the one for all folders)" : " for all folders"}: such a command runs when every part is plainly read-only, a <code>cd</code> into a folder of the project, a program on the gate's allow list (the rows under The rules in force), or one of your exact allowed commands. Pi steps only; hard refusals never change.</p></div>
 			<input type="checkbox" role="switch" id="s-gate-list" class="switch" aria-describedby="s-gate-list-risk s-gate-list-off s-gate-list-on" data-initial="${rules.gateList ? "1" : "0"}" ${rules.gateList ? "checked" : ""}></div>
 		<h3>Command rows</h3>
 		<p class="note warn" id="s-rows-risk" role="status" ${rules.gate?.reads === false ? "" : "hidden"}>${esc(rules.gate?.problem ? `The installed gate's rules could not be read (${rules.gate.problem}): these rows are saved but not in force.` : "The installed gate does not read command rows (it needs northernaut-pi c189c06 or later): these rows are saved but not in force, and a step that has them stops.")}</p>
@@ -114,8 +119,8 @@ export function rulesSection(rules, scope) {
 		<p class="note warn" id="s-off-kept" role="status" ${(rules.turnedOff ?? []).length && !rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_KEPT)}</p>
 		<h3>The rules in force</h3>
 		<p class="muted">Where each comes from: Built-in is crew's, Gate is the permission gate's (locked: the gate enforces it whatever crew sends), Yours is what you set above. Tier 2 paths are not listed here: see All Tier 2 paths under Approvals and merge.</p>
-		<p class="note warn" id="s-off-risk" ${rules.rows.some((r) => r.canTurnOff) ? "" : "hidden"}>${esc(OFF_RISK)}</p>
-		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}`;
+		<p class="note warn" id="s-off-risk" ${rules.rows.some((r) => r.canTurnOff && !isList(r)) ? "" : "hidden"}>${esc(OFF_RISK)}</p>
+		${group("Yours", by("yours"), true)}${group("Built-in", by("built-in"))}${group("Gate, locked", by("gate"))}${listed.length ? `<p class="muted" id="s-list-off">${esc(LIST_OFF)}</p>${group(LIST_GROUP, listed)}` : ""}`;
 }
 
 /** Shows or hides the warning under Who is asked after the select changes. */

@@ -37,10 +37,11 @@ function readInside(root: string, file: string, maxBytes: number, label: string,
 	try {
 		const st = fstatSync(fd);
 		if (!st.isFile()) return { problem: `${label} is not a regular file.` };
+		// Before the real-path check: where O_NOFOLLOW does not exist (Windows), a link to a file outside opens, and must get the same reason as on POSIX (#390).
+		if (!allowLink && lstatSync(file).isSymbolicLink()) return { problem: `${label} is a link, so it is not read.` };
 		const real = realpathSync(file);
 		const rel = relative(realpathSync(root), real);
 		if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return { problem: `${label} is a link to a file outside its folder, so it is not read.` };
-		if (!allowLink && lstatSync(file).isSymbolicLink()) return { problem: `${label} is a link, so it is not read.` };
 		const same = statSync(real);
 		if (same.ino !== st.ino || same.dev !== st.dev) return { problem: `${label} changed while crew read it, so it is not read.` };
 		if (st.size > maxBytes) return { problem: `${label} is ${st.size} bytes, more than the ${maxBytes} that crew reads.` };

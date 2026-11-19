@@ -211,7 +211,8 @@ export class PiEngine implements Engine {
 					if (advice) warnOnce(advice);
 					else if (!collector.gateMarked) warnNoGateMarker(req.sessionId.split("-")[0]); // a step's session is `<job>-<role>-r<round>`
 					const done = logs() || !result.gateLog ? result : { ...result, gateLog: undefined };
-					resolve(note ? { ...done, gateNote: note } : done);
+					const shown = note ?? collector.liveNote(rulesSent, req.listLeft);
+					resolve(shown ? { ...done, gateNote: shown } : done);
 				} catch (e) {
 					fail(e);
 				}
