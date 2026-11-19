@@ -2095,7 +2095,9 @@ The pick mode in the panel (#381, ADR 0037). Pure, no DOM; a test keeps its mode
 | `PICK_MODE_OPTIONS`, `pickModeLabel`, `PICK_MODE_HELP` | The modes with their labels (no mode is The best), and one help line for each in Settings, Models. |
 | `pickModeSelect` | The **Pick for** select. `withDefault`: **Default (Settings)** first, which sends no mode (the composer Options, Start job, Run a list and Auto-pick sheets). `initial`: the saved value, for the unsaved check. |
 | `pickModeChange` | What a Settings save sends: `{ pickMode }` only when it changed, never from a folder scope. |
-| `canChangePickMode`, `pickModeCopy` | The thread's **Change pick mode**: a job with a picker (`pickMode` or saved lists) while it runs or waits (`canChangeCap`'s rule), and its confirm sheet's text. The sheet sends `resume` with `pickMode`. |
+| `canChangePickMode`, `pickModeCopy`, `pickModeField` | The thread's **Change pick mode**: a job with a picker (`pickMode` or saved lists) while it runs or waits (`canChangeCap`'s rule), its confirm sheet's text, and the sheet's select (the job's mode chosen, no **Default (Settings)**). The sheet sends `resume` with `pickMode`. |
+| `pickModeFact` | The details drawer's **Pick for** row; none for a job with no mode. |
+| `pickerOut` | The picker step's output in the thread: the step's mode line (its `modelWhy`), then one row for each role. Any output that is not the picks gives `""`, and the thread shows it as markdown. |
 
 ## src/panel/ui/model-choices-edit.js
 

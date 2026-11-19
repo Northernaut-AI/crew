@@ -1,6 +1,7 @@
 /**
- * The model picker's pick mode in the panel (#381, ADR 0037): the "Pick for" selects of Settings and the job sheets, and the thread's
- * Change pick mode. src/pick-mode.ts has the same modes and labels (a test keeps them equal). Pure, no DOM, for the tests.
+ * The model picker's pick mode in the panel (#381, ADR 0037): the "Pick for" selects of Settings and the job sheets, the thread's
+ * Change pick mode, its row in the details drawer and the picker step's mode line. src/pick-mode.ts has the same modes and labels (a
+ * test keeps them equal). Pure, no DOM, for the tests.
  */
 import { canChangeCap } from "./budget.js";
 import { esc } from "./render.js";
@@ -43,3 +44,23 @@ export const pickModeCopy = (job) => ({
 	confirm: "Set mode",
 	danger: false,
 });
+
+/** The confirm sheet's select: the job's mode chosen, with no Default (Settings): the job took its mode when it started. */
+export const pickModeField = (job) => `<label for="pick-mode">Pick for</label>${pickModeSelect("pick-mode", job.pickMode)}`;
+
+/** The details drawer's row. A job with no mode shows none: the picker does not pick for it, or it started before #381. */
+export const pickModeFact = (job) => (job.pickMode ? `<dt>Pick for</dt><dd>${esc(pickModeLabel(job.pickMode))}</dd>` : "");
+
+/**
+ * The picker answers with JSON: one readable line for each role, not one long line to scroll, under the step's mode line (`why`, its
+ * modelWhy). Any other output gives "": the thread shows it as markdown.
+ */
+export function pickerOut(text, why) {
+	try {
+		const picks = JSON.parse(text.match(/```crew-picks\s*([\s\S]*?)```/)?.[1] ?? text);
+		const rows = Object.entries(picks).map(([role, p]) => `<li><strong>${esc(role)}</strong> <code>${esc(p?.model ?? "")}</code><br>${esc(p?.why ?? "")}</li>`);
+		return rows.length ? `${why ? `<p class="muted pick-why">${esc(why)}</p>` : ""}<ul class="pick-out">${rows.join("")}</ul>` : "";
+	} catch {
+		return "";
+	}
+}
