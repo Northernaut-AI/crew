@@ -228,6 +228,25 @@ try {
 				const [first, value] = [await page.locator(`${sel} option`).first().textContent(), await page.locator(sel).inputValue()];
 				if (first !== "Default (Settings)" || value !== "") throw new Error(`${where}: Pick for starts on ${JSON.stringify(value)} and its first choice is ${JSON.stringify(first)}, not "Default (Settings)"`);
 			};
+			/** A Pick for label stays on one line, is not narrower than its text, and its select stays inside the sheet (#397: the select took the
+			 * whole row and the label broke into one letter a line; `check()` cannot see that, its box is never narrower than a letter). */
+			const pickLabelProblems = async (where, id) => {
+				const m = await page.evaluate((id) => {
+					const label = document.querySelector(`dialog[open] label[for="${id}"]`);
+					const select = document.getElementById(id);
+					const dialog = label?.closest("dialog");
+					if (!label || !select || !dialog) return undefined;
+					const text = document.createRange();
+					text.selectNodeContents(label);
+					return { lines: text.getClientRects().length, text: text.getBoundingClientRect().width, label: label.getBoundingClientRect().width, selectRight: select.getBoundingClientRect().right, dialogRight: dialog.getBoundingClientRect().right };
+				}, id);
+				if (!m) throw new Error(`${where}: no label for #${id} in the open sheet`);
+				const found = [];
+				if (m.lines !== 1) found.push(`its label breaks into ${m.lines} lines`);
+				if (m.label + 0.5 < m.text) found.push(`its label is ${m.label.toFixed(1)} px wide and its text ${m.text.toFixed(1)} px`);
+				if (m.selectRight > m.dialogRight + 0.5) found.push(`its select ends at ${m.selectRight.toFixed(1)} px, past the sheet's edge at ${m.dialogRight.toFixed(1)} px`);
+				if (found.length) throw new Error(`${where}: Pick for (#${id}) at ${page.viewportSize()?.width} px: ${found.join("; ")}`);
+			};
 			/** Every screen, with its checks. `suffix` names the pass in a problem (the 200% pass). */
 			const sweep = async (suffix = "") => {
 				for (const s of SCREENS) {
@@ -398,6 +417,16 @@ try {
 					await page.locator("[data-board-refresh]").click(); // past the Board's 30 s cache, which has no issue
 					await openSheet('[data-start-issue="21"]', "#si-pick-mode");
 					await startsOnDefault("#si-pick-mode", "Start job");
+					await pickLabelProblems("board-start-issue-sheet", "si-pick-mode");
+					// #397: a narrow phone, and the width where the select first fits beside the text.
+					try {
+						for (const narrow of [360, 544]) {
+							await page.setViewportSize({ width: narrow, height: 800 });
+							await pickLabelProblems("board-start-issue-sheet", "si-pick-mode");
+						}
+					} finally {
+						await page.setViewportSize({ width, height });
+					}
 				});
 				await visit("board-start-issue-sends-mode", async () => {
 					await page.selectOption("dialog[open] #si-pick-mode", "cost");
@@ -412,6 +441,7 @@ try {
 				await visit("board-list-sheet", async () => {
 					await openSheet("[data-list-new]", "#list-pick-mode");
 					await startsOnDefault("#list-pick-mode", "Run a list");
+					await pickLabelProblems("board-list-sheet", "list-pick-mode");
 				});
 				await visit("board-list-sends-mode", async () => {
 					const start = async () => {
@@ -429,6 +459,7 @@ try {
 				await visit("board-autopick-mode", async () => {
 					await openSheet("[data-board-auto]", "#b-pick-mode");
 					await startsOnDefault("#b-pick-mode", "Auto-pick");
+					await pickLabelProblems("board-autopick-mode", "b-pick-mode");
 				});
 				await visit("board-autopick-sends-mode", async () => {
 					await page.selectOption("dialog[open] #b-pick-mode", "best");
@@ -808,6 +839,7 @@ try {
 				await page.locator("[data-job-options]").click();
 				await page.waitForSelector("dialog#opt-sheet[open] #nj-cap", { timeout: 10_000 });
 				await startsOnDefault("#nj-pick-mode", "#381: the composer's Options");
+				await pickLabelProblems("options-sheet", "nj-pick-mode");
 				// CI mode hides Pick for: the model picker never runs in a CI job.
 				const more = page.locator("#opt-sheet details.opt-more > summary");
 				await more.click();
