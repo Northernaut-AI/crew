@@ -4,6 +4,7 @@ import { outcomesHtml } from "/metrics.js";
 import { boardScreen } from "/board.js";
 import { benchSection } from "/bench.js";
 import { capCopy } from "/budget.js";
+import { pickModeCopy, pickModeField } from "/pick-mode.js";
 import { asksNewCap, canRaiseCap, improvable, confirmCopy, esc, filterLog, formatElapsed, MAX_COST_CAP_USD, relTime, routeFor } from "/render.js";
 import { autoSelect } from "/inbox.js";
 import { chatScreen } from "/chat.js";
@@ -20,7 +21,7 @@ function confirm(action, job, scope) {
 	const accept = action === "accept";
 	// A card's Approve push opens this sheet without the job page: a branch chosen on another job's page must not go with it.
 	const base = state.bases?.jobId === job.id ? state.prBase : "";
-	const c = parkedConfirm(action, job) ?? (action === "cap" ? capCopy(job) : confirmCopy(action, job, base));
+	const c = parkedConfirm(action, job) ?? (action === "cap" ? capCopy(job) : action === "pick" ? pickModeCopy(job) : confirmCopy(action, job, base));
 	const note = state.notes?.[job.id]?.trim() ?? "";
 	sheet(`<h2 id="sheet-title">${esc(c.title)}</h2><p>${esc(c.body)}</p>${c.list ? `<ul>${c.list.map((x) => `<li class="mono">${esc(x)}</li>`).join("")}</ul>` : ""}
 		${job.profile === "crew-plain" && (accept || action === "approve" || action === "resume") ? `<p class="bad-text">This job started with no permission gate. Its next steps run the same way.</p>` : ""}
@@ -29,7 +30,8 @@ function confirm(action, job, scope) {
 		${c.result ? `<label for="result">What you did or found (optional, for the next step)</label><textarea id="result" class="field" maxlength="1000">${esc(note)}</textarea>` : ""}
 		${note && action !== "reject" && !c.result ? `<p class="muted">Your note is not sent with this answer. It stays in the thread.</p>` : ""}
 		${(action === "resume" && canRaiseCap(job)) || action === "cap" ? `<label for="cost-cap">New cost cap in dollars (at most ${MAX_COST_CAP_USD})</label><input id="cost-cap" class="field" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" step="any" value="${action === "cap" || (job.costTotal < job.costCap && !asksNewCap(job)) ? job.costCap : Math.min(MAX_COST_CAP_USD, Math.ceil(job.costTotal) + 5)}">` : ""}
-		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action === "cap" ? "resume" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(base)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
+		${action === "pick" ? pickModeField(job) : ""}
+		<div class="row"><button class="btn" data-close ${action === "reject" ? "autofocus" : ""}>Cancel</button><button class="btn ${c.danger ? "danger" : "primary"}" data-do="${accept ? "approve" : action === "cap" || action === "pick" ? "resume" : action}" data-id="${esc(job.id)}" ${accept ? `data-base="${esc(base)}"` : ""} ${action === "approve" && job.status === "proposal" ? `data-post="1"` : action === "approve" && job.asksHash ? `data-asks="${esc(job.asksHash)}"` : action === "reject" ? `data-asks="${esc(job.asksHash ?? "none")}"` : ""}>${esc(c.confirm)}</button></div>`);
 }
 
 // ---- screens ----

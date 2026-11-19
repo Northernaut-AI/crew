@@ -4,7 +4,8 @@
 // overflow: hidden cuts off on purpose (a clamped title) is not checked. Job threads: each job's thread, its decision card, the composer,
 // the Options sheet and the details drawer; a target under 44 px; a header and note field that take more than half a phone screen; a note
 // that does not reach the answer's sheet; job text that becomes an element. Settings: a change not saved is asked about before you leave, and
-// kept through a redraw. The composer keeps its element when the thread pane comes or goes. Every screen again at 200% text (WCAG 1.4.4).
+// kept through a redraw. The composer keeps its element when the thread pane comes or goes. Pick for (#381) on Settings, the job sheets and
+// the thread: what each one shows and sends, with the request caught before it reaches crew. Every screen again at 200% text (WCAG 1.4.4).
 //   npm run test:ui                      -> exit 0 pass, 1 fail; skips (exit 0) when Playwright is not installed, unless CREW_UI_REQUIRED=1
 //   npm run test:ui -- --shots <folder>  -> also saves a screenshot of each screen
 // The panel token never leaves this process: the page gets it through localStorage, never a URL, and every printed line is redacted.
@@ -54,8 +55,10 @@ const step = (role, min, extra = {}) => ({ role, round: 1, sessionId: "s", model
 const CMD = "curl -sS https://registry.npmjs.org/left-pad";
 const sha = (c) => c.repeat(40);
 const GREEN = sha("a"), RED = sha("b");
+// #381: the plan job is one the model picker picks for, on Moderate: its picker step saved the mode line (modelWhy) and the picks.
+const PICKS = "```crew-picks\n" + JSON.stringify({ planner: { model: "anthropic/claude-opus-5-5", why: "The change touches the login cookie." } }) + "\n```";
 const JOBS = {
-	plan: ["j202611091001aaaa", "Add SameSite and Secure flags to the session cookie\n\nThe login cookie has no SameSite flag.", "awaiting_plan_approval", [step("planner", 20, { output: PLAN })], {}],
+	plan: ["j202611091001aaaa", "Add SameSite and Secure flags to the session cookie\n\nThe login cookie has no SameSite flag.", "awaiting_plan_approval", [step("picker", 24, { output: PICKS, cost: 0.02, modelWhy: "mode: moderate (ADR 0037)" }), step("planner", 20, { output: PLAN })], { pickMode: "moderate" }],
 	run: ["j202611091002bbbb", "Fix flaky retry test in the HTTP client", "working", [step("planner", 40, { output: PLAN }), { ...step("worker", 10, { status: "running", cost: 0 }), endedAt: undefined }], {}],
 	park: ["j202611091003cccc", "Update the dependency check script", "needs_human", [step("planner", 60, { output: PLAN }), step("worker", 30, { output: "I need to read the registry." })], { pendingCommands: [{ command: CMD, reason: "Unchecked command", role: "worker", round: 1 }], resumeFrom: "working", events: [{ time: ago(57), kind: "stop", cause: "plan" }, { time: ago(55), kind: "person", cause: "plan", act: "approve" }, { time: ago(32), kind: "stop", cause: "park" }], answers: [{ kind: "precedent", round: 1, time: ago(40), text: "Allowed `npm test` (your answer of Nov 6)." }] }],
 	push: ["j202611091004dddd", "Add dark mode toggle to the settings page", "awaiting_push_approval", [step("planner", 120, { output: PLAN }), step("worker", 100, { output: "Done." }), step("reviewer", 60, { output: REVIEW })], { verdict: "APPROVE" }],
@@ -89,6 +92,9 @@ const ghPr = (n, head, rollup, extra = {}) => ({ number: n, title: `PR ${n}`, au
 const check = (conclusion) => [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion }];
 const OPEN_PRS = [ghPr(12, GREEN, check("SUCCESS")), ghPr(13, RED, check("FAILURE"), { mergeStateStatus: "UNSTABLE" })];
 const FAKE_GH = { issues: { data: { viewer: { login: "me" }, repository: { issues: { totalCount: 0, nodes: [] } } } }, prs: OPEN_PRS, repo: { squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, viewerPermission: "WRITE" } };
+// #381: one open issue, in the fake's answer only while the Board's job sheets are checked.
+const ISSUE = { number: 21, title: "Retry the upload at most three times", body: "The upload retries forever.", url: "https://github.com/example/demo/issues/21", updatedAt: ago(90), labels: { nodes: [] }, assignees: { nodes: [] }, blockedBy: { nodes: [] } };
+const ONE_ISSUE = { data: { viewer: { login: "me" }, repository: { issues: { totalCount: 1, nodes: [ISSUE] } } } };
 const fakeGh = (cmd, args) => {
 	if (cmd === "git" && args[1] === repoGh && args.includes("remote.origin.url")) return { code: 0, out: "https://github.com/example/demo.git\n" };
 	if (cmd !== "gh") return undefined;
@@ -98,6 +104,9 @@ const fakeGh = (cmd, args) => {
 const panel = await startPanel({ exec: async (cmd, args, o) => fakeGh(cmd, args) ?? realExec(cmd, args, o), home, port: 0, piDir: join(tmp, "pi-agent"), piRepo: join(tmp, "no-northernaut-pi"), browseRoot: tmp });
 const base = panel.url;
 const redact = (s) => String(s).split(panel.token).join("<token>");
+/** A request as JSON with its keys in order: two requests are the same whatever order the page wrote their keys in. */
+const sorted = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
 const SIZES = { phone: [390, 844], pc: [1440, 900] };
 const { SECTIONS } = await import("../src/panel/ui/settings-sections.js");
@@ -189,6 +198,35 @@ try {
 					document.querySelector("dialog[open] [data-leave=discard]")?.click();
 				}, hash);
 				await settle();
+			};
+			/**
+			 * The one request that `act` sends to /api/actions (#381). It never reaches crew: the page gets a run that has ended, and the
+			 * run's output sheet says "(fake run)". `follow`: the page opens that sheet; wait for it, so that no poll of the fake run goes to crew.
+			 */
+			const sentBy = async (act, follow = true) => {
+				const sent = [];
+				let answered = false;
+				await page.route("**/api/actions", async (route) => {
+					sent.push(route.request().postDataJSON());
+					await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ run: { id: "rfakepick000001", action: sent.at(-1).action } }) });
+					answered = true;
+				});
+				await page.route("**/api/runs/rfakepick000001", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ run: { endedAt: new Date().toISOString(), exitCode: 0 }, log: "(fake run)" }) }));
+				try {
+					await act();
+					for (let i = 0; i < 100 && !answered; i++) await page.waitForTimeout(100);
+					if (sent.length !== 1) throw new Error(`${sent.length} requests went to /api/actions, not 1`);
+					if (follow) await page.waitForFunction(() => document.querySelector("#run-out")?.textContent.includes("(fake run)"), null, { timeout: 10_000 });
+				} finally {
+					await page.unroute("**/api/actions");
+					await page.unroute("**/api/runs/rfakepick000001");
+				}
+				return sent[0];
+			};
+			/** A job sheet's Pick for starts on Default (Settings), which sends no mode (#381). */
+			const startsOnDefault = async (sel, where) => {
+				const [first, value] = [await page.locator(`${sel} option`).first().textContent(), await page.locator(sel).inputValue()];
+				if (first !== "Default (Settings)" || value !== "") throw new Error(`${where}: Pick for starts on ${JSON.stringify(value)} and its first choice is ${JSON.stringify(first)}, not "Default (Settings)"`);
 			};
 			/** Every screen, with its checks. `suffix` names the pass in a problem (the 200% pass). */
 			const sweep = async (suffix = "") => {
@@ -346,6 +384,70 @@ try {
 				await page.waitForSelector('dialog[open] [data-list-do="resume"]', { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
+			// #381: Start job, Run a list and Auto-pick each have a Pick for that starts on Default (Settings). Their request has the mode
+			// you choose, The best too, and no mode for Default (Settings), so crew uses the mode in Settings.
+			const noIssues = FAKE_GH.issues;
+			FAKE_GH.issues = ONE_ISSUE;
+			const openSheet = async (button, select) => {
+				await page.locator(button).click({ timeout: 10_000 });
+				await page.waitForSelector(`dialog[open] ${select}`, { timeout: 10_000 });
+			};
+			const noneOr = (mode) => (mode ? { pickMode: mode } : {});
+			try {
+				await visit("board-start-issue-sheet", async () => {
+					await page.locator("[data-board-refresh]").click(); // past the Board's 30 s cache, which has no issue
+					await openSheet('[data-start-issue="21"]', "#si-pick-mode");
+					await startsOnDefault("#si-pick-mode", "Start job");
+				});
+				await visit("board-start-issue-sends-mode", async () => {
+					await page.selectOption("dialog[open] #si-pick-mode", "cost");
+					const chosen = await sentBy(() => page.locator('dialog[open] [data-do-issue="21"]').click());
+					await page.keyboard.press("Escape");
+					await openSheet('[data-start-issue="21"]', "#si-pick-mode");
+					const plain = await sentBy(() => page.locator('dialog[open] [data-do-issue="21"]').click());
+					await page.keyboard.press("Escape");
+					const want = (mode) => ({ action: "board", profile: "crew", repo: repoGh, issueNumber: 21, ...noneOr(mode) });
+					if (!same(chosen, want("cost")) || !same(plain, want(""))) throw new Error(`Start job sent ${JSON.stringify(chosen)} on Cost effective and ${JSON.stringify(plain)} on Default (Settings)`);
+				});
+				await visit("board-list-sheet", async () => {
+					await openSheet("[data-list-new]", "#list-pick-mode");
+					await startsOnDefault("#list-pick-mode", "Run a list");
+				});
+				await visit("board-list-sends-mode", async () => {
+					const start = async () => {
+						await page.locator("dialog[open] #lp-21").click();
+						await page.locator("dialog[open] [data-list-start]:not([disabled])").waitFor({ timeout: 5000 });
+						return sentBy(() => page.locator("dialog[open] [data-list-start]").click(), false);
+					};
+					await page.selectOption("dialog[open] #list-pick-mode", "moderate");
+					const chosen = await start();
+					await openSheet("[data-list-new]", "#list-pick-mode");
+					const plain = await start();
+					const want = (mode) => ({ action: "list", profile: "crew", repo: repoGh, issues: [21], seen: { 21: ISSUE.updatedAt }, ...noneOr(mode) });
+					if (!same(chosen, want("moderate")) || !same(plain, want(""))) throw new Error(`Start the list sent ${JSON.stringify(chosen)} on Moderate and ${JSON.stringify(plain)} on Default (Settings)`);
+				});
+				await visit("board-autopick-mode", async () => {
+					await openSheet("[data-board-auto]", "#b-pick-mode");
+					await startsOnDefault("#b-pick-mode", "Auto-pick");
+				});
+				await visit("board-autopick-sends-mode", async () => {
+					await page.selectOption("dialog[open] #b-pick-mode", "best");
+					const chosen = await sentBy(() => page.locator('dialog[open] [data-board="dry"]').click());
+					await page.keyboard.press("Escape");
+					await openSheet("[data-board-auto]", "#b-pick-mode");
+					const plain = await sentBy(() => page.locator('dialog[open] [data-board="dry"]').click());
+					await page.keyboard.press("Escape");
+					const want = (mode) => ({ action: "board", repo: repoGh, max: 2, dryRun: true, ...noneOr(mode) });
+					if (!same(chosen, want("best")) || !same(plain, want(""))) throw new Error(`Dry run sent ${JSON.stringify(chosen)} on The best and ${JSON.stringify(plain)} on Default (Settings)`);
+				});
+			} finally {
+				FAKE_GH.issues = noIssues;
+			}
+			// The Board reads GitHub again, so its cache does not keep the issue for the steps after these.
+			await visit("board-issue-gone", async () => {
+				await page.locator("[data-board-refresh]").click();
+				await page.locator('[data-start-issue="21"]').waitFor({ state: "detached", timeout: 10_000 });
+			});
 			await page.evaluate(() => localStorage.removeItem("crew.boardRepo"));
 			await page.reload();
 			await settle();
@@ -368,6 +470,29 @@ try {
 					await page.getByText("Changes saved.").waitFor({ timeout: 10_000 });
 					const saved = JSON.parse(readFileSync(settingsFile, "utf8"));
 					if (saved.engine !== "claude" || "skipPlanApproval" in saved || "skipPushApproval" in saved) throw new Error(`settings.json after the save: ${JSON.stringify({ ...saved, models: "..." })}`);
+				} finally {
+					rmSync(settingsFile, { force: true });
+				}
+			});
+			// #381: Pick for is in the picker's fold on Settings, Models: it shows only with the picker on, starts on The best with no mode
+			// saved, and Save changes writes the mode you choose.
+			await visit("settings-pick-mode", async () => {
+				writeFileSync(settingsFile, JSON.stringify({ modelChoices: { worker: ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"] } }));
+				try {
+					await go("jobs");
+					await go("settings/models");
+					const select = page.locator("#s-pick-mode");
+					await select.waitFor({ state: "visible", timeout: 5000 }); // a saved list turns the picker on
+					if ((await select.inputValue()) !== "best") throw new Error(`with no pickMode saved, Pick for shows ${await select.inputValue()}`);
+					await page.locator("#s-picker").setChecked(false);
+					await select.waitFor({ state: "hidden", timeout: 5000 });
+					await page.locator("#s-picker").setChecked(true);
+					await select.waitFor({ state: "visible", timeout: 5000 });
+					await page.selectOption("#s-pick-mode", "cost");
+					await page.click("[data-save-settings]");
+					await page.locator('#s-pick-mode[data-initial="cost"]').waitFor({ timeout: 10_000 }); // drawn again from the saved file
+					const saved = JSON.parse(readFileSync(settingsFile, "utf8"));
+					if (saved.pickMode !== "cost" || "modelPicker" in saved) throw new Error(`settings.json after the save: ${JSON.stringify(saved)}`);
 				} finally {
 					rmSync(settingsFile, { force: true });
 				}
@@ -682,6 +807,18 @@ try {
 			await visit("options-sheet", async () => {
 				await page.locator("[data-job-options]").click();
 				await page.waitForSelector("dialog#opt-sheet[open] #nj-cap", { timeout: 10_000 });
+				await startsOnDefault("#nj-pick-mode", "#381: the composer's Options");
+				// CI mode hides Pick for: the model picker never runs in a CI job.
+				const more = page.locator("#opt-sheet details.opt-more > summary");
+				await more.click();
+				try {
+					await page.locator("#nj-ci").check();
+					await page.locator("#nj-pick-wrap").waitFor({ state: "hidden", timeout: 5000 });
+				} finally {
+					await page.locator("#nj-ci").uncheck(); // the composer steps after this one start a local job
+				}
+				await page.locator("#nj-pick-wrap").waitFor({ state: "visible", timeout: 5000 });
+				await more.click();
 				await targets("options sheet", "#opt-sheet");
 			});
 			await page.keyboard.press("Escape");
@@ -748,6 +885,32 @@ try {
 					});
 				});
 			}
+			// #381: Start sends the Pick for chosen in Options, and no mode on Default (Settings).
+			await visit("composer-sends-mode", async () => {
+				await page.evaluate((r) => localStorage.setItem("crew.lastRepo", r), repo);
+				const start = async (mode) => {
+					await go("settings");
+					await go("jobs"); // the composer is drawn again, with the folder
+					if (size === "pc") await page.locator("[data-new-job]").click();
+					await page.locator("#nj-task").fill("Add a health check endpoint");
+					if (mode) {
+						await page.locator("[data-job-options]").click();
+						await page.waitForSelector("dialog#opt-sheet[open] #nj-pick-mode", { timeout: 10_000 });
+						await page.selectOption("#nj-pick-mode", mode);
+						await page.locator("#opt-sheet [data-options-done]").last().click();
+					}
+					const req = await sentBy(() => page.locator("[data-start-job]").click());
+					await page.keyboard.press("Escape");
+					return req;
+				};
+				try {
+					const chosen = await start("moderate");
+					const plain = await start("");
+					if (chosen.action !== "run" || chosen.repo !== repo || chosen.pickMode !== "moderate" || "pickMode" in plain) throw new Error(`Start sent ${JSON.stringify(chosen)} on Moderate and ${JSON.stringify(plain)} on Default (Settings)`);
+				} finally {
+					await page.evaluate(() => ["crew.lastRepo", "crew.recentFolders"].forEach((k) => localStorage.removeItem(k))); // a started job remembers its folder
+				}
+			});
 			// #319: a refresh (the job changed) keeps the focus on the info button you opened, and its text open.
 			await visit("info-button-survives-refresh", async () => {
 				await go(`job/${JOBS.plan[0]}`);
@@ -897,6 +1060,37 @@ try {
 				await page.waitForSelector("dialog[open] [data-do]", { timeout: 10_000 });
 			});
 			await page.keyboard.press("Escape");
+			// #381: the plan job's picker step shows its mode line over the picks. The details say Pick for, and Change pick mode opens a
+			// sheet on the job's mode, with no Default (Settings), that sends resume with the mode chosen.
+			await visit("thread-picker-mode-line", async () => {
+				await go(`job/${JOBS.plan[0]}`);
+				const fold = page.locator("details.out", { has: page.locator(".pick-out") });
+				await fold.locator("summary").click();
+				try {
+					const line = await fold.locator(".pick-out").evaluate((ul) => (ul.previousElementSibling?.matches(".pick-why") ? ul.previousElementSibling.textContent : null));
+					if (line !== "mode: moderate (ADR 0037)") throw new Error(`the line over the picker's picks: ${JSON.stringify(line)}`);
+				} finally {
+					await fold.locator("summary").click(); // closed again, as the steps after this one know it
+				}
+			});
+			await visit("details-drawer-pick-mode", async () => {
+				await page.locator(".th-details").click();
+				await page.waitForSelector(".drawer:not([hidden]) #details-title", { timeout: 10_000 });
+				await drawerSays("details drawer, pick mode", "Pick for Moderate");
+				const change = page.locator('.drawer:not([hidden]) [data-confirm="pick"]');
+				if ((await change.textContent()) !== "Change pick mode") throw new Error(`the drawer's button says ${JSON.stringify(await change.textContent())}`);
+				await change.click();
+				await page.waitForSelector("dialog[open] #pick-mode", { timeout: 10_000 });
+				const [options, value] = [await page.locator("dialog[open] #pick-mode option").allTextContents(), await page.inputValue("dialog[open] #pick-mode")];
+				if (options.join() !== "Cost effective,Moderate,The best" || value !== "moderate") throw new Error(`the sheet's Pick for: ${options.join(", ")}, on ${value}`);
+			});
+			await visit("change-pick-mode-sends-resume", async () => {
+				await page.selectOption("dialog[open] #pick-mode", "cost");
+				const req = await sentBy(() => page.locator('dialog[open] [data-do="resume"]').click());
+				if (!same(req, { action: "resume", jobId: JOBS.plan[0], pickMode: "cost" })) throw new Error(`Set mode sent ${JSON.stringify(req)}`);
+			});
+			await page.keyboard.press("Escape"); // the run's output
+			await page.keyboard.press("Escape"); // the drawer
 			await visit("bench-sheet", async () => {
 				await go("system");
 				await page.locator("[data-bench]").click();

@@ -36,7 +36,8 @@ import { proofOnlySkips } from "./run-options.ts";
 import { benchMain, realBench, statsMain } from "./stats-cli.ts";
 import { dropSentCap, dropUndenies, withJobLock } from "./job-lock.ts";
 import { crewHome, DELETABLE, holdsIssue, Store } from "./store.ts";
-import type { Job } from "./types.ts";
+import type { Job, PickMode } from "./types.ts";
+import { pickModeArg } from "./pick-mode.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
 export { approveArgs, need, positional, prArgs, printable, rejectArgs } from "./cli-args.ts";
@@ -45,14 +46,14 @@ import { approveArgs, need, positional, prArgs, printable, rejectArgs } from "./
 const HELP = `crew: planner -> worker -> reviewer, with human approvals
 
   crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--run-tests]
-                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>]
+                 [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>] [--pick-mode <cost|moderate|best>]
                                       start a job; with the permission gate it skips the plan and push approvals by default and stops for you on the stop list
                                       (--no-skip-plan-approval / --no-skip-push-approval: ask); autoMerge in settings.json merges its PR; --triage: a triager first checks the repo's issues and PRs
                                       for the same work, then the task becomes an issue assigned to you (or the job stops and names it); --file-enhancements: ideas are filed
                                       after each step, not when the job stops; --skip-plan-approval: no person approves the plan;
                                       --skip-push-approval: no person approves an approving review; --skip-merge-approval: crew merges this job's PR through auto merge's checks, no person approving (your own jobs only);
                                       --auto-approve: the plan and push skips; --approvals list: a person is asked only for the entries of askOnly in settings.json (a command the gate cannot check and that matches none is refused, not asked);
-                                      --engine picks the agent engine (pi or claude) for this job; --model picks one role's model and reasoning for this job, and can repeat; each flag beats crew's settings
+                                      --engine picks the agent engine (pi or claude) for this job; --model picks one role's model and reasoning for this job, and can repeat; --pick-mode: how the model picker weighs cost for this job (cost effective, moderate, the best); each flag beats crew's settings
   crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]
                                       headless: reproduce, fix, review, draft PR (--handoff: bundle + handoff.json instead, no token);
                                       --confirm-pr waits for crew approve before pushing; --run-hooks runs repo hooks on crew's commits;
@@ -71,9 +72,9 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
   crew reject <job> [--asks <hash>] [--] ["reason"]   cancel a job; a parked job: deny its refused commands (reject again to cancel; --asks: only if they are still the ones you saw)
   crew precedents [--repo <path>] [--remove <id>[,<id>...]]   your earlier grants and rejects per repo, used before you are asked; --remove: you are asked again
   crew delete <job>                   remove a stopped job (done, cancelled, proposal, ready, failed, over_budget) from the logbook
-  crew resume [<job>] [--cost-cap <usd> [--cap-only]]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
-                                      also while it runs or waits (a running job takes it at its next check, with no second run);
-                                      --cap-only: only save the cap, never run the job (the panel's Change cost cap)
+  crew resume [<job>] [--cost-cap <usd>] [--pick-mode <cost|moderate|best>] [--cap-only]   continue a job after a crash or restart (default: all unfinished); --cost-cap sets the job's cap,
+                                      --pick-mode its pick mode for its next picks, also while it runs or waits (a running job takes them at its next check, with no second run);
+                                      --cap-only: only save the cap or the mode, never run the job (the panel's Change cost cap, Change pick mode)
   crew log <job> [planner|reproducer|worker|reviewer|coach|triager|picker]   show step outputs
   crew improve <job> [--pi <path>] [--base <commit>] [--compact <skill>]   learn from a finished job (and recent failed or many-round jobs):
                                       test skill edits, propose winners on a local branch; --compact: a shorter version of one skill (job default: the latest)
@@ -82,13 +83,13 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--picker] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
-  crew board [--repo <path>] [--max <n>] [--dry-run]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
+  crew board [--repo <path>] [--max <n>] [--dry-run] [--pick-mode <cost|moderate|best>]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
   crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread;
                                       --conflicts: merges its base in and resolves the conflicts), on the PR's own branch (approve it to push)
-  crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
-  crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...]   a list run: the issues you chose, in your order, one at a time; it approves each plan
+  crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--seen <n>=<time>] [--pick-mode <mode>]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
+  crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...] [--pick-mode <mode>]   a list run: the issues you chose, in your order, one at a time (each job with that pick mode); it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
   crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it;
                                       --dismiss: take a run that ended off the Board);
@@ -130,11 +131,11 @@ function summary(job: Job): string {
 	return lines.join("\n");
 }
 
-const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine", "--approvals"];
+const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine", "--approvals", "--pick-mode"];
 const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--skip-merge-approval", "--no-skip-merge-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements"];
 
 /** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
-export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; engine?: SettingsEngine; approvals?: Approvals; models?: RoleModels; costCap?: number } {
+export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; engine?: SettingsEngine; approvals?: Approvals; models?: RoleModels; costCap?: number; pickMode?: PickMode } {
 	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
 	// A typo in an opt-out (`--no-auto-aprove`) must not leave the global skip on (#77).
 	for (let i = 0; i < args.length; i++) {
@@ -146,8 +147,9 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 		return args.includes(on) ? true : args.includes(off) ? false : undefined;
 	};
 	const task = positional(args, RUN_VALUE_OPTIONS).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>]');
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>] [--pick-mode <cost|moderate|best>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	const pickMode = pickModeArg(args);
 	const noIssues = choice("--no-issues", "--file-issues");
 	const autoApprove = choice("--auto-approve", "--no-auto-approve");
 	const skipPlanApproval = choice("--skip-plan-approval", "--no-skip-plan-approval");
@@ -163,7 +165,7 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 	if (engine !== undefined && !SETTINGS_ENGINES.includes(engine as SettingsEngine)) throw new Error(`--engine must be one of ${SETTINGS_ENGINES.join(", ")}`);
 	const approvals = optionValue(args, "--approvals");
 	if (approvals !== undefined && !APPROVALS.includes(approvals as Approvals)) throw new Error(`--approvals must be one of ${APPROVALS.join(", ")}`);
-	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(skipMergeApproval !== undefined ? { skipMergeApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(triage !== undefined ? { triage } : {}), ...(fileEnhancements !== undefined ? { fileEnhancements } : {}), ...(engine ? { engine: engine as SettingsEngine } : {}), ...(approvals ? { approvals: approvals as Approvals } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}) };
+	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(skipMergeApproval !== undefined ? { skipMergeApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(triage !== undefined ? { triage } : {}), ...(fileEnhancements !== undefined ? { fileEnhancements } : {}), ...(engine ? { engine: engine as SettingsEngine } : {}), ...(approvals ? { approvals: approvals as Approvals } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}), ...(pickMode ? { pickMode } : {}) };
 }
 
 /** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
@@ -196,14 +198,15 @@ export function panelArgs(args: string[]): { port: number; host: string; exposed
 }
 
 /** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
-export function resumeArgs(args: string[]): { id?: string; costCap?: number; capOnly?: true } {
-	const id = positional(args, ["--cost-cap"])[0];
+export function resumeArgs(args: string[]): { id?: string; costCap?: number; pickMode?: PickMode; capOnly?: true } {
+	const id = positional(args, ["--cost-cap", "--pick-mode"])[0];
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
+	const pickMode = pickModeArg(args); // #381
 	const capOnly = args.includes("--cap-only");
-	if (capOnly && costCap === undefined) throw new Error("--cap-only needs --cost-cap: crew resume <job> --cost-cap <usd> --cap-only");
-	if (costCap === undefined) return { id };
-	if (!id) throw new Error("--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
-	return { id, costCap, ...(capOnly ? { capOnly: true as const } : {}) };
+	if (capOnly && costCap === undefined && !pickMode) throw new Error("--cap-only needs --cost-cap or --pick-mode: crew resume <job> --cost-cap <usd> --cap-only");
+	if (costCap === undefined && !pickMode) return { id };
+	if (!id) throw new Error(costCap === undefined ? "--pick-mode needs a job: crew resume <job> --pick-mode <mode>" : "--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
+	return { id, ...(costCap !== undefined ? { costCap } : {}), ...(pickMode ? { pickMode } : {}), ...(capOnly ? { capOnly: true as const } : {}) };
 }
 
 export const UNFINISHED: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing", "failed"];
@@ -222,7 +225,7 @@ export async function deleteJob(store: Store, actions: Pick<GitActions, "removeW
 		const found = store.list().find((j) => j.id === id);
 		if (found && DELETABLE.includes(found.status) && !holdsIssue(found) && found.baseRepo && found.repo !== found.baseRepo) await actions.removeWorktree(found.baseRepo, found.repo);
 		const gone = store.remove(id);
-		dropSentCap(store.dir, id); // a cap sent for it (#113): nothing will take it now
+		dropSentCap(store.dir, id); // a cap (#113) or a pick mode (#381) sent for it: nothing will take them now
 		dropUndenies(store.dir, id); // and an undo (#221)
 		return gone;
 	});
@@ -320,12 +323,12 @@ async function main(argv: string[]) {
 			return;
 		}
 		case "resume": {
-			const { id: only, costCap, capOnly } = resumeArgs(rest);
+			const { id: only, costCap, pickMode, capOnly } = resumeArgs(rest);
 			const ids = only ? [only] : store.list().filter((j) => UNFINISHED.includes(j.status)).map((j) => j.id);
 			if (!ids.length) console.log("nothing to resume");
 			const done: Job[] = [];
 			for (const id of ids) {
-				const job = await (await crewFor(id)).resume(id, costCap, capOnly).then(async (j) => (j.status === "done" && !capOnly ? driveAutoMerge(await merges(), j.id) : j));
+				const job = await (await crewFor(id)).resume(id, costCap, capOnly, pickMode).then(async (j) => (j.status === "done" && !capOnly ? driveAutoMerge(await merges(), j.id) : j));
 				console.log(summary(job));
 				done.push(job);
 			}

@@ -3,6 +3,7 @@ import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssu
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { $, api, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
 import { seenFor } from "/list.js";
+import { pickModeSelect } from "/pick-mode.js";
 import { listIssueChip, listJobChip, listStatusButton } from "/list-runs.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
@@ -136,6 +137,7 @@ function startIssueSheet(i) {
 				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"></div>
 		</div>
 		<p class="muted" id="si-skip-note">Off by default. The switches in Settings never reach a Board job, and Auto-pick, Fix checks and Fix review always ask.</p>
+		<div class="setting"><label for="si-pick-mode" class="grow">Pick for</label>${pickModeSelect("si-pick-mode", "", { withDefault: true })}</div>
 		<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden><h3 id="si-text-title">The text crew works from</h3>
 			<p class="muted" id="si-text-note">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
 			${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}</section>
@@ -148,7 +150,8 @@ function startIssueSheet(i) {
  */
 function takeStartIssue(n) {
 	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }) };
-	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }) };
+	const pickMode = $("#si-pick-mode")?.value; // #381: no seen for it, it is no skip
+	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }), ...(pickMode && { pickMode }) };
 	closeSheet();
 	return req;
 }
@@ -164,6 +167,7 @@ async function autoPickSheet() {
 		<p class="muted">${b.lock.locked ? (repo ? "A board pass is running in this folder." : "A board pass is running.") : "Board is free."} Starts the issues that are ready, up to the number below. Dry run shows what would start.</p>
 		${repo ? "" : `<p class="bad-text">Choose a folder first.</p>`}
 		<div class="row row-end"><div><label for="b-max">Jobs at once</label><select id="b-max" class="field">${[1, 2, 3, 4].map((n) => `<option ${n === (state.boardMax ?? 2) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+			<div><label for="b-pick-mode">Pick for</label>${pickModeSelect("b-pick-mode", "", { withDefault: true })}</div>
 		<button class="btn grow" data-board="dry" ${repo ? "" : "disabled"}>Dry run</button><button class="btn primary grow" data-board="start" ${repo ? "" : "disabled"}>Start</button></div>
 		${last ? `<h3>Last board output</h3><pre>${esc(lastLog)}</pre>` : ""}
 		<h3>Worktrees</h3>

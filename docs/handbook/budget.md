@@ -127,6 +127,8 @@ The cap must be above 0 and at most $50. A lower cap is allowed. Below the money
 
 Why a separate file for a running job: the running process saves its own copy of the job after each step, so a change written straight into the job file would be lost.
 
+**The pick mode goes the same way (#381).** `crew resume <job> --pick-mode <cost|moderate|best>` changes how the model picker weighs cost for the job's next picks. For a job another process runs, crew leaves the mode in `<jobs>/<id>.pick`, and that process takes it before its next pick. With `--cost-cap` too, crew checks both first: a refused mode sends no cap. Refused: a CI job, a job that is done, cancelled or failed for good, and a job the picker never picked for. A bad value in the file is dropped with a message; the job goes on. `crew delete` removes the file.
+
 **Who can do this.** Only a person. A crew step has `CREW_ROLE` set, and crew refuses `crew resume` there; the permission gate blocks `crew resume` for a step too. The gate keeps steps out of `<CREW_HOME>/jobs/`, `jobs/<id>.cap` included, also by a relative path (northernaut-pi ab2a368 or later; see [Who can change it](#who-can-change-it)). A job's cap never lifts [the spending cap for all jobs](#the-spending-cap-for-all-jobs).
 
 ## Example

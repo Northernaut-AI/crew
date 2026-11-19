@@ -1,5 +1,6 @@
 import { ALLOWED_TOOLS, checkModelSetting, type ModelSettings, PICK_ROLES, validModelName } from "./config.ts";
-import type { Role } from "./types.ts";
+import { checkPickMode } from "./pick-mode.ts";
+import type { PickMode, Role } from "./types.ts";
 
 /** The model keys of crew's settings: the role models and the model picker's lists (ADR 0037). Out of src/settings.ts for its file limit. */
 
@@ -39,7 +40,7 @@ export function checkModelChoices(v: unknown, prefix = ""): Partial<Record<Role,
 	return v as Partial<Record<Role, string[]>>;
 }
 
-type PickerSettings = { modelChoices?: Partial<Record<Role, string[]>>; modelPicker?: boolean; allowSameModelReview?: boolean };
+type PickerSettings = { modelChoices?: Partial<Record<Role, string[]>>; modelPicker?: boolean; allowSameModelReview?: boolean; pickMode?: PickMode };
 
 /** A panel save of the model picker's keys (#352): always for all folders, also with `repo`. An empty object clears the lists. Each switch stores only its non-default value. */
 export function applyModelChoices(next: PickerSettings, update: PickerSettings): void {
@@ -52,4 +53,6 @@ export function applyModelChoices(next: PickerSettings, update: PickerSettings):
 	if (next.allowSameModelReview === false) delete next.allowSameModelReview;
 	if (update.modelPicker !== undefined) next.modelPicker = update.modelPicker; // off keeps the lists, so on brings them back
 	if (next.modelPicker === true) delete next.modelPicker;
+	if (update.pickMode !== undefined) next.pickMode = checkPickMode(update.pickMode, "pickMode"); // #381
+	if (next.pickMode === "best") delete next.pickMode;
 }

@@ -363,6 +363,18 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | --- | --- |
 | `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. Every pick also gets each entry's past results in this folder (`readPastResults`, from the job files the `pastJobs` reader gives; a read error becomes a "past results unknown" line, and the pick goes on). Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
 
+## src/pick-mode.ts
+
+The model picker's pick mode (#381, ADR 0037). Pure, no imports but the type.
+
+| Name | Purpose |
+| --- | --- |
+| `PICK_MODES`, `PICK_MODE_LABELS` | The three modes, the cheapest first (`cost`, `moderate`, `best`), and their names in the panel (`Cost effective`, `Moderate`, `The best`). |
+| `checkPickMode` | A value as a mode, or the error "`<where>` must be one of cost, moderate, best". `where` is the settings key or the flag. |
+| `pickModeArg` | The mode after `--pick-mode` on a command line; undefined with no flag. A missing or wrong value throws. |
+| `pickRule` | The picker prompt's three-line rule for a mode. No mode is `best`: the rule of ADR 0037's update of 2026-11-16, word for word. `cost`: the cheapest entry that can do the task. `moderate`: the cheapest entry that will very likely do it right the first time, stronger for Tier 2 files, many files or a round that came back. |
+| `pickModeWhy` | The picker step's `modelWhy`: `mode: <label> (ADR 0037)`. |
+
 ## src/model-picks.ts
 
 The model picker's picks (ADR 0037), and each entry's past results (#374). Pure: `src/flow-pick.ts` runs the step and reads the job files.
@@ -372,7 +384,7 @@ The model picker's picks (ADR 0037), and each entry's past results (#374). Pure:
 | `routableChoices` | The `modelChoices` lists still to pick for a job: none in CI, once it has picks, once a work step ran (`ranWork`: lists added later never move a running job), or for a role its `--model` names. A `claude` job drops entries Claude Code would run at `:off` or `:minimal`; a list left with fewer than two is no choice. |
 | `laterPick` | The later pick due before a new worker step, from the first pick's saved lists only (the gate proof saw them): for the worker and the reviewer once the plan exists, then for both each round that came back (the tests failed or the review asked for changes). None for a round that came back with no worker list, or for a job from before the lists were saved. |
 | `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. |
-| `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. |
+| `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. A picker step's names the job's pick mode (`pickModeWhy`, #381). |
 | `pastResults`, `PAST_PICK_JOBS`, `readPastResults` | One line per list entry for the picker's prompt (#374): of the last `PAST_PICK_JOBS` (20) done jobs of the job's folder (`jobRepo`, so a worktree job counts) created before the job, those with a done step of that role on exactly that entry (a fallback step counts for the model it ran on). For each: was the first review from that round an approve (`reviewVerdict` on `withoutFindings`; a person's approve does not count), the review rounds, and the role's cost on the entry, as means. "no past jobs" when none. `readPastResults` takes a reader for the job files: when it throws, one "past results unknown" line says why, so neither a job's pick nor `crew bench --picker` stops for a broken job file. |
 
 ## src/review-model.ts
@@ -447,7 +459,8 @@ New job's duplicate check (#114, ADR 0018), with `triageNewJobs` or `crew run --
 | --- | --- |
 | `StartSetup`, `addWorktreeMap` | The start options a triaged New job keeps until its setup runs (#114). A worktree job adds the worktree's own `risk-map.yml` to its saved globs, as a union, each side's built-in list when it has none (#159); the worktree side's globs are passed in, and undefined means no file there, so the built-in list. Past the gate's limits it throws, naming the PR branch's or the base branch's map (or its worktree setup), and the job is cancelled; any other error passes through as it is. `prepareWorktree` calls it before `git worktree add` with the map of the commit it will check out, so a refused map leaves no worktree and no branch, and again on the new tree, where a refusal removes both (#163). |
 | `APPROVALS_IGNORED` | The note an issue or fix job gets when it was asked to run with approvals `list` (by the run or the settings): the mode never loosens a job that acts on other people's text and code. Shown at its first stop. |
-| `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. |
+| `StartOptions`, `newJob` | The options of `Crew.start`, and a new job's file before any setup, read from the main checkout; a CI job's Tier 2 globs also read the settings in crew's home (`tier2Globs`, ADR 0013). Moved here from `src/flow.ts` for its file limit. When the model picker will pick for the job (`routableChoices`, the first pick's own rule), it saves `pickMode`: `StartOptions.pickMode`, else `settings.json`, else `best` (#381). |
+| `PICK_MODE_IGNORED` | The note a job started with `--pick-mode` gets when the picker has nothing to pick for it (off, no lists, or `--model` on every listed role), shown at its first stop with any other start note (#381). |
 | `saveRepoCommands` | #176: the repo's script commands of the job's start commit (`repoCommandsAt`) go on the job as `repoCommands`, once. Not with `repoScriptCommands: false` in `settings.json`, and never for a fix job (`pushTo`): its start commit is the PR author's. |
 | `prepareTree` | The job's branch, or its worktree (`worktree`), moved out of `Crew.setUp` for its file limit. A job asked for in your checkout gets a worktree too when `prepareBranch` returns a `StartAt` with a commit (#115): `baseRepo` is saved first, and the note becomes `startNote`, with what the worktree lacks when `.crew.json` sets no `worktreeSetup` or `worktreeCopy` (review I4). A worktree that cannot be made returns the note the job is cancelled with; a branch that cannot be made cancels the job, then throws. |
 | `dropProofSkips` | Drops the skips that only the proof of the gate turned on (`skipsByProof`): in `afterBranch` when the proof fails in the job's tree, and in `runWithFallback` when a Claude Code step fails its live check (`gateUnseen`). A skip the person chose stays. |
@@ -531,6 +544,18 @@ Moved from `src/engines/durable-gate.ts`, which re-exports every name here. Impo
 | `givesBack` | A job gives its issue back when it is `cancelled`, or when a person accepted its proposal (`proposalUrl`, #137). `src/panel/ui/render.js` has the same rule. |
 | `newJobId` | Makes a job id. |
 
+## src/job-change.ts
+
+A person's change to a job's pick mode (#381), with the cost cap's handover (#113): `crew resume <job> --pick-mode` and the panel's Change pick mode.
+
+| Name | Purpose |
+| --- | --- |
+| `checkPickModeChange` | The new mode, checked before anything changes. Refused: a CI job (the picker never runs for it), a job that is done, cancelled or failed with no `resumeFrom`, and a job with no `pickMode` and no saved lists (no picker). |
+| `takePickMode` | Takes a mode sent to this process (`takeSentPickMode`), checked again. True when it changed. Never throws: a refused value or a broken file is dropped with a message. `roleStep` calls it before each pick. |
+| `takeSentChanges` | The cap (`takeCostCap` in drop mode) and the mode sent to a run, both taken. True when one changed. `Crew.stop` calls it. |
+| `handOverResume` | `Crew.resume` with a cap or a mode, and `--cap-only` or a live run: both are checked before either is sent (a refused mode sends no cap), then `askCostCap` and the mode's own handover (send the file; with no lock holder, take it under the lock and save). The job as it will be, with both notes. |
+| `takeResumeChanges` | `Crew.resume` in this process: what was sent to a run that ended first, then the new cap and mode, saved. The mode is checked before the cap is saved. |
+
 ## src/job-lock.ts
 
 One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches every 5 seconds. A lock not touched for 30 seconds is stale. Crew never signals another process: a reject leaves `<jobs>/<id>.cancel` for the holder, and a new cost cap leaves `<jobs>/<id>.cap` (#113).
@@ -544,9 +569,10 @@ One process at a time moves a job: `<jobs>/<id>.lock`, which its holder touches 
 | `cancelRequested`, `clearCancel` | Whether someone asked to stop the job, and clearing that request. |
 | `askToStop` | Asks this process's own run of a job to stop (#138): `requestStop` leaves a job this process holds alone. A list run's driver uses it for the job it is still starting when a cancel comes. |
 | `watchCancel`, `runWatched` | An AbortSignal for a step that fires on a cancel request, and a step run with it: the engine stops that step's process group. |
-| `dropSentCap` | Removes a sent cap; `crew delete` calls it. |
+| `dropSentCap` | Removes a sent cap and a sent pick mode (#381); `crew delete` calls it. |
 | `sendUndeny`, `takeUndenies`, `dropUndenies` | A person's undo of a deny without them for a job another process runs (#221): `<jobs>/<id>.undeny`, one deny id a line, one append each (two senders lose none). Taken once by the lock holder: the file is moved aside to `.taken` first, and a `.taken` a crash left is read too; a line that is no deny id is dropped with a message. `crew delete` removes both. |
 | `sendCostCap`, `takeSentCap` | A person's new cost cap for a job another process runs (#113): `<jobs>/<id>.cap`, as the cancel request. The runner takes it once, at its next check. Writing the job file instead would be lost, because the runner saves its own copy after each step. |
+| `sendPickMode`, `takeSentPickMode` | The same for a new pick mode (#381): `<jobs>/<id>.pick`, taken once, before the runner's next pick. A file that does not parse throws; `takePickMode` drops it. |
 
 ## src/lock-wait.ts
 
@@ -1078,7 +1104,7 @@ The base branch (#131), for `src/actions.ts`.
 | `plannerPrompt`, `reproducerPrompt`, `workerPrompt`, `reviewerPrompt` | The text for each role. The planner gets the tests' result from before the change with `runTests`; the reviewer the plan's `Out of scope:` and `Verify:` lines, fenced as data (#184). |
 | `planFixPrompt` | The message that goes on in the planner's session with the plan-shape errors (#231). |
 | `triagerPrompt` | The triager's text (#114): the task, and every issue and PR crew listed (number, kind, state, title, the start of the body) as data, and the one `crew-triage` block it answers with. |
-| `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the best-entry rule (cost only breaks a tie), the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. `PickFacts.past`, under the lists: each entry's past results in this folder (`pastResults`), as data, with the note that a small count is weak evidence (#374). A later pick adds to `PickFacts`: the plan, and after a round that came back, what came back and the worker entries tried (each at most 6000 characters, as data), with the rule to move the worker up unless it was a small slip. |
+| `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts`, `pickerPrompt` | The model picker's text (ADR 0037): one line per asked role with its list, the rule of the job's pick mode (`pickRule`, #381; no mode is the best-entry rule, where cost only breaks a tie), the reviewer kept off the worker's model unless `allowSameModelReview`, the one `crew-picks` block, and the first 4000 characters of the task as data. `PickFacts.past`, under the lists: each entry's past results in this folder (`pastResults`), as data, with the note that a small count is weak evidence (#374). A later pick adds to `PickFacts`: the plan, and after a round that came back, what came back and the worker entries tried (each at most 6000 characters, as data), with the rule to move the worker up unless it was a small slip. |
 | `reviewBase` | Where the reviewed diff starts: the CI base, else the merged base (`syncedSha`), else where the worker started. |
 | `RESUME_PROMPT` | The text for a step that continues. |
 | `parseVerdict` | Reads the verdict from a report. |
@@ -1118,7 +1144,7 @@ The model keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `isPlainObject` | An object that is not an array or null. |
 | `checkModels` | `models` as written: an object of role to a model setting (`checkModelSetting`), for a known role. |
 | `checkModelChoices` | `modelChoices` as written (ADR 0037): for `planner`, `worker` or `reviewer`, 2 to `MAX_MODEL_CHOICES` distinct safe model names. One name is refused: that is `models.<role>`. `prefix` (`repos: <folder>: `) goes before each message for a folder's lists (#353). |
-| `applyModelChoices` | A panel save of `modelChoices` and `allowSameModelReview` (#352): always for all folders, also with `repo`. An empty object clears the lists; `false` removes the switch. |
+| `applyModelChoices` | A panel save of `modelChoices`, `allowSameModelReview` and `pickMode` (#352, #381): always for all folders, also with `repo`. An empty object clears the lists; `false` removes the switch; `best` removes `pickMode`. |
 
 
 ## src/settings-spend.ts
@@ -1257,6 +1283,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 
 | Name | Purpose |
 | --- | --- |
+| `pickModeArgs` | The panel's `pickMode` as `--pick-mode <mode>` (#381), or the error: a bad mode, or any mode for a CI job. Undefined gives none. |
 | `costCapArgs`, `approvalsArgs` | The panel's `costCap` and `approvals` as `crew run` arguments, or the error. `approvals` is for a local job only. Moved here from `src/panel/runner.ts` for its file limit. |
 | `modelArgs` | The panel's `models` as `--model role=model` arguments, or the error. Moved here from `runner.ts` (400-line limit). |
 
@@ -1315,6 +1342,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | --- | --- |
 | `PrBaseMismatch` | `findPr` found an open PR into another branch than the job's base: the push waits for a person (#40). |
 | `Role`, `JobStatus`, `StepStatus` | Word lists. |
+| `PickMode` | How the model picker weighs cost (#381): `cost`, `moderate` or `best`. `Job.pickMode` is set at the start, only when the picker picks for the job; absent means `best`. |
 | `Step`, `Job` | The job file. See [The job file](how-it-works.md#the-job-file). |
 | `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
 | `AutoMergeState` | A job's auto merge and revert net (#116, #189), in `src/layers-types.ts`: the phase (`checks`, `watch`, `end`), when it began, the looks so far, the PR and its base, the merge commit with its parent and the checks that passed there, the revert PR, and the result. |
@@ -2057,6 +2085,19 @@ Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choic
 | `expandRow` | A row as saved entries: one `model[:level]` for each chosen level. |
 | `countLine` | What a role's list does now, by its number of entries. |
 | `modelChoicesChange` | What **Save changes** sends: all lists as one `modelChoices` object, only when one changed, never from a folder scope. A list of one model or more than 6 is an error that names the list. |
+
+## src/panel/ui/pick-mode.js
+
+The pick mode in the panel (#381, ADR 0037). Pure, no DOM; a test keeps its modes and labels equal to `src/pick-mode.ts`.
+
+| Name | Purpose |
+| --- | --- |
+| `PICK_MODE_OPTIONS`, `pickModeLabel`, `PICK_MODE_HELP` | The modes with their labels (no mode is The best), and one help line for each in Settings, Models. |
+| `pickModeSelect` | The **Pick for** select. `withDefault`: **Default (Settings)** first, which sends no mode (the composer Options, Start job, Run a list and Auto-pick sheets). `initial`: the saved value, for the unsaved check. |
+| `pickModeChange` | What a Settings save sends: `{ pickMode }` only when it changed, never from a folder scope. |
+| `canChangePickMode`, `pickModeCopy`, `pickModeField` | The thread's **Change pick mode**: a job with a picker (`pickMode` or saved lists) while it runs or waits (`canChangeCap`'s rule), its confirm sheet's text, and the sheet's select (the job's mode chosen, no **Default (Settings)**). The sheet sends `resume` with `pickMode`. |
+| `pickModeFact` | The details drawer's **Pick for** row; none for a job with no mode. |
+| `pickerOut` | The picker step's output in the thread: the step's mode line (its `modelWhy`), then one row for each role. Any output that is not the picks gives `""`, and the thread shows it as markdown. |
 
 ## src/panel/ui/model-choices-edit.js
 

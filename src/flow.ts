@@ -1,7 +1,8 @@
 import { dirname } from "node:path";
 import { abortSyncMerge, beforeWorker, mergeRoundMessage, startSync, syncBase, workerRoundStop } from "./base-sync.ts";
 import { plannedTier2, planScenarios, shellTestRunner } from "./ci.ts";
-import { askCostCap, budgetStop, refuseNewJob, setCostCap, takeCostCap } from "./budget.ts";
+import { budgetStop, refuseNewJob } from "./budget.ts";
+import { handOverResume, takeResumeChanges, takeSentChanges } from "./job-change.ts";
 import { jobConfig, loadConfig, type CrewConfig, withJobModels } from "./config.ts";
 import { checkAsks, denyFirst, fromHuman, parkOn, tidyAsks, workerStop } from "./flow-asks.ts";
 import { afterBranch, newJob, prepareTree, type StartOptions } from "./flow-new-job.ts";
@@ -22,7 +23,7 @@ import { parseVerdict, plannerPrompt, reproducerPrompt, reviewerPrompt, reviewVe
 import { cancelRequested, lockHolder, requestStop, withJobLock } from "./job-lock.ts";
 import { dockerCli, nestedGitDirs, prepareSandbox, ranWork, releaseSandbox, testRunnerFor, type DockerCli } from "./sandbox.ts";
 import type { Store } from "./store.ts";
-import type { Actions, CiState, Engine, Job, Role, Step, TestRunner } from "./types.ts";
+import type { Actions, CiState, Engine, Job, PickMode, Role, Step, TestRunner } from "./types.ts";
 import { goesOnBy, goOnWhileOff, type StopId } from "./flow-go-on.ts";
 
 const MAX_TEST_FIXES = 2; // how many worker rounds in a row may go to a failing test before a person decides
@@ -185,14 +186,13 @@ export class Crew {
 
 	/**
 	 * Continue a job after a crash or restart, from the last saved point.
-	 * `costCap`: a human's new cap (#113). Never re-read from .crew.json here: the worker can write that file. `capOnly` (the panel): only save it, never run the job.
+	 * `costCap`, `pickMode`: a human's new cap (#113) and pick mode (#381). Never re-read from .crew.json here: the worker can write that file. `capOnly` (the panel): only save them, never run the job.
 	 */
-	async resume(id: string, costCap?: number, capOnly = false): Promise<Job> {
-		if (costCap !== undefined && (capOnly || lockHolder(this.store.dir, id))) return askCostCap(this.store, id, costCap); // to the live run, or saved under the lock: no run here
+	async resume(id: string, costCap?: number, capOnly = false, pickMode?: PickMode): Promise<Job> {
+		if ((costCap !== undefined || pickMode !== undefined) && (capOnly || lockHolder(this.store.dir, id))) return handOverResume(this.store, id, costCap, pickMode); // to the live run, or saved under the lock: no run here
 		return withJobLock(this.store.dir, id, async () => {
 			const job = this.store.load(id);
-			if (takeCostCap(job, this.store.dir, true)) this.store.save(job); // a cap sent to a run that ended first (#113)
-			if (costCap !== undefined) setCostCap(job, costCap, this.store);
+			takeResumeChanges(job, this.store, costCap, pickMode); // what was sent to a run that ended first, then the new cap and mode
 			personEvent(job, "resume"); // a failed or over_budget job that runs again (#177)
 			if (job.resumeFrom && (job.status === "failed" || (job.status === "over_budget" && job.costTotal <= job.costCap))) job.status = job.resumeFrom; // under its own cap: crew's spending cap stopped it, and the loop checks that again
 			return this.advance(isRunning(job) ? { ...job, note: undefined, stopCause: undefined, goneOn: undefined } : job); // the old stop reason is not true while it runs (#74)
@@ -380,7 +380,7 @@ export class Crew {
 
 	/** Sets the new status. The note always describes the latest stop, so an old error never lingers. */
 	private stop(job: Job, status: Job["status"], note?: string, cause?: StopId): Job {
-		takeCostCap(job, this.store.dir, true); // a cap a person sent while it ran (#113), before the status changes; a refused one never fails a stop
+		takeSentChanges(job, this.store.dir); // a cap (#113) or a mode (#381) a person sent while it ran, before the status changes; a refused one never fails a stop
 		const left = markProposed(job, status, dirname(this.store.dir)); // a proposal, or a reject of one: a board pass leaves its issue (#137)
 		Object.assign(job, { status, stopCause: cause, note: [note, left].filter(Boolean).join("; ") || undefined }); // `cause`: the stop's row in the list of stops (ADR 0036)
 		if (status !== "failed" && status !== "over_budget") delete job.resumeFrom;

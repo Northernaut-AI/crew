@@ -178,6 +178,24 @@ describe("panel runner: process", () => {
 		await waitFor(() => runner.get(r.id)?.exitCode === 0);
 	});
 
+	test("pickMode: checked, only for run, resume, board and list, never for a CI job (#381)", () => {
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "t", repo, pickMode: "cost" }).args.slice(-2), ["--pick-mode", "cost"]);
+		assert.deepEqual(buildCommand({ action: "resume", profile: "crew", jobId: ID, pickMode: "best" }).args, ["resume", ID, "--pick-mode", "best"]);
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo, pickMode: "moderate" }).args.slice(-2), ["--pick-mode", "moderate"]);
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo, issueNumber: 3, pickMode: "cost" }).args.slice(-2), ["--pick-mode", "cost"]);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", task: "t", repo, ci: true, pickMode: "cost" }), /pickMode is for local jobs: the model picker never runs in a CI job/);
+		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, pickMode: "cost" }), /pickMode is only allowed for run, resume, board and list/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", task: "t", repo, pickMode: "cheap" as never }), /pickMode must be one of cost, moderate, best/);
+	});
+
+	test("a resume with pickMode on a waiting job only hands the mode over (#381)", async () => {
+		const { home, runner } = setup();
+		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, pickMode: "best", createdAt: "", updatedAt: "" }));
+		const r = runner.start({ action: "resume", profile: "crew", jobId: ID, pickMode: "cost" });
+		assert.deepEqual(r.argv, ["resume", ID, "--pick-mode", "cost", "--cap-only"]);
+		await waitFor(() => runner.get(r.id)?.exitCode === 0);
+	});
+
 	test("a second action on a busy job is refused", async () => {
 		const { runner } = setup();
 		const a = runner.start({ action: "resume", profile: "crew", jobId: ID });

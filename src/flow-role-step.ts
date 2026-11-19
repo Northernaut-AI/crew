@@ -7,6 +7,7 @@ import { runWithFallback } from "./flow-fallback.ts";
 import { pickModels } from "./flow-pick.ts";
 import { allowedFor } from "./flow-steps.ts";
 import { fileEnhancementsNow } from "./issues.ts";
+import { takePickMode } from "./job-change.ts";
 import { cancelRequested } from "./job-lock.ts";
 import { pickedWhy } from "./model-picks.ts";
 import { stepModel } from "./review-model.ts";
@@ -45,6 +46,7 @@ export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewC
 	const existing = job.steps.find((s) => s.role === role && s.round === job.round && s.pick === pick);
 	if (existing?.status === "done") return existing;
 	if (!existing && PICK_ROLES.includes(role)) {
+		takePickMode(job, d.store.dir); // a mode a person sent while it ran (#381): this pick uses it
 		const picked = await pickModels(job, cfg, role, (p, again) => roleStep(d, job, "picker", cfg, p, again), () => d.store.save(job), () => d.store.list()); // first, after the plan, after a round came back (ADR 0037)
 		if (picked && cancelRequested(d.store.dir, job.id)) throw new Error("the job was stopped while the model picker ran"); // the loop's catch returns the job
 	}

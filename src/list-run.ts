@@ -88,7 +88,7 @@ export async function createList(d: ListDeps, repo: string, numbers: number[], s
 	}
 	if (reasons.length) throw new Error(`cannot start the list: ${reasons.join("; ")}`);
 	const now = new Date();
-	const run: ListRun = { id: `l${now.toISOString().replace(/[-:T]/g, "").slice(0, 12)}${Math.random().toString(36).slice(2, 6).padEnd(4, "0")}`, repo, status: "running", index: 0, issues: entries, createdAt: now.toISOString(), updatedAt: now.toISOString() };
+	const run: ListRun = { id: `l${now.toISOString().replace(/[-:T]/g, "").slice(0, 12)}${Math.random().toString(36).slice(2, 6).padEnd(4, "0")}`, repo, status: "running", index: 0, issues: entries, createdAt: now.toISOString(), updatedAt: now.toISOString(), ...(d.jobOptions.pickMode ? { pickMode: d.jobOptions.pickMode } : {}) };
 	saveList(d.home, run);
 	await claimAll(d, run, read, () => saveList(d.home, run)); // #275: every picked issue is the user's from the start
 	saveList(d.home, run);
@@ -291,7 +291,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	if (cancelAsked(d, run.id)) return finishCancel(d, run).then(() => "again"); // before the start: no job at all (#138)
 	let started: Awaited<ReturnType<typeof startListIssue>>;
 	try {
-		started = await startListIssue(d.crew as Crew, d.store, d.github, run.repo, n, d.jobOptions, run.id, { title: entry.title, body: entry.body });
+		started = await startListIssue(d.crew as Crew, d.store, d.github, run.repo, n, { ...d.jobOptions, ...(run.pickMode ? { pickMode: run.pickMode } : {}) }, run.id, { title: entry.title, body: entry.body });
 	} catch (e) {
 		const message = e instanceof Error ? e.message : String(e);
 		if (/another crew board pass is running/.test(message)) return waited(d, run, entry, "a board pass is running in this folder: crew starts this issue after it");
@@ -388,7 +388,7 @@ async function startFix(d: ListDeps, run: ListRun, entry: ListEntry, head: strin
 	}
 	Object.assign(entry, { fixes: entry.fixes + 1, note: `fix job for the ${what} on PR #${n}`, ...(review !== undefined ? { reviewSeen: review } : {}) });
 	saveList(d.home, run); // counted before the start: a crash cannot start one more
-	const opts = { worktree: true, fixBranch: fix.branch, fixSha: fix.sha, fixPr: n, ...(fix.comments ? { reviewComments: fix.comments, ...(fix.note ? { reviewNote: fix.note } : {}) } : {}), ...(d.jobOptions.noIssues ? { noIssues: true } : {}), listRun: run.id, skipPlanApproval: true, skipPushApproval: true };
+	const opts = { worktree: true, fixBranch: fix.branch, fixSha: fix.sha, fixPr: n, ...(fix.comments ? { reviewComments: fix.comments, ...(fix.note ? { reviewNote: fix.note } : {}) } : {}), ...(d.jobOptions.noIssues ? { noIssues: true } : {}), ...(run.pickMode ? { pickMode: run.pickMode } : {}), listRun: run.id, skipPlanApproval: true, skipPushApproval: true };
 	try {
 		await startFixJob(d.store, d.home, run.repo, n, fix.branch, () => d.crew.start(fix.task, run.repo, opts)); // ends when the job stops
 	} catch (e) {

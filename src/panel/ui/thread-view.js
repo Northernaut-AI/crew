@@ -2,6 +2,7 @@
 // (threadMessages), a note field sent only with a button answer, and the details drawer. Every job and model text goes through esc.
 import { approvalsText, parkedWhy } from "/asks.js";
 import { canChangeCap } from "/budget.js";
+import { canChangePickMode, pickerOut, pickModeFact } from "/pick-mode.js";
 import { stageBar } from "/inbox.js";
 import { answersHtml } from "/layers.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
@@ -130,17 +131,6 @@ function card(m, j, picker, merge) {
 	return `<li class="msg from-crew"><section class="dcard ${tone}" aria-labelledby="decide-title"><h3 id="decide-title" tabindex="-1">${esc(m.title)}</h3>${cardBody(m, j, picker, merge)}${buttons ? `<div class="dcard-do" role="group" aria-label="Your answer">${buttons}</div>` : ""}</section></li>`;
 }
 
-/** The picker answers with JSON: one readable line for each role, not one long line to scroll. Anything else shows as is. */
-function pickerOut(text) {
-	try {
-		const picks = JSON.parse(text.match(/```crew-picks\s*([\s\S]*?)```/)?.[1] ?? text);
-		const rows = Object.entries(picks).map(([role, p]) => `<li><strong>${esc(role)}</strong> <code>${esc(p?.model ?? "")}</code><br>${esc(p?.why ?? "")}</li>`);
-		return rows.length ? `<ul class="pick-out">${rows.join("")}</ul>` : "";
-	} catch {
-		return "";
-	}
-}
-
 const OUT_LABEL = { planner: "Show plan", reviewer: "Show review" };
 
 function message(m, j, picker, cardStep, merge) {
@@ -153,7 +143,7 @@ function message(m, j, picker, cardStep, merge) {
 		const s = j.steps[m.step];
 		const key = `out:${j.id}:${m.step}`;
 		// The plan or the review the card shows is not on the page twice.
-		const out = m.step === cardStep ? "" : s.output ? (s.role === "picker" && pickerOut(s.output)) || `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
+		const out = m.step === cardStep ? "" : s.output ? (s.role === "picker" && pickerOut(s.output, s.modelWhy)) || `<div class="doc md" data-scroll="out-${m.step}">${agentMarkdown(s.output)}</div>` : s.error ? `<pre>${esc(s.error)}</pre>` : "";
 		return `<li class="msg from-crew"><div class="bubble crew">${icon(s.status === "done" ? ICON.done : ICON.failed, s.status === "done" ? "good" : "bad")}<div class="grow"><p>${esc(m.text)}</p>${out ? `<details class="out" data-step="${esc(key)}" ${state.openSteps[key] ? "open" : ""}><summary>${OUT_LABEL[s.role] ?? "Show output"}</summary>${out}</details>` : ""}</div></div></li>`;
 	}
 	return card(m, j, picker, merge);
@@ -163,7 +153,8 @@ function message(m, j, picker, cardStep, merge) {
 function allActions(j) {
 	const acts = actionsFor(j);
 	if (canChangeCap(j)) acts.push("cap"); // #113: crew resume --cost-cap, handed to the live run if one drives it
-	return acts.map((a) => `<button class="btn ${a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}" data-status="${esc(j.status)}" data-asks="${esc(j.asksHash ?? "")}">${esc(a === "cap" ? "Change cost cap" : a === "accept" ? "Create PR" : actionLabel(a, j))}</button>`).join("");
+	if (canChangePickMode(j)) acts.push("pick"); // #381: crew resume --pick-mode, the same handover
+	return acts.map((a) => `<button class="btn ${a === "reject" || a === "delete" ? "danger" : ""}" data-confirm="${a}" data-id="${esc(j.id)}" data-status="${esc(j.status)}" data-asks="${esc(j.asksHash ?? "")}">${esc(a === "cap" ? "Change cost cap" : a === "pick" ? "Change pick mode" : a === "accept" ? "Create PR" : actionLabel(a, j))}</button>`).join("");
 }
 
 function drawer(j) {
@@ -172,7 +163,7 @@ function drawer(j) {
 	const notes = [j.note, ...fallbackNotes(j), ...new Set((j.steps ?? []).map((s) => s.gateNote))].filter(Boolean).map((n) => `<p class="job-note">${esc(n)}</p>`).join("");
 	return `<aside class="drawer" id="details-${esc(j.id)}" aria-labelledby="details-title" data-results ${state.detailsOpen ? "" : "hidden"}>
 		<div class="drawer-head"><h2 id="details-title" tabindex="-1">Details</h2><button type="button" class="icon-btn" data-details aria-expanded="true" aria-label="Close details">${icon(ICON.close)}</button></div>
-		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${approvalsText(j) ? `<dt>Approvals</dt><dd>${esc(approvalsText(j))}</dd>` : ""}${sandboxText(j) ? `<dt>Sandbox</dt><dd>${esc(sandboxText(j))}</dd>` : ""}${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
+		<dl class="facts"><dt>Folder</dt><dd>${esc(jobFolder(j))}</dd>${j.baseRepo && j.repo !== j.baseRepo ? `<dt>Worktree</dt><dd>${esc(j.repo)}</dd>` : ""}<dt>Branch</dt><dd class="mono">${esc(j.branch)}</dd><dt>Job</dt><dd class="mono">${esc(j.id)}</dd><dt>Engine</dt><dd>${esc(j.engine ?? "default")}</dd>${approvalsText(j) ? `<dt>Approvals</dt><dd>${esc(approvalsText(j))}</dd>` : ""}${sandboxText(j) ? `<dt>Sandbox</dt><dd>${esc(sandboxText(j))}</dd>` : ""}${models.length ? `<dt>Models</dt><dd>${models.map(([r, m]) => `${esc(r)}: <span class="mono">${esc(m)}</span>`).join("<br>")}</dd>` : ""}${pickModeFact(j)}${jobIssue(j) ? `<dt>Issue</dt><dd>#${jobIssue(j)}${j.assignedByCrew ? ", assigned to you by crew" : ""}</dd>` : ""}${j.prBase ? `<dt>PR into</dt><dd class="mono">${esc(j.prBase)}</dd>` : ""}${j.repoCommands?.length ? `<dt>Repo scripts</dt><dd class="mono">${esc(j.repoCommands.join(", "))}</dd>` : ""}</dl>
 		<div><div class="row"><span class="muted grow">Cost</span><span class="muted num">$${money(j.costTotal, 2)} of $${num(j.costCap)}</span></div><div class="bar" role="progressbar" aria-label="Cost so far" aria-valuenow="${costPercent(j)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${costPercent(j)}%"></span></div></div>
 		${notes}${j.gateWarning && !["done", "cancelled"].includes(j.status) ? `<p class="bad-text">${esc(j.gateWarning)}</p>` : ""}
 		<div class="row drawer-acts" role="group" aria-label="Actions">${allActions(j)}</div>

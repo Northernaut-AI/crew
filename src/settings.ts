@@ -8,7 +8,8 @@ import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRul
 import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
 import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
-import type { Role } from "./types.ts";
+import type { PickMode, Role } from "./types.ts";
+import { checkPickMode } from "./pick-mode.ts";
 import { type AskFor, checkAskFor, mergeAskFor } from "./stops.ts";
 
 /**
@@ -58,6 +59,7 @@ export interface CrewSettings extends OwnerRules {
 	modelPicker?: boolean;
 	/** A review may run on the model that wrote the code (#181 off, ADR 0037): the only check before an unattended push gets weaker. Absent: off. */
 	allowSameModelReview?: boolean;
+	/** How the model picker weighs cost for a new job (#381, ADR 0037). Global only; a job's `--pick-mode` beats it. Absent: best. */ pickMode?: PickMode;
 	/**
 	 * More Tier 2 globs for every folder, on top of the repo's risk-map.yml (or the built-in list, with none: they only add, #153).
 	 * They stop crew's own checks (plan, push, list run, CI), and the permission gate gets them as CREW_TIER2_GLOBS (#145).
@@ -120,7 +122,7 @@ export interface SettingsUpdate extends OwnerRules {
 	skipPushApproval?: boolean;
 	skipTier2?: boolean;
 	headless?: boolean; runTests?: boolean; askFor?: AskFor; // always global (ADR 0036); askFor merges row by row
-	modelChoices?: Partial<Record<Role, string[]>>; modelPicker?: boolean; allowSameModelReview?: boolean; // always global (ADR 0037, #352); the lists are replaced whole
+	modelChoices?: Partial<Record<Role, string[]>>; modelPicker?: boolean; allowSameModelReview?: boolean; pickMode?: PickMode; // always global (ADR 0037, #352, #381); the lists are replaced whole
 	/** Replaces the exceptions to Skip Tier 2 rules; always global. Empty clears them. */
 	skipTier2Except?: string[];
 	autoApprove?: boolean;
@@ -181,7 +183,7 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 	if (!isPlainObject(raw)) throw new Error("settings must be an object");
 	const v = retireAskNames(raw); // a file from before ADR 0033: never asks less
 	if (v.askFor !== undefined) checkAskFor(v.askFor);
-	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repos", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
+	for (const key of Object.keys(v)) if (![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repos", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "claude", "sandbox", "houseRules", "chatBudget", "pickMode", ...OWNER_KEYS].includes(key)) throw new Error(`unknown setting: ${key}`);
 	checkOwnerRules(v, "");
 	for (const key of BOOLEANS) if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be true or false`);
 	if (v.sandbox !== undefined && v.sandbox !== "on" && v.sandbox !== "off") throw new Error(`sandbox must be "on" or "off"`);
@@ -194,6 +196,7 @@ export function checkSettings(raw: unknown, platform: NodeJS.Platform = process.
 	const claude = v.claude === undefined ? undefined : checkClaudeSettings(v.claude, platform);
 	if (v.models !== undefined) checkModels(v.models, "models");
 	if (v.modelChoices !== undefined) checkModelChoices(v.modelChoices);
+	if (v.pickMode !== undefined) checkPickMode(v.pickMode, "pickMode");
 	if (v.tier2Paths !== undefined) checkGlobs(v.tier2Paths, "tier2Paths");
 	if (v.skipTier2Except !== undefined) checkGlobs(v.skipTier2Except, "skipTier2Except");
 	if (v.skipTier2Except !== undefined) cleanGlobs([...new Set([...((v.tier2Paths as string[] | undefined) ?? []), ...(v.skipTier2Except as string[])])], "skipTier2Except with tier2Paths"); // both go to the gate (#145)
@@ -279,7 +282,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
 	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
 	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repo", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "houseRules", ...OWNER_KEYS].includes(k));
+	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repo", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "houseRules", "pickMode", ...OWNER_KEYS].includes(k));
 	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
 	const next: CrewSettings = { ...current };
 	if (update.engine !== undefined) {

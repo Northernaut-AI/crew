@@ -8,6 +8,7 @@ import { dismissList, LIST_ID, type ListRun } from "./list-state.ts";
 import { type CrewSettings, readSettings, resolveRunOptions } from "./settings.ts";
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
+import { pickModeArg } from "./pick-mode.ts";
 
 /** `crew board --issue <n>`: the issue to start, if any. */
 export function boardIssueArg(args: string[]): number | undefined {
@@ -32,7 +33,8 @@ export function boardJobOptions(settings: CrewSettings, args: string[], plain: b
 	const skips = resolveRunOptions({ autoApprove: false }, flags, plain); // only its own flags: a board job never takes the default skips (#188)
 	const seen = issue === undefined ? undefined : issueSeen(args, issue);
 	if (seen !== undefined && !skips.skipPlanApproval && !skips.skipPushApproval) throw new Error("--seen with --issue goes with a skip: without one, a person reads the plan anyway");
-	return { ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(seen !== undefined ? { seen } : {}) };
+	const pickMode = pickModeArg(args); // #381: beats settings.json for each job
+	return { ...(pickMode ? { pickMode } : {}), ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(seen !== undefined ? { seen } : {}) };
 }
 
 /** `--issue <n> --seen <n>=<time>`: when the person read that one issue, or undefined with no `--seen`. */
@@ -54,7 +56,7 @@ export function listArgs(args: string[]): ({ issues: number[] } | { id: string; 
 	const [issues, id] = [at("--issues"), at("--list")];
 	const seen = seenArg(at("--seen"));
 	if (Object.keys(seen).length && !issues && !id && !args.includes("--issue")) throw new Error("--seen goes with --issue, --issues or --list");
-	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo"] : [])].find((f) => args.includes(f));
+	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo", "--pick-mode"] : [])].find((f) => args.includes(f)); // a run keeps its pick mode (#381)
 	if ((issues || id) && other) throw new Error(`${issues ? "--issues" : "--list"} does not go with ${other}`);
 	if (issues && id) throw new Error("choose one of --issues and --list");
 	const actions = (["--skip", "--cancel", "--dismiss"] as const).filter((f) => args.includes(f));

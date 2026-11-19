@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { CI_DROP_ENV, CiGitActions } from "../src/ci.ts";
+import { CI_DROP_ENV, CiGitActions, parseCiArgs } from "../src/ci.ts";
 import { spawnSync } from "node:child_process";
 import { personEnv } from "./fake-crew.ts";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -162,6 +162,27 @@ test("resumeArgs: a job with an optional --cost-cap; a bad cap is an error, neve
 	assert.throws(() => resumeArgs(["--cost-cap", "10"]), /needs a job/);
 	assert.deepEqual(resumeArgs(["j1", "--cost-cap", "10", "--cap-only"]), { id: "j1", costCap: 10, capOnly: true });
 	assert.throws(() => resumeArgs(["j1", "--cap-only"]), /--cap-only needs --cost-cap/);
+});
+
+test("crew board --pick-mode: for --issue, --issues and Auto-pick (#381)", () => {
+	assert.equal(boardJobOptions({}, ["--pick-mode", "moderate"], false).pickMode, "moderate");
+	assert.equal(boardJobOptions({}, ["--issue", "3", "--pick-mode", "cost"], false).pickMode, "cost");
+	assert.equal("pickMode" in boardJobOptions({}, [], false), false);
+	assert.throws(() => boardJobOptions({}, ["--pick-mode", "cheap"], false), /--pick-mode must be one of/);
+});
+
+test("--pick-mode on run and resume; crew run --ci refuses it (#381)", () => {
+	assert.deepEqual(runArgs(["t", "--pick-mode", "cost"], "/r"), { task: "t", repo: "/r", pickMode: "cost" });
+	assert.deepEqual(runArgs(["--pick-mode", "moderate", "fix", "it"], "/r"), { task: "fix it", repo: "/r", pickMode: "moderate" });
+	assert.throws(() => runArgs(["t", "--pick-mode", "cheap"], "/r"), /--pick-mode must be one of cost, moderate, best/);
+	assert.deepEqual(resumeArgs(["j1", "--pick-mode", "best"]), { id: "j1", pickMode: "best" });
+	assert.deepEqual(resumeArgs(["--pick-mode", "cost", "j1", "--cap-only"]), { id: "j1", pickMode: "cost", capOnly: true });
+	assert.deepEqual(resumeArgs(["j1", "--cost-cap", "9", "--pick-mode", "cost"]), { id: "j1", costCap: 9, pickMode: "cost" });
+	assert.throws(() => resumeArgs(["--pick-mode", "cost"]), /needs a job/);
+	assert.throws(() => resumeArgs(["j1", "--pick-mode", "x"]), /--pick-mode must be one of/);
+	assert.throws(() => resumeArgs(["j1", "--cap-only"]), /--cap-only needs --cost-cap or --pick-mode/);
+	assert.throws(() => parseCiArgs(["--ci", "--pick-mode", "cost", "task"], "/r"), /--pick-mode is for local jobs; the model picker never runs in a CI job/);
+	assert.throws(() => parseCiArgs(["--ci", "--engine", "pi", "task"], "/r"), /--engine is for local jobs; a CI job runs on pi/);
 });
 
 test("positional: options and their values are skipped, first word kept (Phase 4/5 bugs)", () => {
