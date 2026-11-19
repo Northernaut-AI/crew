@@ -172,10 +172,16 @@ export function hasJevKey(env: NodeJS.ProcessEnv = process.env, timeoutMs = JEV_
 	return ready;
 }
 
-/** One `pi auth check` through `command`: ready, or not (no Pi, cut off, an older Pi, no JSON). */
-function piReady(command: string, env: NodeJS.ProcessEnv, timeoutMs: number): boolean {
-	if (/["%!^&|<>]/.test(command)) return false;
-	const [cmd, args, opts] = piSpawn(command, ["auth", "check", "--provider", "typesafe", "--json", "--no-refresh"], env);
+/** One `pi auth check` through `command` for Jev's provider. */
+const piReady = (command: string, env: NodeJS.ProcessEnv, timeoutMs: number): boolean => piAuthReady(command, env, ["--provider", "typesafe"], timeoutMs);
+
+/**
+ * One `pi auth check <check> --json --no-refresh` through `command`, in `env`: ready, or not (no Pi, cut off, an older Pi, no JSON). Never `--credentials`: only the status is read.
+ * Also for a step's model (`--model <name>`, ADR 0040). An argument with a quote, a cmd.exe special character or a space is refused, as the step's own command line would be.
+ */
+export function piAuthReady(command: string, env: NodeJS.ProcessEnv, check: string[], timeoutMs = JEV_CHECK_TIMEOUT_MS): boolean {
+	if ([command, ...check].some((a) => /["%!^&|<>]/.test(a)) || check.some((a) => /\s/.test(a))) return false;
+	const [cmd, args, opts] = piSpawn(command, ["auth", "check", ...check, "--json", "--no-refresh"], env);
 	const r = spawnSync(cmd, args, { ...opts, timeout: timeoutMs, encoding: "utf8", maxBuffer: 64 * 1024 });
 	try {
 		return r.status === 0 && JSON.parse(r.stdout).status === "ready";

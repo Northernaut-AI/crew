@@ -197,11 +197,16 @@ export function listRunNote(d: unknown, sent: RulesSent): string | undefined {
 
 /** The allow-list classes crew knows by name (northernaut-pi ADR 0008 decision 1): reads, formatters, programs that run project code. */
 const LIST_CLASS_NAMES: readonly string[] = ["R", "T", "X"];
+/** The first GATE_RULES_SCHEMA with class X (northernaut-pi 90e935a, ADR 0008 phase 3c): its marker names X only when X applies in the step. */
+const X_SCHEMA = 5;
+/** Said when crew sent `run: 1` and the gate did not list class X: the gate checks these itself (ADR 0008 decision 4.5, #273) and does not say which one failed. */
+export const NO_CLASS_X = "; the repo's scripts and test runners (class X) are not listed in this step: the gate lists them on this machine only when the step's environment holds no secret by name and no git login, and Pi's settings hold no shellCommandPrefix and no shellPath other than bash; in a sandbox only through sandbox-bash";
 
 /**
  * With `list: 1` sent and in force (`listLive`): what a part of a command may be in this step. Not a warning: the job page says it.
  * The classes are the marker's `listClasses`, each known letter once, and only from a gate of schema 4 or later (northernaut-pi e9a7596); any other gate has no allow list, and that is said.
  * `listLeft`: 0 when every allow-list row is turned off (`BuiltRules.listLeft`); no listed program is named then.
+ * With `run: 1` sent to a gate of schema 5 or later that names no X, `NO_CLASS_X` says why the repo's scripts and test runners still go to Jev.
  */
 export function listLiveNote(d: unknown, sent: RulesSent, listLeft?: number): string | undefined {
 	if (sent.list !== 1 || !isObject(d) || "error" in d || d.rules !== "ok" || d.list !== 1 || d.listLive !== true) return undefined;
@@ -212,7 +217,8 @@ export function listLiveNote(d: unknown, sent: RulesSent, listLeft?: number): st
 		...(classes.length && listLeft !== 0 ? [`listed ${classes.join("/")} programs${sent.listOff ? " (rows you turned off excluded)" : ""}`] : []),
 		...(sent.allow ? ["your exact allowed commands"] : []),
 	];
-	return `gateList: the gate judged each command of this step per part: ${may.join(", ")}${classes.length ? "" : " (the installed gate has no allow list: update northernaut-pi)"}`;
+	const noX = sent.run === 1 && has && (d.schema as number) >= X_SCHEMA && !classes.includes("X") && listLeft !== 0;
+	return `gateList: the gate judged each command of this step per part: ${may.join(", ")}${classes.length ? "" : " (the installed gate has no allow list: update northernaut-pi)"}${noX ? NO_CLASS_X : ""}`;
 }
 
 const warned = new Set<string>();

@@ -6,17 +6,18 @@ import { DEFAULTS } from "../src/config.ts";
 import { newJob } from "../src/flow-new-job.ts";
 import type { RowsApi } from "../src/gate-rows-api.ts";
 import { commandRulesFor, rowsProblem } from "../src/owner-rows.ts";
+import { stepRequest } from "../src/step-request.ts";
 import { LIST_GROUP, LIST_OFF, OFF_RISK, rulesSection } from "../src/panel/ui/rules.js";
 import { rulesView, saveChecked } from "../src/panel/rules-save.ts";
 import { PiJsonCollector } from "../src/pi-json.ts";
-import { commandRulesSent, GATE_MARKER, listLiveNote, listRunNote } from "../src/pi-markers.ts";
+import { commandRulesSent, GATE_MARKER, listLiveNote, listRunNote, NO_CLASS_X } from "../src/pi-markers.ts";
 import { PI_PIN } from "../src/rules-age.ts";
 import { readSettings, updateSettings } from "../src/settings.ts";
-import type { Job } from "../src/types.ts";
+import type { Job, Step } from "../src/types.ts";
 import * as gate from "./fixtures/gate-rules.ts";
 import { tempDir } from "./helpers/temp.ts";
 
-/** The gate pin at northernaut-pi e9a7596 (ADR 0008 phase 3b): the allow list's rows in the Rules view, in `turnedOff`, and the marker's `listClasses`. */
+/** The allow list since northernaut-pi e9a7596 (ADR 0008 phase 3b), at CI's pin 5914414 (3c adds class X): its rows in the Rules view, in `turnedOff`, and the marker's `listClasses`. */
 const api = gate as unknown as RowsApi;
 const view = { schema: gate.GATE_RULES_SCHEMA, rows: gate.GATE_ROWS, readOnly: () => false };
 const home = (settings: object) => {
@@ -25,24 +26,25 @@ const home = (settings: object) => {
 	return dir;
 };
 const job = (over: Partial<Job> = {}): Job => ({ ...newJob("t", tempDir("crew-3b-repo-"), DEFAULTS, {}, home({})), ...over });
-const parsed = (json: string | undefined) => JSON.parse(json ?? "null") as { off?: string[]; list?: number } | null;
+const parsed = (json: string | undefined) => JSON.parse(json ?? "null") as { off?: string[]; list?: number; run?: number } | null;
 const noRead = () => false;
-const LIST_IDS = ["find", "sed", "uniq", "cut", "tr", "nl", "diff", "cmp", "stat", "file", "basename", "dirname", "realpath", "du", "df", "date", "uname", "arch", "whoami", "docker-ps", "docker-images", "docker-info", "docker-version", "docker-context-ls", "docker-volume-ls", "docker-network-ls", "gofmt"].map((n) => `list:${n}`);
+const LIST_IDS = ["find", "sed", "uniq", "cut", "tr", "nl", "diff", "cmp", "stat", "file", "basename", "dirname", "realpath", "du", "df", "date", "uname", "arch", "whoami", "docker-ps", "docker-images", "docker-info", "docker-version", "docker-context-ls", "docker-volume-ls", "docker-network-ls", "gofmt", "npm-test", "npm-run", "pnpm-test", "pnpm-run", "yarn-test", "yarn-run", "yarn", "npx", "make", "pytest", "python-pytest", "python3-pytest", "go-test", "go-vet", "go-build", "cargo-test", "cargo-check", "cargo-clippy", "cargo-build", "cargo-fmt", "rustfmt", "tsc", "flutter-test", "flutter-analyze", "dart-test", "dart-analyze", "eslint", "prettier", "mypy", "ruff"].map((n) => `list:${n}`);
 
-describe("the gate pin at northernaut-pi e9a7596", () => {
-	test("the pin, CI's two checkouts and the fixture name the same commit; the schema is 4", () => {
+describe("the gate pin at northernaut-pi 5914414", () => {
+	test("the pin, CI's two checkouts and the fixture name the same commit; the schema is 5", () => {
 		const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-		assert.equal(PI_PIN, "e9a759678c5c149e73c00058ad1a5c787ecf5947");
+		assert.equal(PI_PIN, "5914414b7fe2566b8191c6222a51aac3d91470f9");
 		assert.equal(read(".github/workflows/ci.yml").split(`ref: ${PI_PIN}`).length, 3, "both checkouts");
-		assert.match(read("tests/fixtures/gate-rules.ts").split("\n")[0], /at commit e9a7596 \(#106/);
-		assert.equal(gate.GATE_RULES_SCHEMA, 4);
+		assert.match(read("tests/fixtures/gate-rules.ts").split("\n")[0], /at commit 5914414 \(#108/);
+		assert.equal(gate.GATE_RULES_SCHEMA, 5);
 	});
 
-	test("the pinned gate has 27 allow-list rows, none locked, and no xargs, column, sw_vers or shfmt row", () => {
+	test("the pinned gate has 57 allow-list rows (27 R and T, 30 X), none locked, and no xargs, column, sw_vers, shfmt or dart format row", () => {
 		const rows = gate.GATE_ROWS.filter((r) => r.kind === "list");
 		assert.deepEqual(rows.map((r) => r.id), LIST_IDS);
 		assert.ok(rows.every((r) => r.locked === false && r.reason.length > 0));
-		assert.deepEqual(gate.LIST_CLASSES, ["R", "T"]);
+		assert.deepEqual(gate.LIST_CLASSES, ["R", "T"], "X is named per step, only when the gate lets it apply");
+		assert.ok(!rows.some((r) => /dart-format/.test(r.id)), "#273: dart format is not listed");
 	});
 });
 
@@ -64,10 +66,10 @@ describe("the allow list in the Rules view", () => {
 	test("the section shows them in their own group, with what turning one off does; the group is absent with a gate that has no list", () => {
 		const html = rulesSection(rulesView({ turnedOff: ["list:nl"] }, undefined, view), "");
 		assert.equal(LIST_GROUP, "Allow list (with compound commands per part)");
-		const group = html.slice(html.indexOf(`<summary>${LIST_GROUP} (27)</summary>`));
+		const group = html.slice(html.indexOf(`<summary>${LIST_GROUP} (57)</summary>`));
 		assert.ok(group.startsWith("<summary>"), "the group with its count");
 		assert.match(group, /<li data-rule="list:nl"><span class="chip">Gate<\/span> <code>list:nl<\/code> <span class="chip">Allowed<\/span> <span class="muted">nl with the options the gate knows only reads<\/span> <label class="check"><input type="checkbox" data-off-id="list:nl" checked> /);
-		assert.equal((group.match(/data-off-id="list:/g) ?? []).length, 27, "a checkbox for each");
+		assert.equal((group.match(/data-off-id="list:/g) ?? []).length, 57, "a checkbox for each");
 		assert.ok(!group.includes('data-rule="danger:'), "no refusing row in it");
 		const locked = html.slice(html.indexOf("<summary>Gate, locked"), html.indexOf(`<summary>${LIST_GROUP}`));
 		assert.ok(locked.includes('data-rule="danger:') && !locked.includes('data-rule="list:'), "and no list row among the refusing rows");
@@ -179,6 +181,17 @@ describe("the gate marker's listClasses", () => {
 		assert.equal(listLiveNote(echo({ listClasses: ["<b>", 1, "r", "RT", "T"] }), sent), "gateList: the gate judged each command of this step per part: read-only, listed T programs", "only one capital letter is a class");
 	});
 
+	test("run 1 sent and no X named by a schema 5 gate: the note says why the repo's scripts and tests still go to Jev (#273)", () => {
+		const run = commandRulesSent({ CREW_COMMAND_RULES: '{"v":1,"list":1,"run":1}' })!;
+		const x = (over: object = {}) => echo({ schema: 5, run: 1, ...over });
+		assert.equal(listLiveNote(x(), run), `${LIVE}${NO_CLASS_X}`);
+		assert.match(NO_CLASS_X, /class X\) are not listed in this step.*no secret by name and no git login.*shellCommandPrefix.*sandbox-bash$/);
+		assert.equal(listLiveNote(x({ listClasses: ["R", "T", "X"] }), run), "gateList: the gate judged each command of this step per part: read-only, listed R/T/X programs", "X listed: nothing to say");
+		assert.equal(listLiveNote(x({ schema: 4 }), run), LIVE, "a schema 4 gate has no class X at all");
+		assert.equal(listLiveNote(x(), sent), LIVE, "run 0 sent: X was not asked for");
+		assert.equal(listLiveNote(x(), run, 0), "gateList: the gate judged each command of this step per part: read-only", "every list row off: no class to explain");
+	});
+
 	test("repeated classes are named once, a class only from schema 4, and unknown letters not at all", () => {
 		assert.equal(listLiveNote(echo({ listClasses: ["T", "R", "R", "T", "R"] }), sent), LIVE);
 		assert.equal(listLiveNote(echo({ schema: 2 }), sent), "gateList: the gate judged each command of this step per part: read-only (the installed gate has no allow list: update northernaut-pi)");
@@ -222,5 +235,21 @@ describe("the gate marker's listClasses", () => {
 		const off = run(echo({ listLive: false, listClasses: [], path: "BASH_ENV" }));
 		assert.equal(off.liveNote(sent), undefined);
 		assert.match(off.rulesNote(sent) ?? "", /as a whole in this step \(BASH_ENV\)/);
+	});
+});
+
+describe("npm's script shell with run 1 (ADR 0008 phase 3, #273)", () => {
+	const worker: Step = { role: "worker", round: 1, sessionId: "j1-worker-r1", model: "fauxa/m1", status: "running", startedAt: "", cost: 0 };
+	test("a gateList value with run 1 pins npm's script shell, so class X's npm test cannot run a .npmrc's shell; run 0 or no gateList does not", async () => {
+		const h = home({ gateList: true });
+		const local = job({ runTests: true, testCommand: "npm test" });
+		const rules = await commandRulesFor(local, h, api, {}, noRead);
+		assert.equal(parsed(rules?.list)?.run, 1, "crew's own test run: run 1");
+		assert.equal(stepRequest(local, worker, DEFAULTS, "go", false, h, noRead, rules).scriptShell, true);
+		const plain = job();
+		const without = await commandRulesFor(plain, h, api, {}, noRead);
+		assert.equal(parsed(without?.list)?.run, 0);
+		assert.equal(stepRequest(plain, worker, DEFAULTS, "go", false, h, noRead, without).scriptShell, undefined, "run 0: npm's own config");
+		assert.equal(stepRequest(local, worker, DEFAULTS, "go", false, home({}), noRead, undefined).scriptShell, undefined, "no gateList: no list value, no class X");
 	});
 });

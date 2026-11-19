@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareGateLog } from "./gate-log.ts";
+import { hostClassXBase } from "./host-class-x.ts";
 import { houseRulesBlock } from "./house-rules.ts";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { removeOnExit } from "./exit-cleanup.ts";
@@ -152,7 +153,9 @@ export class PiEngine implements Engine {
 			}
 			args.push("--append-system-prompt", join(rulesDir, HOUSE_RULES_FILE)); // Pi reads a file named here as the text: the rules never touch the command line
 		}
-		const env = stepEnv(req.listRules ? { ...req, commandRules: req.listRules } : req, process.env, this.dropEnv); // only a Pi step sends the `gateList` value (`list: 1`); `stepEnv` is the other engines' too
+		const host = hostClassXBase(req, process.env, this.command); // ADR 0040: a scrubbed environment, so class X can apply on this machine
+		if (host && "why" in host) warnOnce(`crew: the repo's scripts and test runners (class X) stay with Jev in this step: ${host.why}. Log in to the provider in Pi (\`pi\`, then /login) to let crew start such a step without your environment's keys (ADR 0040).`);
+		const env = stepEnv(req.listRules ? { ...req, commandRules: req.listRules } : req, host && "env" in host ? host.env : process.env, this.dropEnv); // only a Pi step sends the `gateList` value (`list: 1`); `stepEnv` is the other engines' too
 		const rulesSent = commandRulesSent(env);
 		const expect = { sandbox: !!req.sandbox, noBash: !req.tools.includes("bash"), restricting: restrictingSent(env), ...(rulesSent ? { rules: rulesSent } : {}) };
 		const isCmd = this.command.toLowerCase().endsWith(".cmd");
@@ -254,7 +257,7 @@ function emptyDir(): string {
  * runs in crew's process and keeps yours. Defence in depth, not a boundary: a URL-scoped header, a token in a URL, ssh keys stay (security.md).
  * One variable with a non-empty value: Windows and some shells drop an empty one. Crew's own: the step's own GIT_CONFIG_* are gone (#209).
  */
-const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass=' 'http.extraHeader='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+export const NO_GIT_LOGIN = { GIT_CONFIG_PARAMETERS: "'credential.helper=' 'core.askPass=' 'http.extraHeader='", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
 /** Code a worker wrote that crew runs on the host, outside the gate (the test command, review I5): no way to log in as you that a step lacks, `NO_GIT_LOGIN`. */
 export const withoutGitLogin = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...Object.fromEntries(Object.entries(env).filter(([k]) => !isLoginAccess(k))), ...NO_GIT_LOGIN });
 
@@ -264,12 +267,10 @@ export const withoutGitLogin = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
  * and no credential helper, `NO_GIT_LOGIN`). Defence in depth: the gate still blocks outbound commands.
  */
 function noGitHubLogin(rest: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	return {
-		...rest,
-		GH_CONFIG_DIR: (emptyGhConfig ??= emptyDir()),
-		GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes",
-	};
+	return { ...rest, GH_CONFIG_DIR: (emptyGhConfig ??= emptyDir()), ...NO_GITHUB_LOGIN };
 }
+/** No ssh key or agent for git (`noGitHubLogin`); the gate keeps a copy for its class X check (northernaut-pi ADR 0008 decision 4.5), and a test keeps the two equal. */
+export const NO_GITHUB_LOGIN = { GIT_SSH_COMMAND: "ssh -F none -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none -o BatchMode=yes" };
 
 /**
  * The step's environment: crew's own minus `dropEnv` and every way to log in as you that is no secret by name (`isLoginAccess`, #209: the ssh agent,
