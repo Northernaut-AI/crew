@@ -12,20 +12,20 @@ The real-gate test in `tests/e2e.test.ts` loads northernaut-pi's permission gate
 
 ## What CI runs when
 
-The repo is private and GitHub Actions minutes are limited, so `.github/workflows/ci.yml` runs **by hand only** (Actions, CI, Run workflow): all three jobs, mainly for macOS. No run on a pull request, a push or a schedule.
+GitHub Actions does not run for this repo (#378): the organization's Actions minutes are used up, and the owner chose to keep every check local. `.github/workflows/ci.yml` stays for a manual run (Actions, CI, Run workflow) once Actions works again, but nothing depends on it: no run on a pull request, a push or a schedule. The upstream watch runs by hand only, too. Every run of the local gate below is on our own machines, macOS included.
 
 ## The local gate
 
-The ruleset `protect-main` requires the status `test` on a PR's head, up to date with `main`. That status comes from local runs, posted with `gh api repos/Northernaut-AI/crew/statuses/<sha> -f state=success -f context=test -f description="..."` only after all of these passed on that exact commit:
+A PR merges only after all of these passed on its exact head commit, up to date with `main`. GitHub does not check this (#379): the ruleset `protect-main` requires a PR and squash merges, and no status. The record is a comment on the PR, written before the merge, with the commit and the counts of each run (`Linux 2551/0 e2e, Windows 2443/0, ui ok`). Who can also posts them as the commit status `test` (`gh api repos/Northernaut-AI/crew/statuses/<sha> -f state=success -f context=test -f description="..."`); that status is optional.
 
 | Run | Where | Command |
 |---|---|---|
 | Linux, end-to-end required | a clean checkout, `npm ci --ignore-scripts` | `npm run typecheck`; `npm test` with `CREW_E2E_REQUIRED=1`, `CREW_E2E_PI` (Pi as pinned in `ci.yml`), `CREW_CLAUDE` (Claude Code as pinned), `CREW_PI_REPO` (northernaut-pi at the pinned commit) |
 | Windows | the owner's PC | `npm test` |
 | Browser check, if `src/panel` or `scripts/ui-check.mjs` changed | Linux | `npm run test:ui` with `CREW_UI_REQUIRED=1` |
-| macOS, if a macOS path changed (the `macos_paths` list in `ci.yml`) | a Mac, or Run workflow by hand | `npm test` |
+| macOS, if a macOS path changed (the `macos_paths` list in `ci.yml`) | the owner's Mac | `npm test` |
 
-The description names the counts (`Linux 2184/0 e2e, Windows 2106/0`). A failed or skipped required run means no status. To bring the PR run back, add `pull_request:` to `ci.yml`: its `changes` job then runs `macos` and `ui` only when their paths change.
+A failed or skipped required run means no merge. A test that fails on `main` too is no reason to merge around it: fix it in the PR, or file it and get the owner's go. To bring the PR run back when Actions works again, add `pull_request:` to `ci.yml`: its `changes` job then runs `macos` and `ui` only when their paths change.
 
 ## How we decide
 
