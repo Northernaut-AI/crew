@@ -217,6 +217,6 @@ describe("the System page's Outcomes card", () => {
 		const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8");
 		assert.match(ui("screens.js"), /\$\{outcomesHtml\(s\.metrics\)\}/);
 		assert.match(ui("sw.js"), /"\/metrics\.js"/);
-		assert.match(ui("sw.js"), /crew-panel-v57/);
+		assert.match(ui("sw.js"), /crew-panel-v58/);
 	});
 });

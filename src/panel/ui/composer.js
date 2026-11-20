@@ -46,7 +46,7 @@ function optionsHtml(defaults) {
 		<input id="nj-cap" class="field opt-num" type="number" inputmode="decimal" min="0" max="${MAX_COST_CAP_USD}" placeholder="default" aria-describedby="nj-cap-help"></div>
 		${unlimitedBox("nj-cap", false)}
 		<div class="setting" id="nj-pick-wrap"><div class="grow"><label for="nj-pick-mode">Pick for</label><p id="nj-pick-help">How the AI picks models for this job, when it picks. Default: the mode in Settings, Models.</p></div>
-		${pickModeSelect("nj-pick-mode", "", { withDefault: true, describedBy: "nj-pick-help" })}</div>
+		${pickModeSelect("nj-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode, describedBy: "nj-pick-help" })}</div>
 		<div id="nj-auto-wrap">
 			${ask("plan", "Ask me before the work starts", "You approve the plan first.", "Work starts as soon as the plan is written. No person reads it first.")}
 			<input type="checkbox" id="nj-skip-plan" hidden data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}>

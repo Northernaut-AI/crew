@@ -13,7 +13,7 @@ import { boardState, getJob, listFolders, listImprove, listJobs, listWorktrees, 
 import { type Exec, HealthCache, defaultPiDir, firstLine, piCommandArgs, realExec } from "./health.ts";
 import { watchAutoMerges } from "../auto-merge.ts";
 import { hostProblem, isLoopback, isWildcard } from "./host.ts";
-import { defaultGateProven, gateProofs, parseModelList, proofEngine, systemData } from "./pi.ts";
+import { defaultGateProven, gateProofs, panelDefaults, parseModelList, proofEngine, systemData } from "./pi.ts";
 import { STOPS } from "../stops.ts";
 import { JOB_ID, PanelRunner, repoPath } from "./runner.ts";
 import { listRuns, listsDir } from "../list-state.ts";
@@ -254,7 +254,7 @@ export async function startPanel(o: PanelOptions): Promise<PanelHandle> {
 				req.on("close", () => clients.delete(res));
 				return;
 			case "/api/config":
-				return sendJson(res, 200, { host, allowPlain, profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos: [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))] });
+				return sendJson(res, 200, { host, allowPlain, ...panelDefaults(home), profiles: [{ id: "crew", note: "with the permission gate, if Pi loads the northernaut-pi package" }, ...(allowPlain ? [{ id: "crew-plain", note: "no gate" }] : [])], repos: [...new Set(listJobs(home).map((j) => j.baseRepo ?? j.repo))] });
 			case "/api/settings": {
 				const repo = s.get("repo") || undefined;
 				const models = s.get("models") || undefined; // the models' scope: its entry, matched here (#82)

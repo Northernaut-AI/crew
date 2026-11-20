@@ -19,14 +19,15 @@ export const PICK_MODE_HELP = {
 export const pickModeLabel = (mode) => (PICK_MODE_OPTIONS.find(([v]) => v === (mode || "best")) ?? PICK_MODE_OPTIONS[2])[1];
 
 /**
- * The select. `withDefault`: "Default (Settings)" first, which sends no mode. `initial`: the saved value, for the unsaved check.
+ * The select. `withDefault`: "Default (Settings)" first, which sends no mode; `defaultMode` is the mode Settings has now, shown in its
+ * label so the choice is clear. `initial`: the saved value, for the unsaved check.
  * @param {string} id
  * @param {string | undefined} value
- * @param {{ withDefault?: boolean, disabled?: boolean, describedBy?: string, initial?: string }} [o]
+ * @param {{ withDefault?: boolean, defaultMode?: string, disabled?: boolean, describedBy?: string, initial?: string }} [o]
  */
-export function pickModeSelect(id, value, { withDefault = false, disabled = false, describedBy = "", initial } = {}) {
+export function pickModeSelect(id, value, { withDefault = false, defaultMode, disabled = false, describedBy = "", initial } = {}) {
 	const chosen = value || (withDefault ? "" : "best");
-	const options = [...(withDefault ? [["", "Default (Settings)"]] : []), ...PICK_MODE_OPTIONS];
+	const options = [...(withDefault ? [["", defaultMode ? `Default (Settings): ${pickModeLabel(defaultMode)}` : "Default (Settings)"]] : []), ...PICK_MODE_OPTIONS];
 	const attrs = `${describedBy ? ` aria-describedby="${esc(describedBy)}"` : ""}${initial !== undefined ? ` data-initial="${esc(initial)}"` : ""}${disabled ? " disabled" : ""}`;
 	return `<select id="${esc(id)}" class="field"${attrs}>${options.map(([v, l]) => `<option value="${v}"${v === chosen ? " selected" : ""}>${l}</option>`).join("")}</select>`;
 }

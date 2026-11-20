@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { engineKind } from "../engines/select.ts";
 import { configModels, jobGateProven } from "../gate-proof.ts";
 import { safeGitArgs } from "../improve/env.ts";
+import { resolveRunOptions } from "../run-options.ts";
 import { readSettings, settingsConfigFor } from "../settings.ts";
 import { outcomeMetrics } from "../metrics.ts";
-import type { EngineKind, Job } from "../types.ts";
+import type { EngineKind, Job, PickMode } from "../types.ts";
 import type { Check, Exec } from "./health.ts";
 
 /** Read-only view of Pi and northernaut-pi. Nothing here changes a file or a branch. */
@@ -76,6 +77,13 @@ export function defaultGateProven(home: string, repo?: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/** `/api/config`: what a job sheet shows as the Settings value. `skips` are what a new local job skips now; the Start job sheet starts its switches from them for an issue you wrote (ADR 0042). */
+export function panelDefaults(home: string): { pickMode: PickMode; skips: { plan: boolean; push: boolean } } {
+	const settings = readSettings(home);
+	const run = resolveRunOptions(settings, {}, false, defaultGateProven(home));
+	return { pickMode: settings.pickMode ?? "best", skips: { plan: !!run.skipPlanApproval, push: !!run.skipPushApproval } };
 }
 
 /** The same proof for a new job on `engine`, whatever the default is: what New job and Settings show when you pick that engine (fix round 1). */
