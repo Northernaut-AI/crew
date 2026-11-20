@@ -1,7 +1,7 @@
 import type { CrewConfig } from "./config.ts";
 import { lastOutput, testsFail } from "./flow-steps.ts";
 import { withoutFindings } from "./issues.ts";
-import { laterPick, parsePicks, readPastResults, routableChoices } from "./model-picks.ts";
+import { laterPick, parsePicks, readPickFacts, routableChoices } from "./model-picks.ts";
 import { type PickFacts, pickerPrompt, reviewVerdict } from "./prompts.ts";
 import type { Job, Role, Step } from "./types.ts";
 
@@ -39,10 +39,10 @@ export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep:
 	const choices = later?.choices ?? first;
 	const asked = Object.keys(choices) as Role[];
 	if (!asked.length) return false;
-	const past = readPastResults(pastJobs, job, choices);
+	const facts = readPickFacts(pastJobs, job, choices);
 	let answer: Omit<Picks, "asked">;
 	try {
-		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after) : {}), past }), later?.after);
+		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after) : {}), ...facts }), later?.after);
 		answer = step.status === "done" ? parsePicks(step.output ?? "", choices) : { models: {}, why: {}, problem: `the picker step ended ${step.status}` };
 	} catch (e) {
 		answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };

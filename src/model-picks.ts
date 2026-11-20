@@ -1,4 +1,4 @@
-import { type CrewConfig, PICK_ROLES } from "./config.ts";
+import { type CrewConfig, PICK_ROLES, sameModel } from "./config.ts";
 import { jobRepo } from "./decisions.ts";
 import { runsOnClaudeCode } from "./gate-proof.ts";
 import { cleanModelText, withoutFindings } from "./issues.ts";
@@ -151,4 +151,103 @@ export function readPastResults(read: () => Job[], job: Pick<Job, "id" | "repo" 
 	} catch (e) {
 		return [`past results unknown: crew could not read its job files (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`];
 	}
+}
+
+/** The reasoning levels, cheapest first. A copy of the list in `sameModel` (src/config.ts): `costRanks` needs the order. */
+const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const levelOf = (entry: string): number | undefined => {
+	const i = LEVELS.indexOf(entry.slice(entry.lastIndexOf(":") + 1));
+	return entry.includes(":") && i >= 0 ? i : undefined;
+};
+
+/**
+ * An entry's relative cost in its role's list (#410). `median` is the median cost of its done steps. An entry with no step has none:
+ * it is placed `above` the same model at a lower level, or `below` the same model at a higher level, whose median is known.
+ */
+export interface CostRank {
+	rank: number;
+	of: number;
+	median?: number;
+	above?: string;
+	below?: string;
+}
+
+const median = (xs: number[]): number => {
+	const s = [...xs].sort((a, b) => a - b);
+	const mid = s.length >> 1;
+	return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+
+type Placed = { entry: string; at: number; tier: -1 | 0 | 1; level: number; median?: number; above?: string; below?: string };
+
+/**
+ * For each role's list, each entry's `CostRank`: ranked entries first from the cheapest, then the entries with none (`undefined`) in
+ * list order. The median counts the done steps of that role on exactly that entry, in every folder and every job status. An entry with
+ * no step is placed against the same model (`sameModel`) at another level that has steps: just above the dearest lower level, else
+ * just below the cheapest higher level. With none, or with no level on the entry, it has no rank. Equal medians share a rank.
+ */
+export function costRanks(jobs: Job[], lists: Choices): Partial<Record<Role, Map<string, CostRank | undefined>>> {
+	const out: Partial<Record<Role, Map<string, CostRank | undefined>>> = {};
+	for (const [role, list] of Object.entries(lists) as [Role, string[]][]) {
+		const costs = new Map<string, number[]>();
+		for (const j of jobs) for (const s of j.steps) if (s.role === role && s.status === "done" && list.includes(s.model)) costs.set(s.model, [...(costs.get(s.model) ?? []), s.cost]);
+		const known = [...costs].map(([entry, xs]) => ({ entry, median: median(xs), level: levelOf(entry) }));
+		const placed: Placed[] = known.map((k) => ({ entry: k.entry, at: k.median, tier: 0, level: k.level ?? 0, median: k.median }));
+		const unranked: string[] = [];
+		for (const entry of list) {
+			if (costs.has(entry)) continue;
+			const level = levelOf(entry);
+			const same = level === undefined ? [] : known.filter((k) => k.level !== undefined && sameModel(k.entry, entry));
+			const lower = same.filter((k) => (k.level ?? 0) < (level ?? 0)).sort((a, b) => b.median - a.median)[0];
+			const higher = same.filter((k) => (k.level ?? 0) > (level ?? 0)).sort((a, b) => a.median - b.median)[0];
+			if (level !== undefined && lower) placed.push({ entry, at: lower.median, tier: 1, level, above: lower.entry });
+			else if (level !== undefined && higher) placed.push({ entry, at: higher.median, tier: -1, level, below: higher.entry });
+			else unranked.push(entry);
+		}
+		placed.sort((a, b) => a.at - b.at || a.tier - b.tier || a.level - b.level);
+		const ranks = new Map<string, CostRank | undefined>();
+		placed.forEach((p, i) => {
+			const prev = placed[i - 1];
+			const rank = prev && p.tier === 0 && prev.tier === 0 && prev.at === p.at ? (ranks.get(prev.entry)?.rank ?? i + 1) : i + 1;
+			ranks.set(p.entry, { rank, of: placed.length, ...(p.median !== undefined ? { median: p.median } : {}), ...(p.above ? { above: p.above } : {}), ...(p.below ? { below: p.below } : {}) });
+		});
+		for (const entry of unranked) ranks.set(entry, undefined);
+		out[role] = ranks;
+	}
+	return out;
+}
+
+/** The picker prompt's line for each entry of each list, in the order `costRanks` gives: its cost rank, or "cost unknown". */
+export function costLines(ranks: ReturnType<typeof costRanks>): Choices {
+	const out: Choices = {};
+	for (const [role, entries] of Object.entries(ranks) as [Role, Map<string, CostRank | undefined>][]) {
+		out[role] = [...entries].map(([entry, r]) => {
+			if (!r) return `- ${entry} (cost unknown)`;
+			const at = `cost rank ${r.rank} of ${r.of}`;
+			if (r.median !== undefined) return `- ${entry} (${at}, median $${r.median.toFixed(2)} per step)`;
+			return r.above
+				? `- ${entry} (${at}, no steps yet: it costs more than ${r.above}, the same model at a lower level)`
+				: `- ${entry} (${at}, no steps yet: it costs less than ${r.below}, the same model at a higher level)`;
+		});
+	}
+	return out;
+}
+
+/**
+ * What the picker's prompt gets for each entry (#410): `past` (`readPastResults`) and `entries`, each list's lines with the cost rank
+ * (`costLines`). The job files are read once. Job files it cannot read, or that parse but have a wrong shape (no `steps`: `costRanks`
+ * reads every folder's jobs, `pastResults` only this folder's), give "cost unknown" on every entry, and the unreadable ones also the
+ * "past results unknown" line: a pick never stops for them. The job's own steps never count (a bench replay must not see its own result).
+ */
+export function readPickFacts(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): { past: string[]; entries: Choices } {
+	const cache: { jobs?: Job[] } = {};
+	const past = readPastResults(() => (cache.jobs ??= read()), job, lists);
+	try {
+		if (cache.jobs) return { past, entries: costLines(costRanks(cache.jobs.filter((j) => j.id !== job.id), lists)) };
+	} catch {
+		// a job file of the wrong shape: the lines below say "cost unknown", as for a job file crew cannot read
+	}
+	const entries: Choices = {};
+	for (const [role, list] of Object.entries(lists) as [Role, string[]][]) entries[role] = list.map((m) => `- ${m} (cost unknown)`);
+	return { past, entries };
 }

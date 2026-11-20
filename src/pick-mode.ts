@@ -27,12 +27,12 @@ const RULES: Record<PickMode, string[]> = {
 	],
 	cost: [
 		"For each role below, pick the cheapest entry that can do this task: the owner set this job to cost effective.",
-		"An entry is one model at one reasoning level (the part after the colon). A smaller model, or the same model at a lower level, costs less.",
+		"An entry is one model at one reasoning level (the part after the colon). A smaller model, or the same model at a lower level, costs less. Each entry shows its cost rank (1 is the cheapest); \"cost unknown\" means crew has no data, so do not assume the entry is cheap.",
 		"Pick a stronger entry only when the task clearly needs it, for example a change across many files, a security or data risk, or work that the cheaper entries cannot do. When in doubt, pick the cheaper entry.",
 	],
 	moderate: [
 		"For each role below, pick the cheapest entry that will very likely do this task right the first time: the owner set this job to moderate.",
-		"Right the first time means a plan that covers the whole task, code that passes the tests and the review in its first round, a review that finds the real problems. An entry is one model at one reasoning level (the part after the colon).",
+		"Right the first time means a plan that covers the whole task, code that passes the tests and the review in its first round, a review that finds the real problems. An entry is one model at one reasoning level (the part after the colon). Each entry shows its cost rank (1 is the cheapest); \"cost unknown\" means crew has no data, so do not assume the entry is cheap.",
 		"Lean stronger for a step that touches Tier 2 files, a task that changes many files, or a round that came back. Otherwise, of the entries that will very likely do it right, pick the cheapest.",
 	],
 };

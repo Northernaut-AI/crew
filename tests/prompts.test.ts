@@ -191,6 +191,26 @@ describe("the model picker's prompt (ADR 0037)", () => {
 		assert.match(pickerPrompt({ ...job, pickMode: "cost" }, { worker: ["a/b", "a/c"] }), /pick the cheapest entry that can do this task/);
 	});
 
+	test("each entry shows its cost rank under its role, and the answer leaves the note out (#410)", () => {
+		const entries = { worker: ["- a/c:high (cost rank 1 of 2, median $0.10 per step)", "- a/b:low (cost rank 2 of 2, median $0.60 per step)"], reviewer: ["- o/d (cost unknown)", "- o/e (cost unknown)"] };
+		const lists = { worker: ["a/b:low", "a/c:high"], reviewer: ["o/d", "o/e"] };
+		const p = pickerPrompt(job, lists, false, { entries });
+		assert.ok(p.includes(`worker: writes the code and the tests. Pick one of:\n${entries.worker.join("\n")}\nreviewer:`), "the worker lines, in the given order");
+		assert.ok(p.includes(`reviews the diff and runs the tests. Pick one of:\n${entries.reviewer.join("\n")}\n`));
+		assert.match(p, /Copy each model exactly as listed, without the note in parentheses:/);
+		assert.ok(p.includes('"model":"<one model from its list>"'));
+	});
+
+	test("with no entries the lists are the plain entries (#410)", () => {
+		assert.match(pickerPrompt(job, { worker: ["a/b:low", "a/c:high"] }), /Pick one of:\n- a\/b:low\n- a\/c:high\n/);
+	});
+
+	test("the cost and moderate rules point at the cost rank, and best stays as it was (#410)", () => {
+		const lists = { worker: ["a/b", "a/c"] };
+		for (const pickMode of ["cost", "moderate"] as const) assert.match(pickerPrompt({ ...job, pickMode }, lists), /Each entry shows its cost rank \(1 is the cheapest\); "cost unknown" means crew has no data, so do not assume the entry is cheap\./);
+		assert.doesNotMatch(pickerPrompt(job, lists), /cost rank/);
+	});
+
 	test("a later pick keeps the job's mode (#381)", () => {
 		const back = pickerPrompt({ ...job, round: 2, pickMode: "moderate" }, { worker: ["a/b", "a/c"] }, false, { plan: "p", sentBack: { feedback: "f", triedWorkers: ["a/b (round 1)"] } });
 		assert.match(back, /the owner set this job to moderate/);
