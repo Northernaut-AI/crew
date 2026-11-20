@@ -16,7 +16,7 @@ const job = { id: ID, task: "hello <b>", repo: "/r/a", branch: "crew/x", status:
 
 /** What the routes answer, as far as these tests read it (Response.json() gives unknown). */
 type SettingsBody = { settings: { tier2Paths?: string[] }; modelChoices: string[]; modelsError?: string; defaults: Record<string, string>; warning?: string; error: string; riskMap: { always: string[]; defaults: string[]; lowers?: unknown; sources: { glob: string; source: string }[] } };
-type BoardBody = { github: { slug: string; viewer: string; issues: { blockers: number[]; labels: string[]; assignees: string[] }[]; prs: { blockers: number[]; assignees: string[]; sha: string; review: string; conflicted: boolean; hold: boolean }[]; methods: string[]; issuesNotShown: number; error: string }; jobs: { id: string }[]; lock: { locked: boolean } };
+type BoardBody = { github: { slug: string; viewer: string; issues: { blockers: number[]; labels: string[]; assignees: string[]; author?: string }[]; prs: { blockers: number[]; assignees: string[]; sha: string; review: string; conflicted: boolean; hold: boolean }[]; methods: string[]; issuesNotShown: number; error: string }; jobs: { id: string }[]; lock: { locked: boolean } };
 const settingsOf = async (r: Response | Promise<Response>) => (await (await r).json()) as SettingsBody;
 const boardOf = async (r: Response | Promise<Response>) => (await (await r).json()) as BoardBody;
 
@@ -342,7 +342,7 @@ describe("panel server", () => {
 	const fakeGitHub = (calls: { cmd: string; cwd?: string; args: string[] }[], origin = "https://github.com/o/r.git\n"): Exec => async (cmd, args, o) => {
 		calls.push({ cmd, cwd: o?.cwd, args });
 		if (cmd === "git") return { code: 0, out: origin };
-		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { totalCount: 103, nodes: [{ number: 3, title: "<b>x</b>", body: "b", url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
+		if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { totalCount: 103, nodes: [{ number: 3, title: "<b>x</b>", body: "b", author: { login: "me" }, url: "https://github.com/o/r/issues/3", labels: { nodes: [{ name: "bug" }] }, assignees: { nodes: [{ login: "me" }] }, blockedBy: { nodes: [{ number: 1, state: "OPEN" }, { number: 2, state: "CLOSED" }] } }] } } } }) };
 		if (args[0] === "pr") return { code: 0, out: JSON.stringify([{ number: 7, title: "p", author: { login: "a" }, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", headRefName: "crew/x", headRefOid: "abc1234000000000000000000000000000000000", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/7", statusCheckRollup: [], latestReviews: [{ state: "COMMENTED" }, { state: "CHANGES_REQUESTED" }], labels: [{ name: "bug" }, { name: "crew:hold" }], assignees: [{ login: "me" }, { login: "bob" }] }, { number: 8, title: "q", author: { login: "a" }, isDraft: false, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", reviewDecision: "", headRefName: "feature/q", headRefOid: "abc1234000000000000000000000000000000001", baseRefName: "main", isCrossRepository: false, url: "https://github.com/o/r/pull/8", statusCheckRollup: [] }]) };
 		return { code: 0, out: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }) };
 	};
@@ -356,6 +356,7 @@ describe("panel server", () => {
 		assert.deepEqual(r.github.issues[0].blockers, [1]);
 		assert.deepEqual(r.github.issues[0].labels, ["bug"]);
 		assert.deepEqual(r.github.issues[0].assignees, ["me"]);
+		assert.equal(r.github.issues[0].author, "me", "the Start job sheet needs the author (ADR 0042)");
 		assert.deepEqual(r.github.prs[0].blockers, []);
 		assert.equal(r.github.prs[0].sha, "abc1234000000000000000000000000000000000");
 		assert.equal(r.github.prs[0].review, "CHANGES_REQUESTED", "a change request counts without required reviews, so Fix review shows (#132)");
