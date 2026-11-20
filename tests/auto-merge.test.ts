@@ -611,6 +611,14 @@ describe("skip merge approval (#267)", () => {
 		assert.deepEqual(gh.calls, []);
 	});
 
+	test("mergeAfterApprove merges a job without the flag when the mergeAfterPerson row is off (headless, ADR 0044)", async () => {
+		for (const settings of [{ headless: true }, { autoMerge: true, askFor: { mergeAfterPerson: false } }]) {
+			const s = setup({ settings, job: { personApproved: true } });
+			const job = await mergeAfterApprove(s.d, s.store.load(s.job.id));
+			assert.equal(job.autoMerge?.merged?.sha, MERGE, JSON.stringify(settings));
+		}
+	});
+
 	test("mergeAfterApprove does nothing for a job without the flag or one that is not done", async () => {
 		const s = setup({ job: { personApproved: true } });
 		const job = s.store.load(s.job.id);

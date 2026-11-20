@@ -342,7 +342,7 @@ async function main(argv: string[]) {
 		case "chat":
 			return chatMain(rest, store, home);
 		case "board":
-			return boardMain(rest, { store, home, getCrew, summary });
+			return boardMain(rest, { store, home, getCrew, summary, merges });
 		case "merge":
 		case "pr-ready": {
 			const { repo, pr, sha, method } = prArgs(rest);

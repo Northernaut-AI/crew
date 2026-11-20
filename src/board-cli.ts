@@ -1,6 +1,7 @@
 /** `crew board`: an Auto-pick pass, one issue (`--issue`), or a list run (`--issues`, `--list`, #96). Moved out of cli.ts for its file limit. */
 import { resolve } from "node:path";
 import { GitActions } from "./actions.ts";
+import { driveAutoMerge, type MergeDeps } from "./auto-merge.ts";
 import { type BoardJobOptions, GhBoard, runBoard, type Seen, startIssue } from "./board.ts";
 import type { Crew } from "./flow.ts";
 import { cancelList, createList, driveList, type ListDeps } from "./list-run.ts";
@@ -93,7 +94,7 @@ export function listSummary(run: ListRun): string {
 	].join("\n");
 }
 
-export async function boardMain(rest: string[], o: { store: Store; home: string; getCrew: () => Promise<Crew>; summary: (j: Job) => string }): Promise<void> {
+export async function boardMain(rest: string[], o: { store: Store; home: string; getCrew: () => Promise<Crew>; summary: (j: Job) => string; merges: () => Promise<MergeDeps> }): Promise<void> {
 	// Board jobs never follow the global skips (ADR 0008); a list run sets its own (ADR 0012); one issue may have the person's (#123).
 	const list = listArgs(rest); // first: it refuses --issue beside --issues or --list
 	const jobOptions = boardJobOptions(readSettings(o.home), rest, process.env.CREW_PI_NO_EXTENSIONS === "1");
@@ -121,6 +122,8 @@ export async function boardMain(rest: string[], o: { store: Store; home: string;
 		const { job, warnings } = await startIssue(await o.getCrew(), o.store, new GhBoard(), repo, issueNumber, jobOptions);
 		console.log(o.summary(job));
 		warnings.forEach((w) => console.log(`  warning: ${w}`));
+		const merged = await driveAutoMerge(await o.merges(), job.id); // as crew run: a job that ends at done goes on into auto merge (ADR 0044)
+		if (merged.autoMerge?.result) console.log(`auto merge: ${merged.autoMerge.result}`);
 		return;
 	}
 	const r = await runBoard(await o.getCrew(), o.store, new GitActions(), new GhBoard(), repo, max, dryRun, jobOptions);

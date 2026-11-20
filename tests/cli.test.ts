@@ -358,3 +358,9 @@ test("crew approve goes on into auto merge for a job with the merge skip that th
 	const src = readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8");
 	assert.match(src, /\.approve\(id, base, asks, result, post, once\)\.then\(async \(j\) => mergeAfterApprove\(await merges\(\), j\)\)/);
 });
+
+test("crew board --issue goes on into auto merge when its job ends at done, as crew run does (ADR 0044)", () => {
+	const src = readFileSync(join(import.meta.dirname, "..", "src", "board-cli.ts"), "utf8");
+	assert.match(src, /const \{ job, warnings \} = await startIssue\([^]*?driveAutoMerge\(await o\.merges\(\), job\.id\)/);
+	assert.match(readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8"), /boardMain\(rest, \{ store, home, getCrew, summary, merges \}\)/);
+});
