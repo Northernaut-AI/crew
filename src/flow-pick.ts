@@ -1,8 +1,10 @@
 import type { CrewConfig } from "./config.ts";
+import { jobTier2Globs } from "./ci-checks.ts";
 import { lastOutput, testsFail } from "./flow-steps.ts";
 import { withoutFindings } from "./issues.ts";
 import { laterPick, parsePicks, readPickFacts, routableChoices } from "./model-picks.ts";
 import { type PickFacts, pickerPrompt, reviewVerdict } from "./prompts.ts";
+import { planSize } from "./tier2-lift.ts";
 import type { Job, Role, Step } from "./types.ts";
 
 type Picks = NonNullable<Job["picks"]>;
@@ -14,10 +16,19 @@ type Picks = NonNullable<Job["picks"]>;
 const cameBack = (job: Job) =>
 	testsFail(job) || job.steps.some((s) => s.role === "reviewer" && s.round === job.round - 1 && s.status === "done" && reviewVerdict(withoutFindings(s.output ?? "")) === "REQUEST CHANGES");
 
+/**
+ * #413: crew's count of the plan's files, for the "6 files or more" rule of moderate mode. The Tier 2 count ignores `tier2Lifted`: a
+ * person's approve already freed those globs, and the plan did touch them. Undefined when the plan has no readable row.
+ */
+function planSizeSentence(plan: string | undefined, job: Job, home: string): string | undefined {
+	const size = plan ? planSize(plan, jobTier2Globs({ ...job, tier2Lifted: undefined }, home)) : undefined;
+	return size && `The plan changes ${size.files} file${size.files === 1 ? "" : "s"} (Tier 2: ${size.tier2}).`;
+}
+
 /** What a later pick knows besides the task (ADR 0037, update of 2026-11-16): the plan, and what the worker got back, as the worker gets it. */
-function factsFor(job: Job, after: "plan" | "review"): PickFacts {
+function factsFor(job: Job, after: "plan" | "review", home: string): PickFacts {
 	const plan = lastOutput(job, "planner");
-	if (after === "plan") return { plan };
+	if (after === "plan") return { plan, planSize: planSizeSentence(plan, job, home) };
 	const feedback = testsFail(job) ? `\`${job.testCommand}\` failed (exit ${job.tested!.exitCode}):\n${job.tested!.output ?? ""}` : (lastOutput(job, "reviewer") ?? "");
 	const done = job.steps.filter((s) => s.status === "done");
 	const triedWorkers = [...new Set(done.filter((s) => s.role === "worker").map((s) => `${s.model} (round ${s.round})`))];
@@ -33,7 +44,7 @@ function factsFor(job: Job, after: "plan" | "review"): PickFacts {
  * each entry's past results in this folder (#374), from the job files `pastJobs` reads: job files it cannot read make that line say so,
  * and the pick goes on. True when a picker step ran.
  */
-export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep: (prompt: string, pick?: Step["pick"]) => Promise<Step>, save: () => void, pastJobs: () => Job[]): Promise<boolean> {
+export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep: (prompt: string, pick?: Step["pick"]) => Promise<Step>, save: () => void, pastJobs: () => Job[], home: string): Promise<boolean> {
 	const first = routableChoices(cfg, job);
 	const later = Object.keys(first).length || role !== "worker" ? undefined : laterPick(job, cameBack(job));
 	const choices = later?.choices ?? first;
@@ -42,7 +53,7 @@ export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep:
 	const facts = readPickFacts(pastJobs, job, choices);
 	let answer: Omit<Picks, "asked">;
 	try {
-		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after) : {}), ...facts }), later?.after);
+		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after, home) : {}), ...facts }), later?.after);
 		answer = step.status === "done" ? parsePicks(step.output ?? "", choices) : { models: {}, why: {}, problem: `the picker step ended ${step.status}` };
 	} catch (e) {
 		answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };

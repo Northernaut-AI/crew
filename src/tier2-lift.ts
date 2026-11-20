@@ -3,7 +3,7 @@
  * own checks and in the gate's list (`tier2Lifted`, read by `jobTier2Sources` and `jobTier2Exclude`). Only the built-in list and your
  * own paths can be freed; an Always entry or a repo's risk-map.yml entry stays with a person, and the stop note says which is which.
  */
-import { globToRegex, jobTier2Sources, liftable, planFiles, type Tier2Source } from "./ci-checks.ts";
+import { globToRegex, jobTier2Sources, liftable, planFiles, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import type { Job, Step } from "./types.ts";
 
 const rel = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -14,6 +14,12 @@ export function planPaths(plan: string): string[] {
 		const cells = line.trim().startsWith("|") ? line.split("|").slice(1, -1).map((c) => c.trim()) : [];
 		return cells.length >= 5 && /^\d+$/.test(cells[0]) ? planFiles(cells[2]).map((f) => f.path) : [];
 	});
+}
+
+/** #413: how many distinct files the plan's rows name (a deleted path counts), and how many of them match a Tier 2 glob. Undefined with no readable row. */
+export function planSize(plan: string, tier2Globs: string[]): { files: number; tier2: number } | undefined {
+	const paths = [...new Set(planPaths(plan).map(rel))];
+	return paths.length ? { files: paths.length, tier2: tier2Hits(paths, tier2Globs).length } : undefined;
 }
 
 /** The Tier 2 paths among `paths`: `free` a yes can free (every glob that matches is liftable), `kept` a person must change. */

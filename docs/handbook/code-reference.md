@@ -156,6 +156,7 @@ A person's yes at a Tier 2 stop lets the job go on (ADR 0034).
 | Name | Purpose |
 | --- | --- |
 | `planPaths` | The files in the Files cell of each numbered plan row, read by position. |
+| `planSize` | The size of a plan (#413): `{ files, tier2 }`, the distinct paths of its numbered rows (a deleted path counts) and how many match the given Tier 2 globs. Undefined with no readable row. |
 | `tier2Split` | The Tier 2 paths of a list: `free` (every glob that matches can be freed) and `kept` (an Always or `risk-map.yml` glob matches: a person changes it). |
 | `liftTier2` | At a person's approve: adds the freeable globs of the paths the stop named to `job.tier2Lifted`. Never a CI job. |
 | `freedPaths` | The refused paths this job now frees: a freed glob matches, and no glob still in force does. `fromHuman`'s #293 hold lets these through. |
@@ -362,7 +363,7 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 
 | Name | Purpose |
 | --- | --- |
-| `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. Every pick also gets each entry's past results in this folder and its cost rank (`readPickFacts`, from the job files the `pastJobs` reader gives; a read error becomes a "past results unknown" line, and the pick goes on). Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
+| `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. Every pick also gets each entry's past results in this folder and its cost rank (`readPickFacts`, from the job files the `pastJobs` reader gives; a read error becomes a "past results unknown" line, and the pick goes on). A pick after the plan also gets crew's count of the plan's files and of its Tier 2 files (#413, `planSize`; the Tier 2 count ignores `tier2Lifted`), so it needs the crew `home`. Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
 
 ## src/pick-mode.ts
 
@@ -373,7 +374,7 @@ The model picker's pick mode (#381, ADR 0037). Pure, no imports but the type.
 | `PICK_MODES`, `PICK_MODE_LABELS` | The three modes, the cheapest first (`cost`, `moderate`, `best`), and their names in the panel (`Cost effective`, `Moderate`, `The best`). |
 | `checkPickMode` | A value as a mode, or the error "`<where>` must be one of cost, moderate, best". `where` is the settings key or the flag. |
 | `pickModeArg` | The mode after `--pick-mode` on a command line; undefined with no flag. A missing or wrong value throws. |
-| `pickRule` | The picker prompt's three-line rule for a mode. No mode is `best`: the rule of ADR 0037's update of 2026-11-16, word for word. `cost`: the cheapest entry that can do the task. `moderate`: the cheapest entry that will very likely do it right the first time, stronger for Tier 2 files, many files or a round that came back. `cost` and `moderate` also say that no past jobs is no evidence and not a reason to skip an entry (#411). |
+| `pickRule` | The picker prompt's three-line rule for a mode. No mode is `best`: the rule of ADR 0037's update of 2026-11-16, word for word. `cost`: the cheapest entry that can do the task. `moderate`: the cheapest entry that will very likely do it right the first time, stronger for Tier 2 files, a plan that changes 6 files or more (#413; before the plan exists, judge the size from the task) or a round that came back. `cost` and `moderate` also say that no past jobs is no evidence and not a reason to skip an entry (#411). |
 | `pickModeWhy` | The picker step's `modelWhy`: `mode: <label> (ADR 0037)`. |
 
 ## src/model-picks.ts

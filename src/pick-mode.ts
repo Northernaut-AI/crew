@@ -36,7 +36,7 @@ const RULES: Record<PickMode, string[]> = {
 	moderate: [
 		"For each role below, pick the cheapest entry that will very likely do this task right the first time: the owner set this job to moderate.",
 		"Right the first time means a plan that covers the whole task, code that passes the tests and the review in its first round, a review that finds the real problems. An entry is one model at one reasoning level (the part after the colon). Each entry shows its cost rank (1 is the cheapest); \"cost unknown\" means crew has no data, so do not assume the entry is cheap.",
-		`Lean stronger for a step that touches Tier 2 files, a task that changes many files, or a round that came back. Otherwise, of the entries that will very likely do it right, pick the cheapest. ${NO_PAST_JOBS}`,
+		`Lean stronger for a step that touches Tier 2 files, a plan that changes 6 files or more, or a round that came back. Before the plan exists, judge the size from the task. Otherwise, of the entries that will very likely do it right, pick the cheapest. ${NO_PAST_JOBS}`,
 	],
 };
 
