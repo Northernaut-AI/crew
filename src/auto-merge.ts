@@ -353,8 +353,8 @@ export async function driveAutoMerge(d: MergeDeps, id: string, wait = process.en
 	return stored(d, id) ?? peek;
 }
 
-/** After `crew approve`: a job with the merge skip that the approval finished (done) goes into auto merge, as the end of a run does (#267). */
-export const mergeAfterApprove = async (d: MergeDeps, job: Job): Promise<Job> => (job.status === "done" && job.skipMergeApproval ? driveAutoMerge(d, job.id) : job);
+/** After `crew approve`: a done job goes into auto merge, as the end of a run does, with the merge skip (#267) or with the mergeAfterPerson row off (ADR 0044). */
+export const mergeAfterApprove = async (d: MergeDeps, job: Job): Promise<Job> => (job.status === "done" && (job.skipMergeApproval || !asks(readSettings(d.home), "mergeAfterPerson")) ? driveAutoMerge(d, job.id) : job);
 
 const stored = (d: MergeDeps, id: string): Job | undefined => {
 	try {
