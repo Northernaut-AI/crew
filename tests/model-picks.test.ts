@@ -50,6 +50,47 @@ describe("the picks", () => {
 		assert.match(p.problem ?? "", /reviewer/);
 	});
 
+	describe("the worker's move after a round that came back (#414)", () => {
+		const H = "anthropic/claude-haiku-5-5:medium";
+		const S = "anthropic/claude-sonnet-5-5:high";
+		const ask = (model: string, move?: unknown) => answer({ worker: { model, why: "w", ...(move === undefined ? {} : { move }) }, reviewer: { model: "openai/gpt-6-sol", why: "x" } });
+
+		test("a move that fits the pick is kept, for every move", () => {
+			for (const [model, move] of [[H, "same"], [H, "env"], [S, "model"]] as const) {
+				const p = parsePicks(ask(model, move), choices, H);
+				assert.equal(p.problem, undefined, `${model} ${move}`);
+				assert.equal(p.move, move);
+			}
+			const lists = { worker: [H, "anthropic/claude-haiku-5-5:high"] };
+			const up = parsePicks(answer({ worker: { model: lists.worker[1], why: "w", move: "level" } }), lists, H);
+			assert.deepEqual([up.problem, up.move, up.models.worker], [undefined, "level", lists.worker[1]]);
+		});
+
+		test("a move that does not fit the pick: a problem, and the pick is kept", () => {
+			for (const [model, move, text] of [
+				[S, "level", /move level/],
+				[S, "same", /move same/],
+				[S, "env", /move env/],
+				[H, "model", /move model/],
+				[H, "jump", /is not one of same, level, model, env/],
+			] as const) {
+				const p = parsePicks(ask(model, move), choices, H);
+				assert.match(p.problem ?? "", text, `${model} ${move}`);
+				assert.equal(p.models.worker, model, "the pick stays");
+				assert.equal(p.move, undefined, "a wrong move is not counted");
+			}
+		});
+
+		test("no move, no tried entry, or a worker pick that failed: nothing is checked", () => {
+			assert.deepEqual([parsePicks(ask(S), choices, H).problem, parsePicks(ask(S), choices, H).move], [undefined, undefined]);
+			const none = parsePicks(ask(S, "level"), choices);
+			assert.deepEqual([none.problem, none.move], [undefined, undefined]);
+			const off = parsePicks(ask("a/b", "level"), choices, H);
+			assert.equal(off.move, undefined);
+			assert.doesNotMatch(off.problem ?? "", /move/);
+		});
+	});
+
 	test("no block, two blocks, bad JSON, not an object: no picks and a problem", () => {
 		for (const t of ["none", answer({}) + answer({}), "```crew-picks\n{oops\n```", "```crew-picks\n[1]\n```"]) {
 			const p = parsePicks(t, choices);
@@ -335,6 +376,7 @@ describe("costLines and readPickFacts (#410)", () => {
 		assert.equal(reads, 1);
 		assert.equal(f.past.length, 6);
 		assert.equal(f.entries.worker?.length, 4);
+		assert.equal(f.ranks?.worker?.get(S)?.rank, 2, "the ladder's cost order (#414)");
 		assert.deepEqual(f.entries.reviewer, ["- r/a:low (cost unknown)", "- r/b:low (cost unknown)"]);
 	});
 

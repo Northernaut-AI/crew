@@ -2,11 +2,12 @@ import { type CrewConfig, PICK_ROLES, sameModel } from "./config.ts";
 import { jobRepo } from "./decisions.ts";
 import { runsOnClaudeCode } from "./gate-proof.ts";
 import { cleanModelText, withoutFindings } from "./issues.ts";
+import { checkMove, levelOf } from "./pick-back.ts";
 import { pickModeWhy } from "./pick-mode.ts";
 import { reviewVerdict } from "./prompts.ts";
 import { folderKey } from "./run-options.ts";
 import { ranWork } from "./sandbox.ts";
-import type { Job, Role } from "./types.ts";
+import type { Job, PickMove, Role } from "./types.ts";
 
 /**
  * The model picker's picks (ADR 0037): which lists are still to pick for a job, first and later, the picker's `crew-picks` answer
@@ -57,9 +58,11 @@ export function laterPick(job: Pick<Job, "picks" | "steps" | "round">, sentBack:
 
 /**
  * The picker's answer: exactly one `crew-picks` block, an object of `{ "<role>": { "model", "why" } }`. A role is picked only when its
- * `model` is exactly an entry of its list (level included) and it has a `why`; every other case adds to `problem`, never throws.
+ * `model` is exactly an entry of its list (level included) and it has a `why`; every other case adds to `problem`, never throws. With
+ * `tried` (the worker entry that ran the round that came back, #414), the worker's optional `move` is checked against its pick
+ * (`checkMove`): a wrong one adds to `problem` and the pick stays; a right one is returned as `move`.
  */
-export function parsePicks(text: string, choices: Choices): Omit<Picks, "asked"> {
+export function parsePicks(text: string, choices: Choices, tried?: string): Omit<Picks, "asked"> {
 	const none = (problem: string) => ({ models: {}, why: {}, problem });
 	const blocks = [...text.matchAll(BLOCK)];
 	if (blocks.length !== 1) return none(blocks.length ? "more than one crew-picks block" : "no crew-picks block");
@@ -73,6 +76,7 @@ export function parsePicks(text: string, choices: Choices): Omit<Picks, "asked">
 	const answer = v as Record<string, unknown>;
 	const models: Partial<Record<Role, string>> = {};
 	const why: Partial<Record<Role, string>> = {};
+	let move: PickMove | undefined;
 	const problems = Object.keys(answer).filter((k) => !(k in choices)).map((k) => `${k.slice(0, 40)} was not asked`);
 	for (const [role, list] of Object.entries(choices) as [Role, string[]][]) {
 		const a = answer[role];
@@ -83,9 +87,14 @@ export function parsePicks(text: string, choices: Choices): Omit<Picks, "asked">
 		else {
 			models[role] = pick.model;
 			why[role] = oneLine(pick.why, 200);
+			if (role === "worker" && tried && pick.move !== undefined) {
+				const wrong = checkMove(pick.move, pick.model, tried);
+				if (wrong) problems.push(`worker: ${wrong}`);
+				else move = pick.move as PickMove; // checkMove proved it is one of PICK_MOVES
+			}
 		}
 	}
-	return { models, why, ...(problems.length ? { problem: oneLine(problems.join("; "), 300) } : {}) };
+	return { models, why, ...(move ? { move } : {}), ...(problems.length ? { problem: oneLine(problems.join("; "), 300) } : {}) };
 }
 
 /**
@@ -159,13 +168,6 @@ export function readPastResults(read: () => Job[], job: Pick<Job, "id" | "repo" 
 		return [`past results unknown: crew could not read its job files (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`];
 	}
 }
-
-/** The reasoning levels, cheapest first. A copy of the list in `sameModel` (src/config.ts): `costRanks` needs the order. */
-const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const levelOf = (entry: string): number | undefined => {
-	const i = LEVELS.indexOf(entry.slice(entry.lastIndexOf(":") + 1));
-	return entry.includes(":") && i >= 0 ? i : undefined;
-};
 
 /**
  * An entry's relative cost in its role's list (#410). `median` is the median cost of its done steps. An entry with no step has none:
@@ -242,15 +244,18 @@ export function costLines(ranks: ReturnType<typeof costRanks>): Choices {
 
 /**
  * What the picker's prompt gets for each entry (#410): `past` (`readPastResults`) and `entries`, each list's lines with the cost rank
- * (`costLines`). The job files are read once. Job files it cannot read, or that parse but have a wrong shape (no `steps`: `costRanks`
+ * (`costLines`), and `ranks` (`costRanks`, the ladder's cost order, #414; none when the job files were unusable). The job files are read once. Job files it cannot read, or that parse but have a wrong shape (no `steps`: `costRanks`
  * reads every folder's jobs, `pastResults` only this folder's), give "cost unknown" on every entry, and the unreadable ones also the
  * "past results unknown" line: a pick never stops for them. The job's own steps never count (a bench replay must not see its own result).
  */
-export function readPickFacts(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): { past: string[]; entries: Choices } {
+export function readPickFacts(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): { past: string[]; entries: Choices; ranks?: ReturnType<typeof costRanks> } {
 	const cache: { jobs?: Job[] } = {};
 	const past = readPastResults(() => (cache.jobs ??= read()), job, lists);
 	try {
-		if (cache.jobs) return { past, entries: costLines(costRanks(cache.jobs.filter((j) => j.id !== job.id), lists)) };
+		if (cache.jobs) {
+			const ranks = costRanks(cache.jobs.filter((j) => j.id !== job.id), lists);
+			return { past, entries: costLines(ranks), ranks };
+		}
 	} catch {
 		// a job file of the wrong shape: the lines below say "cost unknown", as for a job file crew cannot read
 	}

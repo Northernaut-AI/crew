@@ -6,7 +6,10 @@ import { type CrewConfig, DEFAULTS, loadConfig } from "../src/config.ts";
 import { pickModels } from "../src/flow-pick.ts";
 import { askToStop } from "../src/job-lock.ts";
 import type { Job, Step, StepRequest } from "../src/types.ts";
-import { PLAN6, type Reply, tinyCrew } from "./fake-crew.ts";
+import { Crew } from "../src/flow.ts";
+import { Store } from "../src/store.ts";
+import { FakeDocker } from "./fake-docker.ts";
+import { PLAN6, type Reply, ScriptEngine, TinyActions, tinyCrew } from "./fake-crew.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** ADR 0037: one picker step per job, at its first planner, worker or reviewer step. */
@@ -113,6 +116,92 @@ describe("the model picker in a job", () => {
 		assert.match(back.prompt, /the null case fails/);
 		assert.equal(back.sessionId, `${job.id}-picker-r2-review`);
 		assert.deepEqual(c.engine.calls.filter((r) => r.role === "worker").map((r) => r.model), [W1, W2]);
+	});
+
+	describe("the facts of a round that came back (#414)", () => {
+		const NO = "Verdict: REQUEST CHANGES\n- [must] a.ts:1 - the null case fails\n- [must] b.ts:2 - no test";
+		const pickPrompts = (calls: StepRequest[]) => calls.filter((r) => r.role === "picker").map((r) => r.prompt);
+
+		test("a worker step with gate refusals: the rule id and the command are in the picker's prompt, with the kind, the ladder and the repeat", async () => {
+			const c = tinyCrew(
+				{
+					picker: [good, good, good],
+					planner: [PLAN6],
+					worker: [
+						() => {
+							c.actions.commit("sha-refused");
+							return { text: "w", cost: 0.1, blocked: ["rm -rf .base-check"], refusalRules: { "rm -rf .base-check": "no-destructive-rm" } };
+						},
+						"w",
+					],
+					reviewer: [NO, "Verdict: APPROVE"],
+				},
+				{ cfg },
+			);
+			const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+			const back = pickPrompts(c.engine.calls)[2];
+			assert.match(back, /the gate blocked: rm -rf \.base-check \[rule no-destructive-rm\]/);
+			assert.match(back, /the review asked for changes with 2 \[must\] items/);
+			assert.match(back, new RegExp(`- ${W1}: same model, next level up: none on the list; next model up: ${W2} \\(its lowest level on the list\\)`));
+			assert.match(back, /ran 1 round in a row/);
+			assert.doesNotMatch(back, /The round before/, "round 2 is the first to come back");
+			assert.match(back, /^1\. Environment/m);
+		});
+
+		test("the tests failed: the kind has the command and the exit code", async () => {
+			const repo = tempDir("crew-pick-tests-");
+			writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+			const engine = new ScriptEngine({ picker: [good, good, good], planner: [PLAN6], worker: ["w", "w"], reviewer: ["Verdict: APPROVE", "Verdict: APPROVE"] });
+			const actions = new TinyActions();
+			engine.actions = actions;
+			const exits = [0, 1, 0]; // before the work, after round 1, after round 2
+			const crew = new Crew(new Store(tempDir("crew-tiny-")), engine, actions, () => cfg, async () => ({ exitCode: exits.shift() ?? 0, output: "FAIL a.test.ts: expected 1" }), new FakeDocker());
+			const job = await crew.approve((await crew.start("Fix the parser", repo, { runTests: true })).id);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+			const back = pickPrompts(engine.calls)[2];
+			assert.match(back, /the tests failed: "npm test" exited 1/);
+			assert.match(back, /What came back to the worker[^\n]*\n```\n[^\n]*failed \(exit 1\):\nFAIL a\.test\.ts: expected 1/);
+		});
+
+		test("the third round: the review of the round before is in the prompt as data, and the repeat counts two rounds", async () => {
+			const NO1 = "Verdict: REQUEST CHANGES\n- [must] first.ts:1 - the first problem";
+			const NO2 = "Verdict: REQUEST CHANGES\n- [must] second.ts:2 - the second problem";
+			const c = tinyCrew({ picker: [good, good, good, good], planner: [PLAN6], worker: ["w", "w", "w"], reviewer: [NO1, NO2, "Verdict: APPROVE"] }, { cfg });
+			const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+			const third = pickPrompts(c.engine.calls)[3];
+			assert.match(third, /The round before came back with this[^\n]*\n```\n[^`]*first\.ts:1 - the first problem[^`]*\n```/);
+			assert.match(third, /What came back to the worker[^\n]*\n```\n[^`]*second\.ts:2 - the second problem/);
+			assert.match(third, /ran 2 rounds in a row/);
+			assert.match(pickPrompts(c.engine.calls)[2], /^((?!The round before)[\s\S])*$/, "round 2: no earlier round came back");
+		});
+
+		test("a move that does not fit the pick: a problem on the job, and the next worker runs on the pick", async () => {
+			const bad = answer({ worker: { model: W2, why: "a stronger model", move: "level" }, reviewer: { model: R1, why: "it found it" } });
+			const c = tinyCrew({ picker: [good, good, bad], planner: [PLAN6], worker: ["w", "w"], reviewer: [NO, "Verdict: APPROVE"] }, { cfg });
+			const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+			assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+			assert.match(job.picks?.problem ?? "", /move level/);
+			assert.equal(job.picks?.move, undefined);
+			assert.deepEqual(c.engine.calls.filter((r) => r.role === "worker").map((r) => r.model), [W1, W2], "the pick is kept");
+		});
+
+		test("a move that fits the pick is saved on the job", async () => {
+			const ok = answer({ worker: { model: W2, why: "a stronger model", move: "model" }, reviewer: { model: R1, why: "it found it" } });
+			const c = tinyCrew({ picker: [good, good, ok], planner: [PLAN6], worker: ["w", "w"], reviewer: [NO, "Verdict: APPROVE"] }, { cfg });
+			const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+			assert.equal(job.picks?.problem, undefined);
+			assert.equal(job.picks?.move, "model");
+		});
+
+		test("a first pick or a pick after the plan never checks a move", async () => {
+			const early = answer({ worker: { model: W2, why: "big", move: "level" }, reviewer: { model: R1, why: "plain" } });
+			const c = tinyCrew({ picker: [early, early], planner: [PLAN6], worker: ["w"], reviewer: ["Verdict: APPROVE"] }, { cfg });
+			const job = await c.crew.approve((await c.crew.start("Fix the parser", "/repo", {})).id);
+			assert.equal(job.picks?.problem, undefined);
+			assert.equal(job.picks?.move, undefined);
+		});
 	});
 
 	test("after the last review round: the go-on round (reviewRounds off) gets a pick of its own too", async () => {

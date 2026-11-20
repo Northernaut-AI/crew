@@ -221,7 +221,39 @@ describe("the model picker's prompt (ADR 0037)", () => {
 	test("a later pick keeps the job's mode (#381)", () => {
 		const back = pickerPrompt({ ...job, round: 2, pickMode: "moderate" }, { worker: ["a/b", "a/c"] }, false, { plan: "p", sentBack: { feedback: "f", triedWorkers: ["a/b (round 1)"] } });
 		assert.match(back, /the owner set this job to moderate/);
-		assert.match(back, /Pick a stronger worker entry than those/);
+		assert.match(back, /Bias: moderate: the table as written/);
+	});
+
+	test("a round that came back: the rule table, the mode's bias line, the facts, the ladder and the move (#414)", () => {
+		const lists = { worker: ["a/b:high", "a/b:xhigh", "o/c:medium"] };
+		const sentBack = { feedback: "f", triedWorkers: ["a/b:high (round 1)"], facts: ["Kind: review."], ladder: ["- a/b:high: ladder line"], env: ["- the gate blocked: rm x [rule r1]"], previous: "old review" };
+		const prompt = (pickMode?: "cost" | "moderate" | "best") => pickerPrompt({ ...job, round: 2, pickMode }, lists, false, { sentBack });
+		const [cost, moderate, best] = [prompt("cost"), prompt("moderate"), prompt("best")];
+		for (const p of [cost, moderate, best, prompt()]) {
+			assert.doesNotMatch(p, /Pick a stronger worker entry than those/);
+			assert.match(p, /^1\. Environment/m);
+			assert.match(p, /^5\. The same problem came back twice/m);
+			assert.match(p, /Kind: review\./);
+			assert.match(p, /- a\/b:high: ladder line/);
+			assert.match(p, /"worker":\{"model":"<one model from its list>","why":"<one short sentence>","move":"<same, level, model or env>"\}/);
+			assert.match(p, /the gate blocked: rm x \[rule r1\]/);
+			assert.match(p, /The round before came back with this[^\n]*\n```\nold review\n```/);
+		}
+		const bias = (p: string) => p.split("\n").filter((l) => l.startsWith("Bias:"));
+		assert.equal(new Set([bias(cost)[0], bias(moderate)[0], bias(best)[0]]).size, 3);
+		assert.deepEqual(bias(prompt()), bias(best), "no mode is best");
+		const rows = (p: string) => p.split("\n").filter((l) => /^\d\. /.test(l));
+		assert.equal(rows(cost).length, 5);
+		assert.deepEqual(rows(cost), rows(best), "the table is the same in every mode: only the bias line differs");
+		assert.deepEqual(rows(moderate), rows(best));
+	});
+
+	test("the move is asked for only after a round that came back, and only of the worker (#414)", () => {
+		const lists = { worker: ["a/b", "a/c"], reviewer: ["o/d", "o/e"] };
+		assert.doesNotMatch(pickerPrompt(job, lists), /"move"/);
+		const back = pickerPrompt({ ...job, round: 2 }, lists, false, { sentBack: { feedback: "f", triedWorkers: [] } });
+		assert.match(back, /"reviewer":\{"model":"<one model from its list>","why":"<one short sentence>"\}/);
+		assert.match(back, /"worker":\{[^}]*"move"/);
 	});
 
 	test("a later pick: the plan, and after a round came back what came back and the entries tried, all as data", () => {
@@ -232,7 +264,8 @@ describe("the model picker's prompt (ADR 0037)", () => {
 		assert.doesNotMatch(plan, /came back/);
 		const back = pickerPrompt({ ...job, round: 2 }, lists, false, { plan: "p", sentBack: { feedback: "[must] the null case fails", triedWorkers: ["a/b (round 1)"], reviewer: "o/d" } });
 		assert.match(back, /round 2: the last round came back to the worker\. Worker entries that came back: a\/b \(round 1\)/);
-		assert.match(back, /Pick a stronger worker entry than those/);
+		assert.doesNotMatch(back, /Pick a stronger worker entry than those/);
+		assert.match(back, /^1\. Environment/m);
 		assert.match(back, /The review ran on o\/d/);
 		assert.match(back, /What came back to the worker[^\n]*\n```\n\[must\] the null case fails\n```/);
 	});

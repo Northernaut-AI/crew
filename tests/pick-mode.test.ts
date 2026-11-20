@@ -33,7 +33,8 @@ describe("the pick mode", () => {
 		assert.doesNotMatch(pickRule("moderate"), /changes many files/);
 		assert.match(pickRule("moderate"), /Before the plan exists, judge the size from the task\./);
 		assert.match(pickRule("moderate"), /Tier 2 files/);
-		assert.match(pickRule("moderate"), /a round that came back/);
+		assert.doesNotMatch(pickRule("moderate"), /a round that came back/, "#414: a round that came back has its own rule table, not a lean stronger");
+		assert.match(pickRule("moderate"), /Lean stronger for a step that touches Tier 2 files or a plan that changes 6 files or more\./);
 		assert.equal(pickRule("moderate").split("\n").length, 3);
 		assert.equal(
 			pickRule("cost").split("\n")[2],
