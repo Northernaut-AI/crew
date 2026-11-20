@@ -112,7 +112,23 @@ export async function workerAgain(actions: Actions, home: string, job: Job, step
 		logAnswer(home, job, "auto", `the worker made no commit in round ${job.round} and said the task is done, and ${job.branch} has the job's work: crew went on to the review`, "done");
 		return toReview(job, step, head, save);
 	}
+	if (workerStuck(job, head)) return false; // even with the `retries` row off: the same round again changes nothing (ADR 0043)
 	return tryAuto(home, job, "commit", `the worker made no commit in round ${job.round}: crew asked it again, once (${held.slice(0, 200)})`) && again(job, "working", save);
+}
+
+const MAX_NO_COMMIT_ROUNDS = 3; // worker rounds in a row that start at the same head and add no commit, before a person decides
+
+/**
+ * The last worker rounds all started at `head`, which is still the head: another round changes nothing, whatever the `retries` row or
+ * headless mode say (ADR 0043). Crew goes on from such a stop only when a person approves it.
+ */
+export function workerStuck(job: Job, head: string): boolean {
+	let n = 0;
+	for (const s of job.steps.filter((s) => s.role === "worker").reverse()) {
+		if (s.headBefore !== head) break;
+		n++;
+	}
+	return n >= MAX_NO_COMMIT_ROUNDS;
 }
 
 /**

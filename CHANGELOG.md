@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+- A worker that makes no commit three rounds in a row at the same head now stops for a person, also in headless mode or with the `retries` row off (ADR 0043). Before, crew ran the worker again and again, until the cost cap (job j202611201131fgfe ran 45 empty rounds).
 ### Changed
 - Board, **Start job** (ADR 0042): **Skip plan approval** and **Skip push approval** start as Settings has them, for an issue you wrote. For an issue by someone else they start off, as before. You can still change each switch in the sheet; Auto-pick, Fix checks, Fix review, Fix conflicts and the job rules are unchanged. `/api/config` gets `skips`, and each Board issue card gets its `author`, which the sheet compares with your login. Service worker cache `crew-panel-v58`.
 - Panel, **Pick for** in the New job, Start job, Run a list and Auto-pick sheets: the Default option names the mode Settings has now, for example **Default (Settings): Moderate**. It still sends no mode, so crew reads Settings when the job starts. `/api/config` gets `pickMode`.

@@ -226,7 +226,7 @@ The rows (`src/stops.ts`):
 | Push | `pushUrl`, `verdictRewritten`, `overCap` | Crew pushes (and merges) with a changed push URL, a verdict it counted as APPROVE, or a job over its cap. |
 | Push | `reviewerNeedsHuman` | A NEEDS HUMAN verdict pushes as APPROVE does, when the job skips its push. |
 | Merge | `mergeAfterPerson`, `mergeOthers`, `mergeCi`, `mergeNoCi`, `revertHold` | Merge my PRs also merges after your approve, issue and fix jobs, a PR that changes CI, a PR with no CI, and while a revert waits. |
-| Job | `retries` | Crew answers each kind of stop again each time, not once. |
+| Job | `retries` | Crew answers each kind of stop again each time, not once. After 3 worker rounds in a row with no commit at the same head, the job still stops for a person (ADR 0043). |
 | Job | `refusedCommands`, `reviewRounds`, `tests`, `branch`, `nestedRepo`, `baseConflict`, `triage`, `planCheck`, `other` | The job goes on from that wait as your approve would: refused commands are allowed once, one more review or test round, the branch put right, a nested git repository committed as it is, the resolve round, the issue filed, a plan crew cannot read taken as it is. |
 | Job | `listRun` | A list run pause (the PR base changed, no check passed, too many fix jobs, a job that stopped) skips its issue, as your Skip would, and the run goes on. The spending cap and repeated errors still pause the run. |
 

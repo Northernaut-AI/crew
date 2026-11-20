@@ -72,6 +72,13 @@ describe("skip mode asks no one about a command (ADR 0034)", () => {
 		assert.equal(m.workers()[2].grantedCommands, undefined);
 	});
 
+	test("headless: a worker that keeps making no commit at the same head stops for a person after 3 rounds, not at the cost cap (ADR 0043)", async () => {
+		const idle = Array.from({ length: 10 }, () => ({ text: "I need the carrier's figures: Task: not done" }));
+		const m = makeJob({ rounds: [...idle, { edit: true }], settings: { headless: true }, start: { skipPlanApproval: true, skipPushApproval: true } });
+		const stopped = await m.run();
+		assert.equal(stopped.status, "needs_human");
+		assert.equal(m.workers().length, 3);
+	});
 	test("one approval asked: a command still comes to you", async () => {
 		const m = makeJob({ rounds: [{ edit: true, asks: [JEV("npm ci")] }], settings: { autoAnswer: false }, start: { skipPlanApproval: true } });
 		const parked = await m.run();
