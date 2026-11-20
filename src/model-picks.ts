@@ -110,9 +110,10 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 /**
  * One line per list entry (#374): how the entry did in the last `PAST_PICK_JOBS` done jobs of `job`'s folder (its main checkout, so a
  * worktree job counts) created before `job`, or "no past jobs". A job counts for an entry when one of its done steps of that role ran
- * on exactly that entry (a fallback step counts for the model it ran on). From that role's first round on the entry: was the first
- * review an approve (the flow's rule: a REQUEST CHANGES with no [must] item approves; a person's approve does not count), how many
- * review rounds ran, and the role's cost on the entry.
+ * on exactly that entry (a fallback step counts for the model it ran on). Worker and reviewer: from that role's first round on the
+ * entry, was the first review an approve (the flow's rule: a REQUEST CHANGES with no [must] item approves; a person's approve does not
+ * count), how many review rounds ran, and the role's cost on the entry. Planner: the job count and the mean cost only (#412): the first
+ * review depends on the worker and the reviewer, not on the plan.
  */
 export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): string[] {
 	const folder = folderKey(jobRepo(job));
@@ -129,6 +130,11 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 			for (const j of recent) {
 				const own = j.steps.filter((s) => s.role === role && s.status === "done" && s.model === entry);
 				if (!own.length) continue;
+				if (role === "planner") {
+					count++;
+					cost += own.reduce((sum, s) => sum + s.cost, 0);
+					continue;
+				}
 				const from = Math.min(...own.map((s) => s.round));
 				const reviews = j.steps.filter((s) => s.role === "reviewer" && s.status === "done" && s.round >= from);
 				const first = role === "reviewer" ? own.find((s) => s.round === from) : reviews.findLast((s) => s.round === from);
@@ -138,6 +144,7 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 				cost += own.reduce((sum, s) => sum + s.cost, 0);
 			}
 			if (!count) return `- ${role} ${entry}: no past jobs`;
+			if (role === "planner") return `- ${role} ${entry}: ${count} ${count === 1 ? "job" : "jobs"}, $${(cost / count).toFixed(2)} per job`;
 			const counts = `${count} ${count === 1 ? "job" : "jobs"}, ${approved} approved by their first review`;
 			return `- ${role} ${entry}: ${counts}, ${round2(rounds / count)} review rounds, $${(cost / count).toFixed(2)} per job`;
 		}),

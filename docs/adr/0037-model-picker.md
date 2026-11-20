@@ -60,7 +60,7 @@ The owner wants the best entry for each job, not the cheapest one that is enough
 Options considered: a fixed rule (move to the next entry in the list after a round that came back): free, but the lists have no strength order. A pick before every step: the reviewer and the planner gain little from it. A track record per model from past jobs: strong facts, but picks so far are few and biased by the tasks they got; later.
 
 ## Update (2026-11-18, #374: each entry's past results)
-The track record is now in, as data for the picker, not as a rule in code. Every pick, the first and the later ones, gets one line for each list entry (`pastResults`, `src/model-picks.ts`): of the last 20 done jobs of the job's folder (its main checkout) created before the job, those that ran a done step of that role on exactly that entry. The line gives the job count, the approvals of the first review from that round (the flow's rule: a REQUEST CHANGES with no `[must]` item approves; a person's approve does not count), the mean review rounds, and the role's mean cost on the entry. An entry with none says "no past jobs". A fallback step counts for the model it ran on, never for the picked entry.
+The track record is now in, as data for the picker, not as a rule in code. Every pick, the first and the later ones, gets one line for each list entry (`pastResults`, `src/model-picks.ts`): of the last 20 done jobs of the job's folder (its main checkout) created before the job, those that ran a done step of that role on exactly that entry. The line gives the job count, the approvals of the first review from that round, for the worker and the reviewer only (a planner line gives the job count and the mean cost, see #412) (the flow's rule: a REQUEST CHANGES with no `[must]` item approves; a person's approve does not count), the mean review rounds, and the role's mean cost on the entry. An entry with none says "no past jobs". A fallback step counts for the model it ran on, never for the picked entry.
 
 - The prompt shows the lines under the lists, fenced as data, and says that a small count is weak evidence and that each entry got different tasks: the picker weighs them with the task, never instead of it. The best-entry rule does not change.
 - crew reads the job files through `Store.list()`. When that throws (a broken job file), the line says the past results are unknown and why. The pick goes on: a pick never stops the job.
@@ -102,3 +102,12 @@ In 7 moderate jobs the planner got the default `opus:high` 6 times and the worke
 - Rollback: revert the commit. It changes no data or setting.
 
 Options considered: a rule in code that forces a first job for an entry with no history. It was refused: crew would choose, and the picker is the one that sees the task.
+
+## Update (2026-11-20, #412: the planner's past results)
+The planner's line said "approved by their first review" and gave review rounds. For a planner step, `from` is round 1, so both numbers measured the worker's first review and the reviewer. They said nothing about the plan.
+
+- A planner line now gives the job count and the mean cost per job only: `- planner <entry>: 2 jobs, $0.30 per job`. "no past jobs" stays for an entry with no step. A fallback step still counts for the model it ran on.
+- The worker and reviewer lines do not change.
+- Not done: a count of plan returns (a person's reject of the plan, crew's plan form retry). It needs its own issue.
+- Risk: the picker has only the cost for the planner. In `moderate` mode it may lean to the cheapest planner. #410, #411 and the "weak evidence" note in the prompt cover this. Watch `modelWhy`.
+- Rollback: revert the commit. It changes no data or setting.
