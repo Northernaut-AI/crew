@@ -277,7 +277,7 @@ export class Bench {
 			const asked = Object.keys(choices) as Role[];
 			if (asked.length) {
 				try {
-					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, readPickFacts(() => this.store.list(), job, choices))); // the replayed job's folder and time: never its own result
+					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, readPickFacts(() => this.store.list(), job, choices))); // past lines: jobs of the replayed job's folder, before it; cost rank: jobs of any date; never its own result
 					[t.picks, r.bench.pickerCost] = [{ asked, ...parsePicks(res.text, choices) }, res.cost];
 				} catch (e) {
 					if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;

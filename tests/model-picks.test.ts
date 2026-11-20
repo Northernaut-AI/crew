@@ -324,6 +324,14 @@ describe("costLines and readPickFacts (#410)", () => {
 		assert.deepEqual(f.entries.worker, list.map((m) => `- ${m} (cost unknown)`));
 	});
 
+	test("a job file that parses but has no steps: every entry is cost unknown, the past lines stay, nothing throws", () => {
+		const noSteps = { id: "bad", repo: "/other", status: "done", createdAt: "2026-11-01T00:00:00.000Z" } as unknown as Job;
+		const f = readPickFacts(() => [...jobs, noSteps], now, { worker: list });
+		assert.deepEqual(f.entries.worker, list.map((m) => `- ${m} (cost unknown)`));
+		assert.equal(f.past.length, list.length, "a job of another folder never stopped the past lines, and still does not");
+		assert.ok(f.past.every((l) => !l.startsWith("past results unknown")));
+	});
+
 	test("the job's own steps never count (a bench replay must not see its own result)", () => {
 		const f = readPickFacts(() => [job("now", [done(S, 5)])], now, { worker: list });
 		assert.ok(f.entries.worker?.every((l) => l.endsWith("(cost unknown)")));

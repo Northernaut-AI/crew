@@ -235,11 +235,19 @@ export function costLines(ranks: ReturnType<typeof costRanks>): Choices {
 
 /**
  * What the picker's prompt gets for each entry (#410): `past` (`readPastResults`) and `entries`, each list's lines with the cost rank
- * (`costLines`). The job files are read once. Job files it cannot read give the "past results unknown" line and "cost unknown" on every
- * entry: a pick never stops for them. The job's own steps never count (a bench replay must not see its own result).
+ * (`costLines`). The job files are read once. Job files it cannot read, or that parse but have a wrong shape (no `steps`: `costRanks`
+ * reads every folder's jobs, `pastResults` only this folder's), give "cost unknown" on every entry, and the unreadable ones also the
+ * "past results unknown" line: a pick never stops for them. The job's own steps never count (a bench replay must not see its own result).
  */
 export function readPickFacts(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): { past: string[]; entries: Choices } {
 	const cache: { jobs?: Job[] } = {};
 	const past = readPastResults(() => (cache.jobs ??= read()), job, lists);
-	return { past, entries: costLines(costRanks((cache.jobs ?? []).filter((j) => j.id !== job.id), lists)) };
+	try {
+		if (cache.jobs) return { past, entries: costLines(costRanks(cache.jobs.filter((j) => j.id !== job.id), lists)) };
+	} catch {
+		// a job file of the wrong shape: the lines below say "cost unknown", as for a job file crew cannot read
+	}
+	const entries: Choices = {};
+	for (const [role, list] of Object.entries(lists) as [Role, string[]][]) entries[role] = list.map((m) => `- ${m} (cost unknown)`);
+	return { past, entries };
 }
