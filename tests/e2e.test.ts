@@ -511,4 +511,31 @@ describe("crew against real Pi", () => {
 		assert.equal(git(origin, "rev-parse", `refs/heads/${job.branch}`), job.pushedSha);
 		assert.equal(job.prUrl, undefined);
 	});
+
+	test("skipPlan and skipReview: one real worker step, no planner and no reviewer, and the job waits for the push approval with no verdict (ADR 0045)", async (t) => {
+		const pi = piCommand();
+		if (!pi) return skipOrFail(t, "CREW_E2E_PI not set");
+		const { dir } = setup(t, { worker: [{ tool: "bash", args: { command: "echo x > a.txt && git add -A && git commit -m t" } }, { text: "done" }] });
+		const repo = join(dir, "repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		for (const [k, v] of [["user.name", "t"], ["user.email", "t@example.com"]]) git(repo, "config", k, v);
+		writeFileSync(join(repo, "README.md"), "hi\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "init");
+		writeFileSync(join(repo, ".crew.json"), JSON.stringify({ models: { planner: "fauxa/m1", worker: "fauxa/m1", reviewer: "fauxb/m1" }, tools: { ...DEFAULTS.tools, worker: ["read", "bash", "write"] } }));
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "config");
+		const origin = join(dir, "origin.git");
+		execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+		git(repo, "remote", "add", "origin", origin);
+		git(repo, "push", "-q", "-u", "origin", "main");
+		const crew = new Crew(new Store(join(dir, "home")), new PiEngine(pi), new GitActions());
+		const job = await crew.start("add a.txt", repo, { skipPlan: true, skipReview: true });
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
+		assert.deepEqual(job.steps.filter((s) => s.role !== "picker").map((s) => s.role), ["worker"], "no planner step, no reviewer step");
+		assert.equal(job.verdict, undefined, "a skipped review is never an APPROVE");
+		assert.match(job.note ?? "", /review skipped: no reviewer read this diff/);
+		assert.equal(git(repo, "log", "-1", "--format=%s"), "t");
+		assert.equal(job.reviewedSha, git(repo, "rev-parse", "HEAD"), "the push sends the commit crew checked");
+	});
 });

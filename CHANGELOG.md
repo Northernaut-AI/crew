@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Skip the plan or the review (ADR 0045): `crew run --skip-plan` and `--skip-review` (and `crew board --issue`), the New job and Start job switches and two Settings defaults, `skipPlan` and `skipReview`. A job with no planner step gives the worker the task text; a job with no reviewer step goes to the push after crew's tests with no verdict, so it never merges itself. Skipping the review and the push approval together is allowed, with a red warning. A CI job never skips. Note: `--skip-plan` is no typo of `--skip-plan-approval` any more.
 ### Fixed
 - Auto merge (ADR 0044): a Board job (**Start job**, `crew board --issue`) that ends at done now goes on into auto merge, as `crew run` does. `crew approve` that ends a job also goes on when the `mergeAfterPerson` row is off (headless). Before, these PRs stayed open for a person, also with Skip push approval and headless on. The merge checks are unchanged.
 - A worker that makes no commit three rounds in a row at the same head now stops for a person, also in headless mode or with the `retries` row off (ADR 0043). Before, crew ran the worker again and again, until the cost cap (job j202611201131fgfe ran 45 empty rounds).
