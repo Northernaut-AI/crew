@@ -53,7 +53,7 @@ export interface ActionRequest {
 	skipPlanApproval?: boolean;
 	/** run, not with ci: same, for the push approval alone. Beats autoApprove. */
 	skipPushApproval?: boolean;
-	skipPlan?: boolean; skipReview?: boolean; // run, not with ci, and board with issueNumber: no planner step, no reviewer step (ADR 0045). A gate is not needed: no approval goes
+	skipPlan?: boolean; skipReview?: boolean; // run, not with ci, and board with issueNumber: no planner step, no reviewer step (ADR 0045); refused with crew-plain, like an approval skip
 	skipMergeApproval?: boolean; // run, not with ci or crew-plain: crew merges this job's PR through auto merge's checks (#267, ADR 0028)
 	approvals?: string; // run, not with ci or crew-plain: ask or list for this job, over the settings (#273, ADR 0029)
 	/** run: this job's models, by role. */
@@ -171,7 +171,7 @@ export function buildCommand(r: ActionRequest): Command {
 				if (r[k] === undefined) continue;
 				const on = flag(r[k], k);
 				if (ci) throw new Error(`${k} is for local jobs; a CI job asks for a person only with confirmPr`);
-				if (on && profile === "crew-plain" && k !== "skipPlan" && k !== "skipReview") throw new Error("skipping an approval needs the permission gate: a job with neither has nothing to stop it");
+				if (on && profile === "crew-plain") throw new Error("skipping an approval or a step needs the permission gate: a job with neither has nothing to stop it");
 				skipArgs.push(`--${on ? "" : "no-"}${cliName}`);
 			}
 			if (r.issue !== undefined && (!ci || r.task !== undefined)) throw new Error("issue needs ci and no task");

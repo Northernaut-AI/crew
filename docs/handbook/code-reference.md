@@ -167,7 +167,7 @@ A person's yes at a Tier 2 stop lets the job go on (ADR 0034).
 
 | Name | What it does |
 | --- | --- |
-| `skippedReview` | A job with `skipReview` (ADR 0045), after crew's tests passed: sets `reviewedSha`, leaves `verdict` unset, and takes the way on to the push an approving review takes (uncommitted files stop it, the base moves it back to the work, the push approval waits unless skipped, else the unattended-push guard). Returns a stop for the flow to apply, or undefined when the job's status changed. |
+| `skippedReview` | A job with `skipReview` (ADR 0045), after crew's tests passed, when they run: sets `reviewedSha`, leaves `verdict` unset, and takes the way on to the push an approving review takes (uncommitted files stop it, the base moves it back to the work, the push approval waits unless skipped, else the unattended-push guard). Returns a stop for the flow to apply, or undefined when the job's status changed. |
 | `REVIEW_SKIPPED_NOTE` | The note of such a job: `review skipped: no reviewer read this diff`. |
 
 ## src/skip-mode.ts

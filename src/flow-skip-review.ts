@@ -7,7 +7,7 @@ import type { StopId } from "./flow-go-on.ts";
 export const REVIEW_SKIPPED_NOTE = "review skipped: no reviewer read this diff";
 
 /**
- * A job with `skipReview` (ADR 0045), after crew's own tests passed on the worker's commit: the same way on to the push as an approving
+ * A job with `skipReview` (ADR 0045), after crew's own tests passed on the worker's commit (when they run): the same way on to the push as an approving
  * review takes, with no reviewer and no verdict (it stays undefined, so auto merge and the list mode refuse the job: they need an APPROVE).
  * `reviewedSha` is the commit crew checked here, so the push sends that one and no other. A stop for the caller to apply, or undefined:
  * the job's status changed (pushing, or working again after the base moved) and the loop goes on.

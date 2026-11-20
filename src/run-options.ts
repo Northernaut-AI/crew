@@ -100,7 +100,7 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 	checkEngine(flags.engine);
 	if (plain && (flags.engine ?? (process.env.CREW_ENGINE || settings.engine)) === "claude") throw new Error("the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain (CREW_PI_NO_EXTENSIONS=1): use the crew profile, or another engine");
 	const strict = plain && asks(settings, "noGate"); // no gate: these refusals and the "both off" stay only while the noGate row asks (ADR 0036)
-	if (strict && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval)) throw new Error("skipping an approval needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
+	if (strict && (flags.autoApprove || flags.skipPlanApproval || flags.skipPushApproval || flags.skipPlan || flags.skipReview)) throw new Error("skipping an approval or a step needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS)");
 	const triage = flags.triage ?? settings.triageNewJobs ?? false;
 	if (strict && triage) throw new Error("the duplicate check reads issues and PRs that other people write, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS, the panel's crew-plain). Turn off Check for duplicates first in the panel's Settings (triageNewJobs in settings.json), or start with --no-triage, or use the crew profile with the gate");
 	const ideas = flags.fileEnhancements ?? settings.fileEnhancements ?? false;
@@ -110,8 +110,8 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 	return {
 		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
 		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
-		...((flags.skipPlan ?? settings.skipPlan) ? { skipPlan: true } : {}), // a phase is skipped only by choice: not by headless, the old shorthand or the proof of the gate (ADR 0045)
-		...((flags.skipReview ?? settings.skipReview) ? { skipReview: true } : {}),
+		...(!strict && (flags.skipPlan ?? settings.skipPlan) ? { skipPlan: true } : {}), // a phase is skipped only by choice: not by headless, the old shorthand or the proof of the gate; and never with no gate, which is what stops a Tier 2 change (ADR 0045)
+		...(!strict && (flags.skipReview ?? settings.skipReview) ? { skipReview: true } : {}),
 		...(noIssues ? { noIssues: true } : {}),
 		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
 		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.

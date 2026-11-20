@@ -9,7 +9,7 @@ Small jobs pay for a planner step and a reviewer step they do not need. The owne
 - Two switches, `skipPlan` and `skipReview`. Settings hold the global default. A job's own flag beats it (same rule as `skipPlanApproval`).
 - Set at start: CLI `--skip-plan` / `--skip-review` (and `--no-` forms), panel New job form, board per-issue start, Settings page.
 - Skip plan: `planning` goes straight to `working`. No planner step runs. The worker gets the task text only. No plan approval, because no plan exists.
-- Skip review: after each worker round crew runs the tests, then the job goes to the push step. No reviewer step runs. No verdict is invented: the job note says "review skipped".
+- Skip review: after each worker round crew runs its tests when `runTests` is on, then the job goes to the push step. No reviewer step runs. No verdict is invented: the job note says "review skipped".
 - Push approval stays its own switch. Skip review without skip push approval stops at `awaiting_push_approval`.
 
 ## Non-goals

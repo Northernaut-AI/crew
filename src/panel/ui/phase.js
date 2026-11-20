@@ -2,7 +2,7 @@
 // their warning. Pure, so a test can read them. The ids are `<pre>-skip-planner` and `<pre>-skip-reviewer`, apart from the approval switches `<pre>-skip-plan` and `<pre>-skip-push`.
 const PHASES = [
 	["planner", "plan", "Skip the planner", "Crew plans first, then the worker follows the plan.", "No plan is written: the worker gets the task text only."],
-	["reviewer", "review", "Skip the reviewer", "A reviewer reads the diff after the work and the tests.", "No reviewer reads the diff: after the tests the job goes to the push with no verdict, and it never merges itself."],
+	["reviewer", "review", "Skip the reviewer", "A reviewer reads the diff after the work and the tests.", "No reviewer reads the diff: the job goes to the push with no verdict, and it never merges itself. Crew's tests run first only when crew runs your tests (Settings)."],
 ];
 
 /** What Settings gives a new job. */

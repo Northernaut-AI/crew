@@ -254,7 +254,7 @@ export interface Job {
 	skipPushApproval?: boolean;
 	/** ADR 0045, same source: no planner step runs, and the worker gets the task. */
 	skipPlan?: boolean;
-	/** ADR 0045, same source: no reviewer step runs after the tests; the job goes to push with no verdict. */
+	/** ADR 0045, same source: no reviewer step runs; the job goes to push with no verdict. */
 	skipReview?: boolean;
 	/** `crew run --skip-merge-approval` or the New job box, never settings or the repo (#267, ADR 0028): crew merges this job's PR through auto merge's checks, with no person approving. */
 	skipMergeApproval?: true;
