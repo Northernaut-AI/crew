@@ -2121,6 +2121,16 @@ Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choic
 | `countLine` | What a role's list does now, by its number of entries. |
 | `modelChoicesChange` | What **Save changes** sends: all lists as one `modelChoices` object, only when one changed, never from a folder scope. A list of one model or more than 6 is an error that names the list. |
 
+## src/panel/ui/phase.js
+
+The two phase skips in the panel (ADR 0045). Pure, no DOM, so a test reads them.
+
+| Name | Purpose |
+| --- | --- |
+| `phaseDefaults` | What Settings gives a new job: `{ plan, review }` from `skipPlan` and `skipReview`. Headless and the proof of the gate never turn them on. |
+| `phaseRows` | The two switch rows, **Skip the planner** and **Skip the reviewer**, with ids `<pre>-skip-planner` and `<pre>-skip-reviewer`. `data-initial` holds what the form showed, so a save sends only a change. Used by New job (`nj`), Start job (`si`) and Settings (`s`, disabled in a folder's view). |
+| `phaseNotice` | The warning under the New job form. Red only when the review and the push approval are both skipped: nobody reads the code before the PR opens. A CI job skips no phase, so it has none. |
+
 ## src/panel/ui/pick-mode.js
 
 The pick mode in the panel (#381, ADR 0037). Pure, no DOM; a test keeps its modes and labels equal to `src/pick-mode.ts`.

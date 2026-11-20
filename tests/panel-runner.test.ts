@@ -282,6 +282,12 @@ describe("panel board actions", () => {
 			assert.throws(() => buildCommand({ action: "fix-pr", profile: "crew", repo: "/r", pr: 3, [k]: true } as never), new RegExp(k), "Fix checks and Fix review always ask");
 		}
 		assert.throws(() => board({ issueNumber: 7, autoApprove: true }), /autoApprove is only allowed for run/);
+		assert.deepEqual(board({ issueNumber: 7, skipPlan: true, skipReview: true, seen }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan", "--skip-review", "--seen", "7=2026-11-06T10:00:00Z"], "ADR 0045: a phase skip also works from the text the person read");
+		assert.throws(() => board({ issueNumber: 7, skipReview: true }), /a skip needs seen for issue 7/);
+		for (const k of ["skipPlan", "skipReview"]) {
+			assert.throws(() => board({ max: 2, [k]: true }), new RegExp(`${k} is only allowed for run, and for board with issueNumber`));
+			assert.throws(() => board({ issueNumber: 7, [k]: "yes" }), new RegExp(`${k} must be true or false`));
+		}
 		assert.deepEqual(board({ issueNumber: 7, skipPlanApproval: true, seen: { 7: "2026-11-06T10:00:00Z" } }), ["board", "--repo", "/r", "--issue", "7", "--skip-plan-approval", "--seen", "7=2026-11-06T10:00:00Z"], "the text the person read");
 		assert.throws(() => board({ max: 2, seen: { 7: "2026-11-06T10:00:00Z" } }), /seen is only allowed for list, and for board with issueNumber/);
 		assert.throws(() => board({ issueNumber: 7, skipPlanApproval: true, seen: { 7: "--x" } }), /seen must map/);

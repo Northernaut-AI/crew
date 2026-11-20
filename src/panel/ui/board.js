@@ -6,6 +6,7 @@ import { $, api, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
 import { seenFor } from "/list.js";
 import { pickModeSelect } from "/pick-mode.js";
 import { listIssueChip, listJobChip, listStatusButton } from "/list-runs.js";
+import { phaseRows } from "/phase.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
@@ -118,7 +119,7 @@ function startIssueSheet(i) {
 	const others = othersThan(i.assignees, state.boardData?.viewer);
 	// An issue you wrote starts the switches from Settings (ADR 0042). An issue by someone else starts them off: its text is not yours.
 	const mine = !!i.author && i.author.toLowerCase() === (state.boardData?.viewer ?? "").toLowerCase();
-	const on = { plan: mine && !!state.config.skips?.plan, push: mine && !!state.config.skips?.push };
+	const on = { plan: mine && !!state.config.skips?.plan, push: mine && !!state.config.skips?.push, noPlanner: mine && !!state.config.phase?.plan, noReviewer: mine && !!state.config.phase?.review };
 	const active = state.boardActive ?? 0;
 	const alone = i.labels.includes("risk:tier2");
 	const warn = [
@@ -140,9 +141,10 @@ function startIssueSheet(i) {
 				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens a draft PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It never merges.</p></div>
 				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"${on.push ? " checked" : ""}></div>
 		</div>
+		<div class="group" role="group" aria-label="Skip steps for this job only">${phaseRows("si", { plan: on.noPlanner, review: on.noReviewer }, { also: " si-skip-note si-text-note" })}</div>
 		<p class="muted" id="si-skip-note">For an issue you wrote, the switches start as in Settings. For an issue by someone else they start off. Auto-pick, Fix checks and Fix review always ask.</p>
 		<div class="setting"><label for="si-pick-mode" class="grow">Pick for</label>${pickModeSelect("si-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode })}</div>
-		<section class="si-text" id="si-text" aria-labelledby="si-text-title"${on.plan || on.push ? "" : " hidden"}><h3 id="si-text-title">The text crew works from</h3>
+		<section class="si-text" id="si-text" aria-labelledby="si-text-title"${on.plan || on.push || on.noPlanner || on.noReviewer ? "" : " hidden"}><h3 id="si-text-title">The text crew works from</h3>
 			<p class="muted" id="si-text-note">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
 			${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}</section>
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
@@ -153,7 +155,7 @@ function startIssueSheet(i) {
  * it sends when the page loaded the issue (`seen`), so crew works from the text shown here, or refuses.
  */
 function takeStartIssue(n) {
-	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }) };
+	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }), ...($("#si-skip-planner")?.checked && { skipPlan: true }), ...($("#si-skip-reviewer")?.checked && { skipReview: true }) };
 	const pickMode = $("#si-pick-mode")?.value; // #381: no seen for it, it is no skip
 	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }), ...(pickMode && { pickMode }) };
 	closeSheet();
@@ -224,7 +226,7 @@ async function boardScreen() {
 
 /** The issue's text shows once a switch is on: it is then the whole task (#123). */
 document.addEventListener("change", (ev) => {
-	if (ev.target.id === "si-skip-plan" || ev.target.id === "si-skip-push") $("#si-text").hidden = !($("#si-skip-plan").checked || $("#si-skip-push").checked);
+	if (["si-skip-plan", "si-skip-push", "si-skip-planner", "si-skip-reviewer"].includes(ev.target.id)) $("#si-text").hidden = !["plan", "push", "planner", "reviewer"].some((k) => $(`#si-skip-${k}`).checked);
 });
 
 export { acceptSheet, autoPickSheet, boardScreen, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue };

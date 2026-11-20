@@ -27,15 +27,15 @@ export function listCommand(r: ActionRequest, repoPath: (v: unknown) => string):
  * the issue (#123). The CLI refuses a skip with no gate, `seen` with no skip, and an issue GitHub changed after `seen`.
  */
 export function boardIssueCommand(r: ActionRequest, repo: string): string[] {
-	const on = (k: "skipPlanApproval" | "skipPushApproval") => {
+	const on = (k: "skipPlanApproval" | "skipPushApproval" | "skipPlan" | "skipReview") => {
 		if (r[k] !== undefined && typeof r[k] !== "boolean") throw new Error(`${k} must be true or false`);
 		return r[k] === true;
 	};
-	const [plan, push] = [on("skipPlanApproval"), on("skipPushApproval")];
+	const [plan, push, noPlanner, noReviewer] = [on("skipPlanApproval"), on("skipPushApproval"), on("skipPlan"), on("skipReview")];
 	// The panel always shows the text it sends the time of: a skip without it would start from text nobody saw (the CLI keeps its own rule).
 	const seen = r.seen && typeof r.seen === "object" ? (r.seen as Record<string, unknown>)[String(r.issueNumber)] : undefined;
-	if ((plan || push) && seen === undefined) throw new Error(`a skip needs seen for issue ${r.issueNumber}: when you read its text`);
-	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(plan ? ["--skip-plan-approval"] : []), ...(push ? ["--skip-push-approval"] : []), ...seenArgs(r.seen), ...pickModeArgs(r.pickMode)];
+	if ((plan || push || noPlanner || noReviewer) && seen === undefined) throw new Error(`a skip needs seen for issue ${r.issueNumber}: when you read its text`);
+	return ["board", "--repo", repo, "--issue", String(r.issueNumber), ...(plan ? ["--skip-plan-approval"] : []), ...(push ? ["--skip-push-approval"] : []), ...(noPlanner ? ["--skip-plan"] : []), ...(noReviewer ? ["--skip-review"] : []), ...seenArgs(r.seen), ...pickModeArgs(r.pickMode)];
 }
 
 /** `seen` (#96): issue number to GitHub's updatedAt as the page showed it; the CLI refuses an issue changed since. */

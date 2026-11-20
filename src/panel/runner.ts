@@ -23,7 +23,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench", "chat"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs", "message", "pickMode"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs", "message", "pickMode"];
 
 export interface ActionRequest {
 	action: string;
@@ -53,6 +53,7 @@ export interface ActionRequest {
 	skipPlanApproval?: boolean;
 	/** run, not with ci: same, for the push approval alone. Beats autoApprove. */
 	skipPushApproval?: boolean;
+	skipPlan?: boolean; skipReview?: boolean; // run, not with ci, and board with issueNumber: no planner step, no reviewer step (ADR 0045). A gate is not needed: no approval goes
 	skipMergeApproval?: boolean; // run, not with ci or crew-plain: crew merges this job's PR through auto merge's checks (#267, ADR 0028)
 	approvals?: string; // run, not with ci or crew-plain: ask or list for this job, over the settings (#273, ADR 0029)
 	/** run: this job's models, by role. */
@@ -138,7 +139,7 @@ export function buildCommand(r: ActionRequest): Command {
 	if (profile === "crew-plain" && r.issue !== undefined) throw new Error("a GitHub issue is text that other people write, so it needs the permission gate");
 	const env: Record<string, string> = profile === "crew-plain" ? { CREW_PI: piCommand("pi"), CREW_PI_NO_EXTENSIONS: "1" } : { CREW_PI: process.env.CREW_PI ?? piCommand("pi"), CREW_PI_NO_EXTENSIONS: "" };
 	for (const k of ["ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipMergeApproval", "approvals", "models", "issue", "engine"] as const) if (r[k] !== undefined && r.action !== "run") throw new Error(`${k} is only allowed for run`);
-	for (const k of ["skipPlanApproval", "skipPushApproval"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
+	for (const k of ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	if (r.pickMode !== undefined && !["run", "resume", "board", "list"].includes(r.action)) throw new Error("pickMode is only allowed for run, resume, board and list");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
@@ -164,13 +165,13 @@ export function buildCommand(r: ActionRequest): Command {
 			if (runHooks && !ci) throw new Error("runHooks needs ci");
 			if (noIssues && fileIssues) throw new Error("choose one of noIssues and fileIssues");
 			if (noIssues && ci) throw new Error("noIssues is for local jobs; a CI job files only with fileIssues");
-			const SKIP_FLAGS = { autoApprove: "auto-approve", skipPlanApproval: "skip-plan-approval", skipPushApproval: "skip-push-approval", skipMergeApproval: "skip-merge-approval" } as const;
+			const SKIP_FLAGS = { autoApprove: "auto-approve", skipPlanApproval: "skip-plan-approval", skipPushApproval: "skip-push-approval", skipMergeApproval: "skip-merge-approval", skipPlan: "skip-plan", skipReview: "skip-review" } as const;
 			const skipArgs: string[] = [];
 			for (const [k, cliName] of Object.entries(SKIP_FLAGS) as [keyof typeof SKIP_FLAGS, string][]) {
 				if (r[k] === undefined) continue;
 				const on = flag(r[k], k);
 				if (ci) throw new Error(`${k} is for local jobs; a CI job asks for a person only with confirmPr`);
-				if (on && profile === "crew-plain") throw new Error("skipping an approval needs the permission gate: a job with neither has nothing to stop it");
+				if (on && profile === "crew-plain" && k !== "skipPlan" && k !== "skipReview") throw new Error("skipping an approval needs the permission gate: a job with neither has nothing to stop it");
 				skipArgs.push(`--${on ? "" : "no-"}${cliName}`);
 			}
 			if (r.issue !== undefined && (!ci || r.task !== undefined)) throw new Error("issue needs ci and no task");

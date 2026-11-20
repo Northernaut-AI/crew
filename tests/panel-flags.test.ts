@@ -24,6 +24,11 @@ describe("new job flags reach the CLI", () => {
 		assert.deepEqual(run({ task: "t", skipPlanApproval: true, skipPushApproval: false }).args, ["run", "t", "--repo", repo, "--skip-plan-approval", "--no-skip-push-approval"]);
 		assert.deepEqual(run({ task: "t", skipPushApproval: true }).args, ["run", "t", "--repo", repo, "--skip-push-approval"]);
 		assert.deepEqual(run({ task: "t", skipMergeApproval: true }).args, ["run", "t", "--repo", repo, "--skip-merge-approval"], "#267");
+		assert.deepEqual(run({ task: "t", skipPlan: true, skipReview: false }).args, ["run", "t", "--repo", repo, "--skip-plan", "--no-skip-review"], "ADR 0045");
+		assert.deepEqual(run({ task: "t", skipReview: true }).args, ["run", "t", "--repo", repo, "--skip-review"]);
+		assert.throws(() => run({ task: "t", ci: true, skipPlan: true }), /skipPlan is for local jobs/, "a CI job has no plan or review to skip");
+		assert.throws(() => run({ task: "t", skipReview: "yes" }), /skipReview must be true or false/);
+		assert.deepEqual(run({ task: "t", skipReview: true, profile: "crew-plain" }).args, ["run", "t", "--repo", repo, "--skip-review"], "skipping a step removes no approval, so no gate is needed");
 		assert.deepEqual(run({ task: "t", fileIssues: true }).args, ["run", "t", "--repo", repo, "--file-issues"]);
 		assert.deepEqual(run({ task: "t", ci: true, models: { reproducer: "a/b" } }).args, ["run", "--ci", "t", "--repo", repo, "--model", "reproducer=a/b"]);
 	});

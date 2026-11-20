@@ -79,11 +79,11 @@ export function defaultGateProven(home: string, repo?: string): boolean {
 	}
 }
 
-/** `/api/config`: what a job sheet shows as the Settings value. `skips` are what a new local job skips now; the Start job sheet starts its switches from them for an issue you wrote (ADR 0042). */
-export function panelDefaults(home: string): { pickMode: PickMode; skips: { plan: boolean; push: boolean } } {
+/** `/api/config`: what a job sheet shows as the Settings value. `skips` and `phase` are what a new local job skips now (the approvals, and the planner and reviewer steps, ADR 0045); the Start job sheet starts its switches from them for an issue you wrote (ADR 0042). */
+export function panelDefaults(home: string): { pickMode: PickMode; skips: { plan: boolean; push: boolean }; phase: { plan: boolean; review: boolean } } {
 	const settings = readSettings(home);
 	const run = resolveRunOptions(settings, {}, false, defaultGateProven(home));
-	return { pickMode: settings.pickMode ?? "best", skips: { plan: !!run.skipPlanApproval, push: !!run.skipPushApproval } };
+	return { pickMode: settings.pickMode ?? "best", skips: { plan: !!run.skipPlanApproval, push: !!run.skipPushApproval }, phase: { plan: !!run.skipPlan, review: !!run.skipReview } };
 }
 
 /** The same proof for a new job on `engine`, whatever the default is: what New job and Settings show when you pick that engine (fix round 1). */
