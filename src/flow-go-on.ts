@@ -14,7 +14,7 @@
  */
 
 import { fromHuman } from "./flow-asks.ts";
-import { logAnswer } from "./flow-auto.ts";
+import { logAnswer, workerStuck } from "./flow-auto.ts";
 import { unattendedPushStop } from "./flow-stops.ts";
 import { readSettings } from "./settings.ts";
 import { asks, type StopId } from "./stops.ts";
@@ -77,6 +77,7 @@ async function goOnTo(d: GoOnDeps, job: Job): Promise<"working" | "reviewing" | 
 /** After the dispatcher stopped: while the job waits at a stop whose row is off, crew goes on from it and runs the loop again. */
 export async function goOnWhileOff(job: Job, d: GoOnDeps): Promise<Job> {
 	for (let by = goesOnBy(d.home, job); by && !d.stopAsked(job); by = goesOnBy(d.home, job)) {
+		if (job.status === "needs_human" && workerStuck(job, (await d.actions.head(job.repo)).sha)) return job; // only a person's answer changes this (ADR 0043)
 		const count = job.goneOn?.count ?? 0;
 		if (job.goneOn?.status === job.status && job.goneOn.steps === job.steps.length) return d.fail(job, `crew went on from this stop by itself (${by} in the list of stops) and it came back with no new step: ${job.note ?? job.status}`);
 		if (count >= MAX_GO_ONS) return d.fail(job, `crew went on by itself ${count} times in this job (the limit); the last stop: ${job.note ?? job.status}`);
