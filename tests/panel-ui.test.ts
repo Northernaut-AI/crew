@@ -917,11 +917,11 @@ describe("panel board cards", () => {
 		assert.match(code, /<span class="chip attention">Assigned to /);
 		assert.match(allCss(), /repeat\(4, minmax\(0, 1fr\)\)/);
 	});
-	test("Start job has two labelled switches for this job only, off when the sheet opens, and sends only the ones turned on (#123)", () => {
+	test("Start job has two labelled switches for this job only, from Settings for an issue you wrote and off for another's, and sends only the ones turned on (#123, ADR 0042)", () => {
 		const code = ui("board.js");
 		for (const k of ["plan", "push"]) {
 			assert.match(code, new RegExp(`<label for="si-skip-${k}">Skip ${k} approval</label>`));
-			assert.match(code, new RegExp(`<input type="checkbox" role="switch" id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note">`), "off by default: no checked attribute");
+			assert.match(code, new RegExp(`<input type="checkbox" role="switch" id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note"\\$\\{on\\.${k} \\? " checked" : ""\\}>`), "checked only from Settings, and only for your own issue");
 		}
 		assert.match(code, /\$\("#si-skip-plan"\)\?\.checked && \{ skipPlanApproval: true \}/);
 		assert.match(code, /\$\("#si-skip-push"\)\?\.checked && \{ skipPushApproval: true \}/);
@@ -930,7 +930,7 @@ describe("panel board cards", () => {
 		const sheetCode = /function startIssueSheet\(i\) \{[^]*?\n\}/.exec(code)![0];
 		assert.match(sheetCode, /<button class="btn" data-close autofocus>Cancel<\/button>/, "the sheet does not open with the focus on a switch");
 		assert.doesNotMatch(sheetCode, /id="si-skip-(plan|push)"[^>]*autofocus/);
-		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
+		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title"\$\{on\.plan \|\| on\.push \? "" : " hidden"\}>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
 		assert.match(code, /\$\("#si-text"\)\.hidden = !\(\$\("#si-skip-plan"\)\.checked \|\| \$\("#si-skip-push"\)\.checked\)/, "shown only with a switch on, by the hidden attribute");
 		assert.doesNotMatch(allCss(), /si-text/, "no :has() rule decides it");
 		for (const k of ["plan", "push"]) assert.match(sheetCode, new RegExp(`id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note"`));
@@ -939,7 +939,7 @@ describe("panel board cards", () => {
 
 	test("Settings says next to its skip switches that Board jobs still ask; the handbook says where the one-job switch is (#123)", () => {
 		const settings = ui("settings.js");
-		assert.match(settings, /<p class="note" id="s-skip-board">\$\{scope \? `\$\{FOR_ALL_FOLDERS\} ` : ""\}For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both\. In list mode too, these two decide the plan and the push\.<\/p>/);
+		assert.match(settings, /<p class="note" id="s-skip-board">\$\{scope \? `\$\{FOR_ALL_FOLDERS\} ` : ""\}These are the New job defaults\. A Board job's Start job sheet starts its switches from them for an issue you wrote; Auto-pick and the Fix jobs still ask for both\. In list mode too, these two decide the plan and the push\.<\/p>/);
 		assert.match(settings, /switchRow\("s-skip-plan", [^\n]*also: " s-skip-board", disabled: !!scope \|\| !!settings\.headless \}\)/);
 		assert.match(settings, /switchRow\("s-skip-push", [^\n]*also: " s-skip-board", disabled: !!scope \|\| !!settings\.headless \}\)/);
 		assert.match(settings, /aria-describedby="\$\{id\}-off \$\{id\}-on\$\{also\}"/);
@@ -1370,7 +1370,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v57/);
+		assert.match(sw, /crew-panel-v58/);
 		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
 		assert.match(sw, /"\/claude-skills-edit\.js"/);
 	});

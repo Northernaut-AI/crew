@@ -77,7 +77,7 @@ export async function settingsScreen() {
 			${switchRow("s-skip-plan", "Skip plan approval", "Crew stops for you after the plan, before any work.", "Work starts once the plan is written. No person reads it first.", skips.plan, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope || !!settings.headless })}
 			${switchRow("s-skip-push", "Skip push approval", "Crew stops for you after the review, before the push.", "Crew pushes and opens a PR on APPROVE. It merges only with Merge my PRs.", skips.push, { warn: true, initial: true, also: " s-skip-board", disabled: !!scope || !!settings.headless })}
 		</div>
-		<p class="note" id="s-skip-board">${scope ? `${FOR_ALL_FOLDERS} ` : ""}For New job only: Board jobs, Auto-pick and the Fix jobs still ask for both. In list mode too, these two decide the plan and the push.</p>
+		<p class="note" id="s-skip-board">${scope ? `${FOR_ALL_FOLDERS} ` : ""}These are the New job defaults. A Board job's Start job sheet starts its switches from them for an issue you wrote; Auto-pick and the Fix jobs still ask for both. In list mode too, these two decide the plan and the push.</p>
 		${stopListNote()}`)}
 		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
 		<div class="row scope-row"><select id="s-scope" class="field grow"><option value="">All folders</option>${folders.map((f) => `<option value="${esc(f)}" ${f === scope ? "selected" : ""}>${esc(folderName(f))} (${esc(f)})</option>`).join("")}</select><button class="btn" type="button" data-pick-folder="settings">Choose folder</button></div>`)}
@@ -263,6 +263,7 @@ export async function saveSettingsForm() {
 	try {
 		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker"), ...pickModeChange($("#s-pick-mode").value, $("#s-pick-mode").dataset.initial, state.settingsScope) }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...jobCap.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
+		api("/api/config").then((c) => (state.config = c)).catch(() => {}); // the job sheets read the pick mode and the skips from it
 		state.settingsShown = null;
 		return true;
 	} catch (e) {

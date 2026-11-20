@@ -1916,6 +1916,7 @@ The panel's Skills and plugins section (#346, ADR 0038): the one write path for 
 | `piBranches` | The current branch and the `improve/*` branches. |
 | `parseModelList` | `pi --list-models` as `provider/model` names. |
 | `systemData` | `/api/system`: the checks, the sessions, the skills, the branches and the outcome metrics of the last 30 days (#177). |
+| `panelDefaults` | `/api/config`'s `pickMode` and `skips`: the Settings values the job sheets show (ADR 0042). |
 | `defaultGateProven` | `/api/settings` `gateProven`: the skips' default as `crew run` decides it, on the engine new jobs start on (CREW_ENGINE, else `settings.engine`) with the models they run on (`jobGateProven`). |
 | `engineGateProven`, `gateProofs` | The same proof for a new job on one engine, and `/api/settings` `gateProofs`: the proof on each engine, so the panel shows the skips for the engine you select (fix round 1). |
 | `defaultEngine`, `proofEngine` | The engine new jobs start on (CREW_ENGINE, else `settings.engine`); `proofEngine` is `/api/settings` `proofEngine`, Pi's for an engine no job could start on, so the panel names the right proof. |

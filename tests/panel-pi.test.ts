@@ -3,7 +3,7 @@ import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { Exec } from "../src/panel/health.ts";
-import { listPiSessions, listSkills, parseModelList, piBranches } from "../src/panel/pi.ts";
+import { listPiSessions, listSkills, panelDefaults, parseModelList, piBranches } from "../src/panel/pi.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const tmp = () => tempDir("panel-pi-");
@@ -58,4 +58,13 @@ describe("panel pi view", () => {
 test("parseModelList: provider/model per row, the header and anything else left out", () => {
 	assert.deepEqual(parseModelList("provider  model  context\nzai  glm-5.3  1M\n\nnotice\nradius  claude-opus-5-5  1M  128K\n"), ["zai/glm-5.3", "radius/claude-opus-5-5"]);
 	assert.deepEqual(parseModelList(""), []);
+});
+
+test("panelDefaults: the pick mode and the skips Settings give a new job, for the job sheets (ADR 0042)", () => {
+	const home = tempDir("crew-defaults-");
+	assert.deepEqual(panelDefaults(home), { pickMode: "best", skips: { plan: false, push: false } });
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ pickMode: "moderate", skipPlanApproval: true }));
+	assert.deepEqual(panelDefaults(home), { pickMode: "moderate", skips: { plan: true, push: false } });
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ headless: true }));
+	assert.deepEqual(panelDefaults(home).skips, { plan: true, push: true });
 });

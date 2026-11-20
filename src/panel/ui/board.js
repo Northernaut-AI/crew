@@ -116,6 +116,9 @@ function issueSheet(i) {
 
 function startIssueSheet(i) {
 	const others = othersThan(i.assignees, state.boardData?.viewer);
+	// An issue you wrote starts the switches from Settings (ADR 0042). An issue by someone else starts them off: its text is not yours.
+	const mine = !!i.author && i.author.toLowerCase() === (state.boardData?.viewer ?? "").toLowerCase();
+	const on = { plan: mine && !!state.config.skips?.plan, push: mine && !!state.config.skips?.push };
 	const active = state.boardActive ?? 0;
 	const alone = i.labels.includes("risk:tier2");
 	const warn = [
@@ -131,15 +134,15 @@ function startIssueSheet(i) {
 			<div class="setting"><div class="grow"><label for="si-skip-plan">Skip plan approval</label>
 				<p class="when-off" id="si-skip-plan-off">Crew stops for you after the plan, before any work.</p>
 				<p class="when-on warn" id="si-skip-plan-on">Work starts as soon as the plan is written. No person reads it first: the issue's text, shown below, is the whole task.</p></div>
-				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note si-text-note"></div>
+				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note si-text-note"${on.plan ? " checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="si-skip-push">Skip push approval</label>
 				<p class="when-off" id="si-skip-push-off">Crew stops for you after the review, before the push.</p>
 				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens a draft PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It never merges.</p></div>
-				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"></div>
+				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"${on.push ? " checked" : ""}></div>
 		</div>
-		<p class="muted" id="si-skip-note">Off by default. The switches in Settings never reach a Board job, and Auto-pick, Fix checks and Fix review always ask.</p>
-		<div class="setting"><label for="si-pick-mode" class="grow">Pick for</label>${pickModeSelect("si-pick-mode", "", { withDefault: true })}</div>
-		<section class="si-text" id="si-text" aria-labelledby="si-text-title" hidden><h3 id="si-text-title">The text crew works from</h3>
+		<p class="muted" id="si-skip-note">For an issue you wrote, the switches start as in Settings. For an issue by someone else they start off. Auto-pick, Fix checks and Fix review always ask.</p>
+		<div class="setting"><label for="si-pick-mode" class="grow">Pick for</label>${pickModeSelect("si-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode })}</div>
+		<section class="si-text" id="si-text" aria-labelledby="si-text-title"${on.plan || on.push ? "" : " hidden"}><h3 id="si-text-title">The text crew works from</h3>
 			<p class="muted" id="si-text-note">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
 			${i.body ? `<div class="doc md">${agentMarkdown(i.body)}</div>` : `<p class="muted">No text.</p>`}</section>
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
@@ -168,7 +171,7 @@ async function autoPickSheet() {
 		<p class="muted">${b.lock.locked ? (repo ? "A board pass is running in this folder." : "A board pass is running.") : "Board is free."} Starts the issues that are ready, up to the number below. Dry run shows what would start.</p>
 		${repo ? "" : `<p class="bad-text">Choose a folder first.</p>`}
 		<div class="row row-end"><div><label for="b-max">Jobs at once</label><select id="b-max" class="field">${[1, 2, 3, 4].map((n) => `<option ${n === (state.boardMax ?? 2) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-			<div><label for="b-pick-mode">Pick for</label>${pickModeSelect("b-pick-mode", "", { withDefault: true })}</div>
+			<div><label for="b-pick-mode">Pick for</label>${pickModeSelect("b-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode })}</div>
 		<button class="btn grow" data-board="dry" ${repo ? "" : "disabled"}>Dry run</button><button class="btn primary grow" data-board="start" ${repo ? "" : "disabled"}>Start</button></div>
 		${last ? `<h3>Last board output</h3><pre>${esc(lastLog)}</pre>` : ""}
 		<h3>Worktrees</h3>

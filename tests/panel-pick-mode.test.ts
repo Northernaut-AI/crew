@@ -26,6 +26,8 @@ describe("the panel's pick mode", () => {
 		assert.match(pickModeSelect("x", undefined), /<option value="best" selected>/);
 		const job = pickModeSelect("nj-pick-mode", undefined, { withDefault: true });
 		assert.match(job, /<select[^>]*><option value="" selected>Default \(Settings\)<\/option><option value="cost">/);
+		const named = pickModeSelect("nj-pick-mode", "", { withDefault: true, defaultMode: "moderate" });
+		assert.match(named, /<option value="" selected>Default \(Settings\): Moderate<\/option>/);
 	});
 
 	test("a Settings save sends the mode only when it changed, never in a folder scope", () => {

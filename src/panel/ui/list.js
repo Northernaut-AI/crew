@@ -19,7 +19,7 @@ function listSheet() {
 		<p class="warn">Crew merges code into the base branch that no person has read. It stops for a person on a <code>.env</code> file, a deleted file, a changed binary file or many removed lines, a Tier 2 path, CI, dependencies or git config, and on every job stop.</p>
 		<div id="list-picks">${pickRows()}</div>
 		<p id="list-order" class="meta">Order: none</p>
-		<div class="setting"><div class="grow"><label for="list-pick-mode">Pick for</label><p id="list-pick-help">For every job of this run.</p></div>${pickModeSelect("list-pick-mode", "", { withDefault: true, describedBy: "list-pick-help" })}</div>
+		<div class="setting"><div class="grow"><label for="list-pick-mode">Pick for</label><p id="list-pick-help">For every job of this run.</p></div>${pickModeSelect("list-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode, describedBy: "list-pick-help" })}</div>
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-list-start disabled>Start the list</button></div>`, true);
 }
 
