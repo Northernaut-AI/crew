@@ -111,3 +111,13 @@ The planner's line said "approved by their first review" and gave review rounds.
 - Not done: a count of plan returns (a person's reject of the plan, crew's plan form retry). It needs its own issue.
 - Risk: the picker has only the cost for the planner. In `moderate` mode it may lean to the cheapest planner. #410, #411 and the "weak evidence" note in the prompt cover this. Watch `modelWhy`.
 - Rollback: revert the commit. It changes no data or setting.
+
+## Update (2026-11-20, #413: a number for many files)
+The `moderate` rule said "lean stronger for a task that changes many files". "Many" has no number, so the picker could not use it, and before the plan exists it can only guess.
+
+- The rule (`src/pick-mode.ts`) now says "a plan that changes 6 files or more", and "Before the plan exists, judge the size from the task." The number 6 is a constant in the rule text, not a setting. It is still three lines. `cost` and `best` do not change.
+- A pick after the plan gets one sentence from crew, outside the data fence: "The plan changes N files (Tier 2: M)." ("1 file" for one). `planSize` (`src/tier2-lift.ts`) counts the distinct paths of the plan's numbered rows; a `(deleted)` path counts. A plan with no readable row gives no sentence.
+- The Tier 2 count ignores `tier2Lifted`. A later pick runs after a person's approve, which has freed the approved globs; without this the count would say `Tier 2: 0` for a plan that did touch Tier 2. `skipTier2` and `tier2Off` still apply.
+- `pickModels` takes the crew `home` to read the Tier 2 globs. A settings file that crew cannot read fails the picker step as before: `problem` says why and the job goes on.
+- Risk: 6 is a guess. Watch `modelWhy` in moderate jobs.
+- Rollback: revert the commit. It changes no data or setting.

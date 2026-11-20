@@ -9,7 +9,7 @@ import { gateTier2Globs, jobTier2Exclude, jobTier2Sources } from "../src/ci-chec
 import { prTitle } from "../src/flow-steps.ts";
 import { localPlanStop } from "../src/flow-stops.ts";
 import { fromOthersIssue } from "../src/store.ts";
-import { freedPaths, planPaths, tier2Split } from "../src/tier2-lift.ts";
+import { freedPaths, planPaths, planSize, tier2Split } from "../src/tier2-lift.ts";
 import type { Job } from "../src/types.ts";
 import { PLAN6 } from "./fake-crew.ts";
 import { makeJob } from "./fake-job.ts";
@@ -163,5 +163,17 @@ describe("your own issue, and crew's commit subject (ADR 0034)", () => {
 		const long = job({ task: "#320 Claude Code step fails when an Edit on a Tier 2 file fails Claude Code's own input check (String to replace not found)\n\nbody" });
 		assert.equal(prTitle(long), "crew: #320 Claude Code step fails when an Edit on a Tier 2 file...");
 		assert.equal(prTitle(job({ task: "Add a line\nmore" })), "crew: Add a line");
+	});
+});
+
+describe("the size of a plan (#413)", () => {
+	const rows = (files: string[]) => files.map((f, i) => `| ${i + 1} | s | ${f} | t | 1 | d |`).join("\n");
+	test("distinct paths across rows, a deleted path counts, Tier 2 paths are counted by glob", () => {
+		const plan = rows(["a.ts, b.ts", "a.ts", "old.ts (deleted)", "package.json"]);
+		assert.deepEqual(planSize(plan, ["package.json"]), { files: 4, tier2: 1 });
+	});
+	test("a plan with no readable row has no size", () => {
+		assert.equal(planSize("## Plan\nnothing here", []), undefined);
+		assert.equal(planSize("", ["package.json"]), undefined);
 	});
 });

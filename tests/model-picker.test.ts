@@ -98,6 +98,7 @@ describe("the model picker in a job", () => {
 		assert.equal(modelOf(c.engine.calls, "worker"), W2);
 		assert.match(job.steps.find((s) => s.role === "worker")?.modelWhy ?? "", /four steps across the engine/);
 		assert.deepEqual([job.picks?.after, job.picks?.lists], ["plan", choices]);
+		assert.ok(later.prompt.includes("The plan changes 2 files (Tier 2: 0)."), "crew's count, outside the plan's data fence");
 	});
 
 	test("a round that came back: the picker runs again before the worker's next round, with what came back, and can move the worker up", async () => {
@@ -249,9 +250,43 @@ describe("the picker reads each entry's past results in this folder (#374)", () 
 		const unreadable = (): Job[] => {
 			throw new Error("bad json");
 		};
-		assert.equal(await pickModels(job, cfg, "planner", runStep, () => {}, unreadable), true);
+		assert.equal(await pickModels(job, cfg, "planner", runStep, () => {}, unreadable, tempDir("crew-413-home-")), true);
 		assert.match(prompts[0], /past results unknown: crew could not read its job files \(bad json\)/);
 		assert.ok(prompts[0].includes(`- ${W1} (cost unknown)`), "every entry says cost unknown");
 		assert.deepEqual(job.picks?.models, { worker: W1, reviewer: R1 });
+	});
+
+	describe("the size of the plan (#413)", () => {
+		const rows = (files: string[]) => ["| # | Step | Files | Test | Tier | Done when |", "|---|---|---|---|---|---|", ...files.map((f, i) => `| ${i + 1} | s | ${f} | t | 1 | d |`)].join("\n");
+		const picked = (prompts: string[]) => async (prompt: string): Promise<Step> => {
+			prompts.push(prompt);
+			return { ...step("picker", DEFAULTS.models.picker, good), status: "done" };
+		};
+		const laterPrompt = async (files: string[], lifted?: string[]) => {
+			const job = pastJob("now", "/repo", [step("planner", DEFAULTS.models.planner, rows(files))]);
+			job.status = "planning";
+			job.picks = { asked: ["worker", "reviewer"], models: {}, why: {}, lists: choices, round: 1 };
+			if (lifted) job.tier2Lifted = lifted;
+			const prompts: string[] = [];
+			await pickModels(job, cfg, "worker", picked(prompts), () => {}, () => [], tempDir("crew-413-home-"));
+			return prompts[0];
+		};
+
+		test("a later pick after the plan gets the count, and a lifted Tier 2 path still counts", async () => {
+			const seven = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "package.json"];
+			assert.ok((await laterPrompt(seven, ["package.json"])).includes("The plan changes 7 files (Tier 2: 1)."));
+		});
+
+		test("one file reads singular", async () => {
+			assert.ok((await laterPrompt(["a.ts"])).includes("The plan changes 1 file (Tier 2: 0)."));
+		});
+
+		test("the first pick, with no plan, has no such sentence", async () => {
+			const job = pastJob("now", "/repo", []);
+			job.status = "planning";
+			const prompts: string[] = [];
+			await pickModels(job, cfg, "planner", picked(prompts), () => {}, () => [], tempDir("crew-413-home-"));
+			assert.doesNotMatch(prompts[0], /The plan changes/);
+		});
 	});
 });
