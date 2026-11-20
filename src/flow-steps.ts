@@ -171,7 +171,10 @@ export function ciProposal(job: Job, tier2: string[]): string {
  * And a board job a person started for one issue they picked, with the Start job switches on (`handPickedSkips`, #123): that start sets them, never the settings.
  */
 const maySkip = (job: Job) => (!job.pushTo && (!fromOthersIssue(job) || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
-export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
+/** ADR 0045: no planner step, and so no plan to approve. Never a CI job. */
+export const skipsPlanStep = (job: Job) => !job.ci && maySkip(job) && !!job.skipPlan;
+export const skipsReviewStep = (job: Job) => !job.ci && maySkip(job) && !!job.skipReview;
+export const skipsPlan = (job: Job) => skipsPlanStep(job) || (maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove));
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
 /** `owner/name#n` when the issue's repo is known (`host/owner/name`), so the PR closes it also from another repo (a fork clone, #114). */

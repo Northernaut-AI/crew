@@ -246,6 +246,18 @@ describe("what a new job starts with", () => {
 		assert.deepEqual(updateSettings({}, { runTests: true }), { runTests: true }, "the panel sets it too (ADR 0036)");
 	});
 
+	test("skipPlan and skipReview: the setting is the default, the job's own flag beats it, and nothing else turns them on", () => {
+		assert.deepEqual(checkSettings({ skipPlan: true, skipReview: false }), { skipPlan: true, skipReview: false });
+		assert.throws(() => checkSettings({ skipPlan: "yes" }), /skipPlan must be true or false/);
+		assert.throws(() => checkSettings({ skipReview: 1 }), /skipReview must be true or false/);
+		assert.deepEqual(updateSettings({}, { skipPlan: true, skipReview: true }), { skipPlan: true, skipReview: true }, "the panel sets both");
+		assert.deepEqual(resolveRunOptions({ skipPlan: true }, {}), { skipPlan: true });
+		assert.deepEqual(resolveRunOptions({ skipReview: true }, {}), { skipReview: true });
+		assert.deepEqual(resolveRunOptions({ skipPlan: true, skipReview: true }, { skipPlan: false, skipReview: false }), {}, "the job's own flag beats the setting");
+		assert.deepEqual(resolveRunOptions({}, { skipPlan: true, skipReview: true }), { skipPlan: true, skipReview: true });
+		assert.deepEqual(resolveRunOptions({ headless: true, autoApprove: true }, { autoApprove: true }, false, true), SKIPS, "neither headless, the old shorthand nor the proof of the gate skips a phase");
+	});
+
 	test("skipMergeApproval is no setting: neither the file nor the panel can carry it (#267, ADR 0028)", () => {
 		assert.throws(() => updateSettings({}, { skipMergeApproval: true } as never), /unknown field: skipMergeApproval/);
 		assert.throws(() => checkSettings({ skipMergeApproval: true } as never), /unknown setting: skipMergeApproval/, "a file with the key is refused whole, never read");

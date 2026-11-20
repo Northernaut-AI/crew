@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { isAbsolute, posix, win32 } from "node:path";
 import { SAFE_PATH } from "./config.ts";
 import type { CrewSettings } from "./settings.ts";
+import type { PhaseSkips } from "./phase-skips.ts";
 import { asks } from "./stops.ts";
 
 export const SETTINGS_ENGINES = ["pi", "claude"] as const;
@@ -73,7 +74,7 @@ export function checkClaudeSettings(v: unknown, platform: NodeJS.Platform = proc
 	return { ...(pluginDirs !== undefined ? { pluginDirs } : {}), ...(skillDirs !== undefined ? { skillDirs } : {}), ...(skills !== undefined ? { skills } : {}) };
 }
 
-export interface RunFlags {
+export interface RunFlags extends PhaseSkips {
 	skipPlanApproval?: boolean;
 	skipPushApproval?: boolean;
 	/** Shorthand for both skips. */
@@ -95,7 +96,7 @@ export interface RunFlags {
  * run; #188, ADR 0024: the stop list still calls a person). Unknown is off. `plain`: this run has no permission gate, and a job with
  * neither a gate nor an approval has nothing left to stop it, so both stay off.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false, proven = false): { skipPlanApproval?: true; skipPushApproval?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true; engine?: SettingsEngine } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false, proven = false): { skipPlanApproval?: true; skipPushApproval?: true; skipPlan?: true; skipReview?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true; engine?: SettingsEngine } {
 	checkEngine(flags.engine);
 	if (plain && (flags.engine ?? (process.env.CREW_ENGINE || settings.engine)) === "claude") throw new Error("the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain (CREW_PI_NO_EXTENSIONS=1): use the crew profile, or another engine");
 	const strict = plain && asks(settings, "noGate"); // no gate: these refusals and the "both off" stay only while the noGate row asks (ADR 0036)
@@ -109,6 +110,8 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 	return {
 		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
 		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
+		...((flags.skipPlan ?? settings.skipPlan) ? { skipPlan: true } : {}), // a phase is skipped only by choice: not by headless, the old shorthand or the proof of the gate (ADR 0045)
+		...((flags.skipReview ?? settings.skipReview) ? { skipReview: true } : {}),
 		...(noIssues ? { noIssues: true } : {}),
 		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
 		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.

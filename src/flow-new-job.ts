@@ -30,7 +30,7 @@ export const APPROVALS_IGNORED = "approvals \"list\" is ignored for this job: it
 export const PICK_MODE_IGNORED = "--pick-mode is ignored for this job: the model picker has nothing to pick (it is off, it has no lists in Settings, Models, or --model names every listed role)";
 
 /** `crew run` and the board's options for a new job; see `Crew.start`. */
-export type StartOptions = { issue?: number; issueRepo?: string; /** ADR 0034: the logged-in user wrote the issue. */ issueByOwner?: boolean; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipMergeApproval?: boolean; approvals?: Approvals; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: CostCap; engine?: EngineKind; /** #381: beats settings.json. */ pickMode?: PickMode; ci?: { issue?: string; handoff?: string; costCap?: CostCap; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
+export type StartOptions = { issue?: number; issueRepo?: string; /** ADR 0034: the logged-in user wrote the issue. */ issueByOwner?: boolean; assignedByCrew?: boolean; worktree?: boolean; fixBranch?: string; fixSha?: string; fixPr?: number; mergeBase?: string; /** New job (#114): the duplicate check first. Not saved. */ triage?: boolean; fileEnhancements?: boolean; reviewComments?: ReviewComment[]; reviewNote?: string; tier2?: "proposal"; base?: string; noIssues?: boolean; runTests?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipPlan?: boolean; skipReview?: boolean; skipMergeApproval?: boolean; approvals?: Approvals; skipsByProof?: ("plan" | "push")[]; autoApprove?: boolean; listRun?: string; handPickedSkips?: boolean; models?: RoleModels; costCap?: CostCap; engine?: EngineKind; /** #381: beats settings.json. */ pickMode?: PickMode; ci?: { issue?: string; handoff?: string; costCap?: CostCap; confirmPr?: boolean; runHooks?: boolean; fileIssues?: boolean } };
 
 /**
  * A new job's file, before any setup. The test command, the allowed list, the budget and the Tier 2 globs (the repo's risk map and
@@ -74,6 +74,7 @@ export function newJob(task: string, repo: string, cfg: CrewConfig, opts: StartO
 		...(list ? { askOnly: list } : {}),
 		...((opts.skipPlanApproval ?? opts.autoApprove) && !opts.ci ? { skipPlanApproval: true } : {}),
 		...((opts.skipPushApproval ?? opts.autoApprove) && !opts.ci ? { skipPushApproval: true } : {}),
+		...(opts.skipPlan && !opts.ci ? { skipPlan: true } : {}), ...(opts.skipReview && !opts.ci ? { skipReview: true } : {}), // ADR 0045
 		// The person's own local job only (ADR 0028): auto merge refuses the rest with a reason, and nothing here reads it from a repo or the settings.
 		...(opts.skipMergeApproval && !opts.ci && ownJob && !opts.listRun ? { skipMergeApproval: true as const } : {}),
 		...(opts.skipsByProof?.length && !opts.ci ? { skipsByProof: opts.skipsByProof } : {}),
