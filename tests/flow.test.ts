@@ -1927,3 +1927,30 @@ test("a worker on any engine, Claude Code's (no Jev) included, is told crew comm
 		assert.doesNotMatch(w.prompt, /Commit your changes there/);
 	}
 });
+
+describe("skipPlan (ADR 0045)", () => {
+	test("no planner step runs: the worker is given the task, and no plan waits for a person", async () => {
+		const m = make({ worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("Fix the typo in README", "/repo", { skipPlan: true });
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["worker", "reviewer"]);
+		assert.equal(job.status, "awaiting_push_approval", "the push approval is its own switch");
+		const worker = m.engine.calls[0].prompt;
+		assert.match(worker, /Task \(no plan was written\): Fix the typo in README/);
+		assert.doesNotMatch(worker, /Approved plan:/);
+		assert.match(m.engine.calls[1].prompt, /Task \(no plan was written\): Fix the typo in README/, "the reviewer sees the task too");
+	});
+
+	test("the PR says the plan was skipped, with no empty Plan section", async () => {
+		const { prBody } = await import("../src/flow-steps.ts");
+		const job = await make({ worker: ["did it"], reviewer: ["Verdict: APPROVE"] }).crew.start("t", "/repo", { skipPlan: true });
+		const body = prBody(job);
+		assert.match(body, /Plan skipped: no planner step ran/);
+		assert.doesNotMatch(body, /<summary>Plan<\/summary>/);
+	});
+
+	test("without the flag the plan runs as before", async () => {
+		const m = make({ planner: [PLAN6] });
+		assert.equal((await m.crew.start("t", "/repo", {})).status, "awaiting_plan_approval");
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner"]);
+	});
+});
