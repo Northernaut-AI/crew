@@ -1207,6 +1207,7 @@ The money keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `cleanGlobs`, `globProblem`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH`, `MAX_SETTINGS_TIER2_GLOBS` | The Tier 2 glob checks, in `src/tier2-lists.ts` for the file limit and re-exported here. |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
 | `PhaseSkips` | `skipPlan` and `skipReview` (ADR 0045), in `src/phase-skips.ts`: the settings, `RunFlags` and the job share them. |
+| `phaseSkipNotes` | The lines a start prints for the phases it skips, and a warning when review and push approval are both skipped (the owner's choice, ADR 0045). |
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 | `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
