@@ -42,3 +42,7 @@ crew runs inside northernaut-pi's permission gate. A change on one side can need
 - **Fixture.** `tests/fixtures/gate-rules.ts` is a verbatim copy of northernaut-pi `extensions/lib/gate-rules.ts` at that pin, apart from its header. Refresh it when the pin moves and the file changed.
 - **Env contract.** crew passes the gate `CREW_ROLE`, `CREW_ALLOWED_COMMANDS`, `CREW_GRANTED_COMMANDS`, `CREW_TIER2_GLOBS` and `CREW_TIER2_EXCLUDE` (`stepEnv` in `src/engine.ts`). They come only from the job, never from your shell.
 - **Plan table.** The planner writes `| # | Step | Files | Test | Tier | Done when |`. crew reads it by position: cell 0 (`#`), cell 2 (Files) and cell 4 (Tier). Keep that order; add columns only at the end.
+
+## Issue areas
+
+Each GitHub issue gets one or more `area:` labels from this list: `area: engine` (`src/engines/`, `src/engine.ts`), `area: flow` (`src/flow*.ts`), `area: picker` (the model picker, ADR 0037), `area: panel` (`src/panel/`), `area: gate` (the permission gate, Jev), `area: sandbox`, `area: cli`, `area: board`, `area: ci`, `area: settings`, `area: improve` (`src/improve/`), `area: docs`.
