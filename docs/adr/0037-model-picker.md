@@ -91,3 +91,14 @@ The `cost` and `moderate` modes ask the picker for the cheapest entry, but the p
 - Rollback: revert the commit. It changes no data or setting. A prompt without `entries` is the old prompt.
 
 Options considered: a numeric cost weight in code: it makes crew choose, and the picker is the one that sees the task. The mean in place of the median: one costly outlier moves the mean of a few steps too far. A price list kept in crew: it goes out of date with each model.
+
+## Update (2026-11-20, #411: no past jobs is no evidence)
+In 7 moderate jobs the planner got the default `opus:high` 6 times and the worker got the default `sonnet:high` 5 times. An entry with no history never looked "very likely" to the picker. So it never got a first job, and it never got history.
+
+- The `cost` and `moderate` rules (`src/pick-mode.ts`) now end with one sentence: "No past jobs is no evidence: it is not a reason to skip an entry. Judge it from the task." Each rule is still three lines.
+- The `best` rule and the shared past-results header in `src/prompts.ts` do not change.
+- Not done: preferring a cheaper entry with no history for a small task (the "later" item of the issue).
+- Risk: a weak entry can get a first job and cost an extra round. The sentence may also not move a cheap picker model enough. Watch `modelWhy` and `crew bench --picker`. This was not verified.
+- Rollback: revert the commit. It changes no data or setting.
+
+Options considered: a rule in code that forces a first job for an entry with no history. It was refused: crew would choose, and the picker is the one that sees the task.
