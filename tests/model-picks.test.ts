@@ -181,6 +181,29 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		]);
 	});
 
+	test("a planner line does not count the worker's first review (#412)", () => {
+		const P1 = "anthropic/p1:high";
+		const j1 = past([step("planner", 1, P1, 0.6), step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: APPROVE")]);
+		assert.deepEqual(pastResults([j1], now, { planner: [P1, "a/p2"] }), [`- planner ${P1}: 1 job, $0.60 per job`, "- planner a/p2: no past jobs"]);
+		const j2 = past([step("planner", 1, P1, 0.6), step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: REQUEST CHANGES\n- [must] x")]);
+		const two = pastResults([j1, j2], now, { planner: [P1] })[0] ?? "";
+		assert.equal(two, `- planner ${P1}: 2 jobs, $0.60 per job`);
+		assert.doesNotMatch(two, /approved|review rounds/);
+	});
+
+	test("worker and reviewer lines do not change when the planner is in the lists (#412)", () => {
+		const P1 = "anthropic/p1:high";
+		const j1 = past([step("planner", 1, P1, 0.3), step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: APPROVE")]);
+		const j2 = past([step("planner", 1, P1, 0.3), step("worker", 1, W1, 0.3), step("reviewer", 1, R1, 0.1, "Verdict: REQUEST CHANGES\n- [must] x"), step("worker", 2, W2, 0.5), step("reviewer", 2, R1, 0.1, "Verdict: APPROVE")]);
+		assert.deepEqual(pastResults([j1, j2], now, { planner: [P1], worker: [W1, W2], reviewer: [R1, "zai/r2"] }), [
+			`- planner ${P1}: 2 jobs, $0.30 per job`,
+			`- worker ${W1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.25 per job`,
+			`- worker ${W2}: 1 job, 1 approved by their first review, 1 review rounds, $0.50 per job`,
+			`- reviewer ${R1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.15 per job`,
+			"- reviewer zai/r2: no past jobs",
+		]);
+	});
+
 	test("only done jobs of this folder count", () => {
 		const jobs = [past([step("worker", 1, W2)], { status: "needs_human" }), past([step("worker", 1, W2)], { status: "failed" }), past([step("worker", 1, W2)], { repo: "/other" })];
 		assert.equal(line(pastResults(jobs, now, lists), W2), `- worker ${W2}: no past jobs`);
