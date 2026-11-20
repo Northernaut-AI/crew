@@ -373,7 +373,7 @@ The model picker's pick mode (#381, ADR 0037). Pure, no imports but the type.
 | `PICK_MODES`, `PICK_MODE_LABELS` | The three modes, the cheapest first (`cost`, `moderate`, `best`), and their names in the panel (`Cost effective`, `Moderate`, `The best`). |
 | `checkPickMode` | A value as a mode, or the error "`<where>` must be one of cost, moderate, best". `where` is the settings key or the flag. |
 | `pickModeArg` | The mode after `--pick-mode` on a command line; undefined with no flag. A missing or wrong value throws. |
-| `pickRule` | The picker prompt's three-line rule for a mode. No mode is `best`: the rule of ADR 0037's update of 2026-11-16, word for word. `cost`: the cheapest entry that can do the task. `moderate`: the cheapest entry that will very likely do it right the first time, stronger for Tier 2 files, many files or a round that came back. |
+| `pickRule` | The picker prompt's three-line rule for a mode. No mode is `best`: the rule of ADR 0037's update of 2026-11-16, word for word. `cost`: the cheapest entry that can do the task. `moderate`: the cheapest entry that will very likely do it right the first time, stronger for Tier 2 files, many files or a round that came back. `cost` and `moderate` also say that no past jobs is no evidence and not a reason to skip an entry (#411). |
 | `pickModeWhy` | The picker step's `modelWhy`: `mode: <label> (ADR 0037)`. |
 
 ## src/model-picks.ts

@@ -28,6 +28,16 @@ describe("the pick mode", () => {
 		assert.doesNotMatch(pickRule("moderate"), /Cost is never a reason/);
 	});
 
+	test("cost and moderate say that no past jobs is not a reason to skip an entry (#411)", () => {
+		const NO_PAST = /No past jobs is no evidence: it is not a reason to skip an entry\. Judge it from the task\./;
+		for (const mode of ["cost", "moderate"] as const) {
+			assert.match(pickRule(mode), NO_PAST);
+			assert.equal(pickRule(mode).split("\n").length, 3);
+		}
+		assert.doesNotMatch(pickRule("best"), /past jobs/);
+		assert.doesNotMatch(pickRule(undefined), /past jobs/);
+	});
+
 	test("the picker step's why names the mode", () => {
 		assert.equal(pickModeWhy("cost"), "mode: cost effective (ADR 0037)");
 		assert.equal(pickModeWhy(undefined), "mode: the best (ADR 0037)");

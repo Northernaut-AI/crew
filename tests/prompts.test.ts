@@ -211,6 +211,13 @@ describe("the model picker's prompt (ADR 0037)", () => {
 		assert.doesNotMatch(pickerPrompt(job, lists), /cost rank/);
 	});
 
+	test("the cost and moderate prompts say that no past jobs is no evidence, and best does not (#411)", () => {
+		const NO_PAST = /No past jobs is no evidence: it is not a reason to skip an entry\. Judge it from the task\./;
+		const lists = { worker: ["a/b", "a/c"] };
+		for (const pickMode of ["cost", "moderate"] as const) assert.match(pickerPrompt({ ...job, pickMode }, lists), NO_PAST);
+		assert.doesNotMatch(pickerPrompt(job, lists), NO_PAST);
+	});
+
 	test("a later pick keeps the job's mode (#381)", () => {
 		const back = pickerPrompt({ ...job, round: 2, pickMode: "moderate" }, { worker: ["a/b", "a/c"] }, false, { plan: "p", sentBack: { feedback: "f", triedWorkers: ["a/b (round 1)"] } });
 		assert.match(back, /the owner set this job to moderate/);
