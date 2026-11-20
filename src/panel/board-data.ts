@@ -10,6 +10,8 @@ export interface BoardCardIssue {
 	url: string;
 	labels: string[];
 	assignees: string[];
+	/** Who wrote it: the Start job sheet starts its skip switches from Settings only for your own issue (ADR 0042). */
+	author?: string;
 	/** Issues that block this one and are still open. */
 	blockers: number[];
 	/** When GitHub last changed it: a list run started from this page refuses an issue changed since (#96). */
@@ -50,7 +52,7 @@ export interface BoardData {
 
 /** One query, so the page does not make a call per issue. */
 const ISSUES_QUERY = `query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { totalCount nodes {
-	number title body url updatedAt labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
+	number title body url updatedAt author { login } labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
 } } } }`;
 
 interface IssueNode {
@@ -59,6 +61,8 @@ interface IssueNode {
 	body?: string;
 	url: string;
 	updatedAt: string;
+	/** Null for a deleted account. */
+	author?: { login: string } | null;
 	labels: { nodes: { name: string }[] };
 	assignees: { nodes: { login: string }[] };
 	blockedBy: { nodes: { number: number; state: string }[] };
@@ -86,7 +90,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		slug: r.slug,
 		url: `https://${r.host}/${r.owner}/${r.name}`,
 		issues: issues.data.repository.issues.nodes.map((i) => ({
-			number: i.number, title: i.title, body: i.body ?? "", url: i.url, updatedAt: i.updatedAt, labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
+			number: i.number, title: i.title, body: i.body ?? "", url: i.url, updatedAt: i.updatedAt, ...(i.author?.login ? { author: i.author.login } : {}), labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
 			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number),
 		})),
 		prs: prs.map((p) => ({
