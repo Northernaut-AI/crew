@@ -29,6 +29,9 @@ export type Role = "planner" | "reproducer" | "worker" | "reviewer" | "coach" | 
 /** How the model picker weighs cost (#381, ADR 0037): the cheapest entry that is enough, a middle way, or the best entry. */
 export type PickMode = "cost" | "moderate" | "best";
 
+/** The move a later pick names for the worker after a round that came back (#414): the same entry, one level up, one model up, or the same entry because the environment is the cause. */
+export type PickMove = "same" | "level" | "model" | "env";
+
 export type JobStatus =
 	| "planning"
 	| "awaiting_plan_approval"
@@ -280,6 +283,8 @@ export interface Job {
 		lists?: Partial<Record<Role, string[]>>;
 		after?: "plan" | "review";
 		round?: number;
+		/** The worker move the last pick named after a round that came back, once crew checked it (#414). A wrong one is in `problem`. */
+		move?: PickMove;
 	};
 	/**
 	 * How the model picker weighs cost (#381, ADR 0037): set at the start from `--pick-mode`, else `settings.json`, else `best`, and only
