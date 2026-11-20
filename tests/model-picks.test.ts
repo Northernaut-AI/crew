@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 import { ALLOWED_TOOLS, applyPicks, DEFAULTS, jobConfig } from "../src/config.ts";
 import { configModels } from "../src/gate-proof.ts";
 import { checkSettings } from "../src/settings.ts";
-import { laterPick, parsePicks, pastResults, pickedWhy, routableChoices } from "../src/model-picks.ts";
+import { costLines, costRanks, laterPick, parsePicks, pastResults, pickedWhy, readPickFacts, routableChoices } from "../src/model-picks.ts";
 import { stepModel } from "../src/review-model.ts";
 import { prBody } from "../src/flow-steps.ts";
 import { judgeModel } from "../src/flow-judge.ts";
@@ -215,5 +215,117 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		assert.match(line(pastResults([j], now, lists), W1) ?? "", /: 1 job, 1 approved by their first review/);
 		const unreviewed = past([step("worker", 1, W1)]);
 		assert.match(line(pastResults([unreviewed], now, lists), W1) ?? "", /: 1 job, 0 approved by their first review, 0 review rounds/, "no review: not approved");
+	});
+});
+
+describe("costRanks: each entry's relative cost (#410)", () => {
+	let n = 0;
+	const step = (role: Role, model: string, cost: number, status: Step["status"] = "done"): Step => ({ role, round: 1, sessionId: "s", model, status, startedAt: "", cost, output: "" });
+	const job = (steps: Step[], o: Partial<Job> = {}): Job => {
+		n++;
+		return { id: `c${n}`, task: "t", repo: "/repo", branch: "b", status: "done", round: 1, steps, costTotal: 0, costCap: 1, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "", ...o };
+	};
+	const W = ["a/cheap:high", "a/mid:high", "a/dear:high"];
+
+	test("orders the entries by the median step cost of the role, over folders", () => {
+		const jobs = [
+			job([step("worker", W[0], 0.1)]),
+			job([step("worker", W[1], 0.5)], { repo: "/other" }),
+			job([step("worker", W[2], 0.9)]),
+			job([step("worker", W[2], 0.3), step("worker", W[2], 0.5), step("worker", W[2], 2)]),
+			job([step("worker", W[2], 0.7)]),
+		];
+		const r = costRanks(jobs, { worker: W }).worker;
+		assert.deepEqual(r?.get(W[0]), { rank: 1, of: 3, median: 0.1 });
+		assert.deepEqual(r?.get(W[1]), { rank: 2, of: 3, median: 0.5 });
+		assert.equal(r?.get(W[2])?.median, 0.7, "five steps 0.9 0.3 0.5 2 0.7: the middle one is 0.7");
+		assert.equal(r?.get(W[2])?.rank, 3);
+	});
+
+	test("an even count of steps: the median is the mean of the two middle values", () => {
+		const r = costRanks([job([step("worker", W[0], 0.2), step("worker", W[0], 0.4), step("worker", W[0], 5), step("worker", W[0], 0.1)])], { worker: W }).worker;
+		assert.ok(Math.abs((r?.get(W[0])?.median ?? 0) - 0.3) < 1e-9);
+	});
+
+	test("an entry with no steps ranks just above the same model at a lower level", () => {
+		const list = ["a/m:low", "a/m:high", "a/n:high"];
+		const r = costRanks([job([step("worker", "a/m:low", 0.3), step("worker", "a/n:high", 2)])], { worker: list }).worker;
+		assert.deepEqual(r?.get("a/m:low"), { rank: 1, of: 3, median: 0.3 });
+		assert.deepEqual(r?.get("a/m:high"), { rank: 2, of: 3, above: "a/m:low" });
+		assert.equal(r?.get("a/n:high")?.rank, 3);
+	});
+
+	test("with only a higher level known, an entry with no steps ranks just below it", () => {
+		const r = costRanks([job([step("worker", "a/m:high", 1)])], { worker: ["a/m:low", "a/m:high"] }).worker;
+		assert.deepEqual(r?.get("a/m:low"), { rank: 1, of: 2, below: "a/m:high" });
+		assert.equal(r?.get("a/m:high")?.rank, 2);
+	});
+
+	test("an entry with no steps and no same model with data has no rank", () => {
+		const r = costRanks([job([step("worker", "a/m:low", 0.3)])], { worker: ["a/m:low", "z/other:high", "a/m"] }).worker;
+		assert.equal(r?.has("z/other:high"), true);
+		assert.equal(r?.get("z/other:high"), undefined);
+		assert.equal(r?.get("a/m"), undefined, "no level on the entry: no rank");
+		assert.equal(r?.get("a/m:low")?.of, 1);
+	});
+
+	test("only done steps of the role count, in every folder and every job status", () => {
+		const jobs = [job([step("worker", W[0], 9, "failed")]), job([step("worker", W[0], 0.2)], { status: "failed", repo: "/other" }), job([step("reviewer", W[0], 7)])];
+		assert.equal(costRanks(jobs, { worker: W }).worker?.get(W[0])?.median, 0.2);
+	});
+
+	test("equal medians share a rank", () => {
+		const r = costRanks([job([step("worker", W[0], 0.5), step("worker", W[1], 0.5), step("worker", W[2], 1)])], { worker: W }).worker;
+		assert.equal(r?.get(W[0])?.rank, 1);
+		assert.equal(r?.get(W[1])?.rank, 1);
+		assert.equal(r?.get(W[2])?.rank, 3);
+	});
+});
+
+describe("costLines and readPickFacts (#410)", () => {
+	const now = { id: "now", repo: "/repo", createdAt: "2026-11-18T12:00:00.000Z" };
+	const S = "anthropic/claude-sonnet-5-5:high";
+	const done = (model: string, cost: number): Step => ({ role: "worker", round: 1, sessionId: "s", model, status: "done", startedAt: "", cost, output: "" });
+	const job = (id: string, steps: Step[]): Job => ({ id, task: "t", repo: "/repo", branch: "b", status: "done", round: 1, steps, costTotal: 0, costCap: 1, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "" });
+	const list = ["x/low:high", S, "x/top:high", "z/none:high"];
+	const jobs = [job("a", [done("x/low:high", 0.1), done(S, 0.61), done("x/top:high", 3)])];
+
+	test("a line per entry: cheapest first, the entries with no rank last", () => {
+		assert.deepEqual(costLines(costRanks(jobs, { worker: list })).worker, [
+			"- x/low:high (cost rank 1 of 3, median $0.10 per step)",
+			`- ${S} (cost rank 2 of 3, median $0.61 per step)`,
+			"- x/top:high (cost rank 3 of 3, median $3.00 per step)",
+			"- z/none:high (cost unknown)",
+		]);
+	});
+
+	test("an entry with no steps says which entry of the same model it is placed against", () => {
+		const l = costLines(costRanks([job("b", [done("a/m:low", 0.3), done("a/n:high", 2)])], { worker: ["a/m:low", "a/m:high", "a/n:high"] })).worker;
+		assert.equal(l?.[1], "- a/m:high (cost rank 2 of 3, no steps yet: it costs more than a/m:low, the same model at a lower level)");
+		const h = costLines(costRanks([job("c", [done("a/m:high", 1)])], { worker: ["a/m:low", "a/m:high"] })).worker;
+		assert.equal(h?.[0], "- a/m:low (cost rank 1 of 2, no steps yet: it costs less than a/m:high, the same model at a higher level)");
+	});
+
+	test("readPickFacts gives the past lines and the entry lines, and reads the job files once", () => {
+		let reads = 0;
+		const f = readPickFacts(() => (reads++, jobs), now, { worker: list, reviewer: ["r/a:low", "r/b:low"] });
+		assert.equal(reads, 1);
+		assert.equal(f.past.length, 6);
+		assert.equal(f.entries.worker?.length, 4);
+		assert.deepEqual(f.entries.reviewer, ["- r/a:low (cost unknown)", "- r/b:low (cost unknown)"]);
+	});
+
+	test("job files crew cannot read: the past line says so, every entry is cost unknown, nothing throws", () => {
+		const f = readPickFacts(() => {
+			throw new Error("EACCES");
+		}, now, { worker: list });
+		assert.equal(f.past.length, 1);
+		assert.match(f.past[0], /^past results unknown: .*EACCES/);
+		assert.deepEqual(f.entries.worker, list.map((m) => `- ${m} (cost unknown)`));
+	});
+
+	test("the job's own steps never count (a bench replay must not see its own result)", () => {
+		const f = readPickFacts(() => [job("now", [done(S, 5)])], now, { worker: list });
+		assert.ok(f.entries.worker?.every((l) => l.endsWith("(cost unknown)")));
 	});
 });

@@ -222,6 +222,21 @@ describe("the picker reads each entry's past results in this folder (#374)", () 
 		}
 	});
 
+	test("each pick's prompt shows each entry's cost rank, over folders, and cost unknown for an entry used nowhere (#410)", async () => {
+		const c = flow([good]);
+		c.store.save(pastJob("old-here", "/repo", [{ ...step("worker", W1), cost: 0.1 }]));
+		c.store.save(pastJob("old-there", "/other", [{ ...step("worker", W2), cost: 0.9 }]));
+		const planned = await c.crew.start("Fix a typo", "/repo", {});
+		await c.crew.approve(planned.id);
+		const picks = c.engine.calls.filter((r) => r.role === "picker");
+		assert.equal(picks.length, 2);
+		for (const p of picks) {
+			assert.ok(p.prompt.includes(`- ${W1} (cost rank 1 of 2, median $0.10 per step)`), p.prompt);
+			assert.ok(p.prompt.includes(`- ${W2} (cost rank 2 of 2, median $0.90 per step)`), "a step of another folder counts for the rank");
+			assert.ok(p.prompt.includes("- openai/gpt-6-sol (cost unknown)"), "the reviewer entry no job used");
+		}
+	});
+
 	test("job files crew cannot read never stop the pick", async () => {
 		const job = pastJob("now", "/repo", []);
 		job.status = "planning";
@@ -236,6 +251,7 @@ describe("the picker reads each entry's past results in this folder (#374)", () 
 		};
 		assert.equal(await pickModels(job, cfg, "planner", runStep, () => {}, unreadable), true);
 		assert.match(prompts[0], /past results unknown: crew could not read its job files \(bad json\)/);
+		assert.ok(prompts[0].includes(`- ${W1} (cost unknown)`), "every entry says cost unknown");
 		assert.deepEqual(job.picks?.models, { worker: W1, reviewer: R1 });
 	});
 });
