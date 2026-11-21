@@ -4,7 +4,8 @@ import { type CrewConfig, DEFAULTS } from "../src/config.ts";
 import { newJob } from "../src/flow-new-job.ts";
 import { pickModels } from "../src/flow-pick.ts";
 import { pickRule } from "../src/pick-mode.ts";
-import type { Job, Step } from "../src/types.ts";
+import type { Job, Step, StepRequest } from "../src/types.ts";
+import { PLAN6, type Reply, tinyCrew } from "./fake-crew.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 /** ADR 0046: the picker's first answer also decides the plan and review skips; crew applies it under its own rules. */
@@ -94,5 +95,52 @@ describe("the picker decides the phase skips", () => {
 		await run(j, DEFAULTS, answer({ phases: both }), prompts);
 		assert.equal(await run(j, DEFAULTS, answer({ phases: both }), prompts), false);
 		assert.equal(prompts.length, 1);
+	});
+});
+
+describe("the first pick runs before the plan can be skipped", () => {
+	const flow = (picker: Reply[]) => tinyCrew({ picker, planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+	const roles = (calls: StepRequest[]) => calls.map((r) => r.role);
+	const phases = (plan: boolean, review: boolean) => answer({ phases: { plan: { skip: plan, why: "p" }, review: { skip: review, why: "r" } } });
+
+	test("a plan skip: no planner step, and no plan to approve", async () => {
+		const c = flow([phases(true, false)]);
+		const job = await c.crew.start("Fix a typo in README", "/repo", { pickSkips: true });
+		assert.deepEqual(roles(c.engine.calls), ["picker", "worker", "reviewer"]);
+		assert.equal(job.skipPlan, true);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+	});
+
+	test("a review skip with the plan kept: the planner runs, the go-on has no reviewer and no second pick", async () => {
+		const c = flow([phases(false, true)]);
+		const planned = await c.crew.start("Fix a typo in README", "/repo", { pickSkips: true });
+		assert.equal(planned.status, "awaiting_plan_approval", planned.note ?? "");
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner"]);
+		const job = await c.crew.approve(planned.id);
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner", "worker"], "the saved pick is read: one picker step in all");
+		assert.equal(job.skipReview, true);
+		assert.equal(job.verdict, undefined, "a skipped review writes no verdict (ADR 0045)");
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "");
+	});
+
+	test("both kept: today's steps", async () => {
+		const c = flow([phases(false, false)]);
+		const job = await c.crew.approve((await c.crew.start("Refactor the engine", "/repo", { pickSkips: true })).id);
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner", "worker", "reviewer"]);
+		assert.deepEqual([job.skipPlan, job.skipReview], [undefined, undefined]);
+	});
+
+	test("a picker that throws skips nothing: the planner runs", async () => {
+		const c = flow([() => { throw new Error("model overloaded"); }]);
+		const job = await c.crew.start("Fix a typo", "/repo", { pickSkips: true });
+		assert.deepEqual(roles(c.engine.calls), ["picker", "planner"]);
+		assert.equal(job.status, "awaiting_plan_approval", job.note ?? "");
+		assert.match(job.picks?.problem ?? "", /model overloaded/);
+	});
+
+	test("the switch off: no picker step and the planner as before", async () => {
+		const c = flow([phases(true, true)]);
+		await c.crew.start("Fix a typo", "/repo", {});
+		assert.deepEqual(roles(c.engine.calls), ["planner"]);
 	});
 });
