@@ -96,12 +96,13 @@ export function storeCapReached(store: Store, job?: Job, now = new Date()): stri
 }
 
 /**
- * What a job's next step may still spend (#172, Claude Code's --max-budget-usd): its own cap less its spend, or crew's spending cap less
+ * What a job's next step may still spend (#172, Claude Code's --max-budget-usd): its own cap less its spend (at most MAX_COST_CAP_USD, ADR 0045), or crew's spending cap less
  * the spend in the cap's window and, with `reserved` (the default), what other jobs' running Claude Code steps reserved (#200), whichever
  * is less. The jobs and the reservations are read only when a cap is set. Below 0 when one is passed.
  */
 export function remainingUsd(job: Job, store: Store, now = new Date(), reserved = true): number {
-	const own = capLeftUsd(job.costCap, job.costTotal); // Infinity for an unlimited cap: then only the spending cap below bounds it (ADR 0041)
+	// A number cap is never above the ceiling; an unlimited one (ADR 0041) must not reserve all the spending cap has left (#403) or be Infinity (#400).
+	const own = Math.min(capLeftUsd(job.costCap, job.costTotal), MAX_COST_CAP_USD);
 	const settings = readSettings(dirname(store.dir));
 	if (settings.spendCapUsd === undefined) return own;
 	const { spentUsd } = spendReport(settings, readableJobs(store.dir).map((j) => (j.id === job.id ? job : j)), now);

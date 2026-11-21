@@ -13,7 +13,7 @@ import { tempDir } from "./helpers/temp.ts";
 import { ciMain } from "../src/ci.ts";
 import { deleteJob, refusedInStep } from "../src/cli.ts";
 import { sendCostCap, withJobLock } from "../src/job-lock.ts";
-import { MAX_SPEND_CAP_USD } from "../src/config.ts";
+import { MAX_COST_CAP_USD, MAX_SPEND_CAP_USD } from "../src/config.ts";
 import { checkSettings, updateSettings } from "../src/settings.ts";
 import type { Job, Step, StepRequest, StepResult } from "../src/types.ts";
 import { canChangeCap, capCopy, MAX_SPEND_CAP_USD as UI_MAX, spendNow, spendUpdate } from "../src/panel/ui/budget.js";
@@ -290,10 +290,28 @@ describe("an unlimited job cap, bounded by crew's spending cap (#396, ADR 0041)"
 		const job = unlimitedJob("j202611190000unl1");
 		m.store.save(job);
 		assert.equal(budgetStop(job, m.store), undefined);
-		assert.equal(remainingUsd(job, m.store), 100, "the spending cap left, never Infinity");
+		assert.equal(remainingUsd(job, m.store), MAX_COST_CAP_USD, "one step's ceiling, under the $100 left: never Infinity (#403)");
 		const spent = unlimitedJob("j202611190000unl2", { steps: [step(150, now)] });
 		m.store.save(spent);
 		assert.match(budgetStop(spent, m.store) ?? "", /spending cap for all jobs is reached/);
+	});
+
+	test("an unlimited job's Claude Code step reserves one step's ceiling, not all that is left, so a second job's step still runs (#403)", async () => {
+		const m = tinyCrew({}, { settings: { spendCapUsd: 200, spendWindow: "total" } });
+		const [a, b] = [unlimitedJob("j202611210000unl6"), unlimitedJob("j202611210000unl7")];
+		m.store.save(a);
+		m.store.save(b);
+		const planner = (id: string): Step => ({ role: "planner", round: 1, sessionId: `${id}-planner-r1`, model: "m", status: "running", startedAt: now, cost: 0 });
+		const first = await reserveBudget(a, planner(a.id), m.store, { waitMs: 0 });
+		const second = await reserveBudget(b, planner(b.id), m.store, { waitMs: 0 });
+		assert.deepEqual([first.usd, second.usd], [MAX_COST_CAP_USD, MAX_COST_CAP_USD]);
+		await first.release();
+		await second.release();
+	});
+
+	test("with no spending cap, what a step may spend is still finite: claudeArgs never sees Infinity (#400)", () => {
+		const m = tinyCrew({});
+		assert.equal(remainingUsd(unlimitedJob("j202611210000unl8"), m.store), MAX_COST_CAP_USD);
 	});
 
 	test("with no spending cap: a running job stops with a note that names spendCapUsd, and every place that sets the cap refuses it", async () => {
