@@ -4,6 +4,7 @@ import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssu
 import { agentMarkdown, taskParts } from "/markdown.js";
 import { $, api, changedSwitch, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
 import { seenFor } from "/list.js";
+import "/board-labels.js";
 import { filterBar, isFiltering, issueMatches, jobMatches, prMatches } from "/board-filter.js";
 import { pickModeSelect } from "/pick-mode.js";
 import { listIssueChip, listJobChip, listStatusButton } from "/list-runs.js";
@@ -204,11 +205,12 @@ async function boardScreen() {
 		return `<div class="board"><div class="empty"><p>Choose a folder to see its issues and pull requests.</p><button class="btn primary" data-pick-folder="board">Choose folder</button></div></div>`;
 	}
 	const f = state.boardFilter;
+	const todo = cols?.todo.filter((i) => issueMatches(i, f)) ?? [], mine = cols?.mine.filter((i) => issueMatches(i, f)) ?? [];
 	const none = (what) => (isFiltering(f) ? "Nothing matches the filters." : `No ${what}.`);
 	const main = gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
-		: `${filterBar(gh.issues, f)}<div class="kanban" data-scroll="kanban" data-results>
-			${boardColumn("todo", "To do", cols.todo.filter((i) => issueMatches(i, f)).map((i) => issueCard(i, gh.viewer, b.lists)), none("open issues to start"), issuesCutNote(gh.issuesNotShown))}
-			${boardColumn("mine", "Assigned to me", cols.mine.filter((i) => issueMatches(i, f)).map((i) => issueCard(i, gh.viewer, b.lists)), none("open issues are assigned to you"), issuesCutNote(gh.issuesNotShown))}
+		: `${filterBar(gh.issues, f, todo.length + mine.length, cols.todo.length + cols.mine.length)}<div class="kanban" data-scroll="kanban" data-results>
+			${boardColumn("todo", "To do", todo.map((i) => issueCard(i, gh.viewer, b.lists)), none("open issues to start"), issuesCutNote(gh.issuesNotShown))}
+			${boardColumn("mine", "Assigned to me", mine.map((i) => issueCard(i, gh.viewer, b.lists)), none("open issues are assigned to you"), issuesCutNote(gh.issuesNotShown))}
 			${boardColumn("progress", "In progress", cols.progress.filter((j) => jobMatches(j, taskParts(j.task).title, gh.issues.find((i) => i.number === jobIssue(j)), f)).map(boardJobCard), none("job is running here"))}
 			${boardColumn("prs", "Pull requests", cols.prs.filter((p) => prMatches(p, f)).map((p) => prCard(p, gh.viewer)), none("open pull requests"))}</div>`;
 	const onGithub = state.boardData !== null;
