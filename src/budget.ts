@@ -96,7 +96,7 @@ export function storeCapReached(store: Store, job?: Job, now = new Date()): stri
 }
 
 /**
- * What a job's next step may still spend (#172, Claude Code's --max-budget-usd): its own cap less its spend (at most MAX_COST_CAP_USD, ADR 0045), or crew's spending cap less
+ * What a job's next step may still spend (#172, Claude Code's --max-budget-usd): its own cap less its spend (at most MAX_COST_CAP_USD, ADR 0046), or crew's spending cap less
  * the spend in the cap's window and, with `reserved` (the default), what other jobs' running Claude Code steps reserved (#200), whichever
  * is less. The jobs and the reservations are read only when a cap is set. Below 0 when one is passed.
  */

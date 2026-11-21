@@ -1,4 +1,4 @@
-# 0045. A step budget is at most the job cap limit
+# 0046. A step budget is at most the job cap limit
 
 Date: 2026-11-21
 Status: Accepted
