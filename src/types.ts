@@ -4,6 +4,7 @@ import type { StartSetup } from "./flow-new-job.ts";
 import type { ReviewComment } from "./fix-review.ts";
 import type { Answer, AutoMergeState, Checkpoint, JudgeCall } from "./layers-types.ts";
 import type { JobEvent } from "./job-events.ts";
+import type { PickedPhases } from "./pick-phases.ts";
 import type { StopId } from "./stops.ts";
 
 /** CI data, in src/ci-types.ts for the file limit. */
@@ -289,6 +290,8 @@ export interface Job {
 		round?: number;
 		/** The worker move the last pick named after a round that came back, once crew checked it (#414). A wrong one is in `problem`. */
 		move?: PickMove;
+		/** ADR 0046: what the first pick decided for the plan and the review, with why, when `pickSkips` asked it. A dropped skip is in `problem`. */
+		phases?: PickedPhases;
 	};
 	/**
 	 * How the model picker weighs cost (#381, ADR 0037): set at the start from `--pick-mode`, else `settings.json`, else `best`, and only
