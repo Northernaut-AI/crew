@@ -190,6 +190,18 @@ describe("panel runner: process", () => {
 		assert.throws(() => buildCommand({ action: "run", profile: "crew", task: "t", repo, pickMode: "cheap" as never }), /pickMode must be one of cost, moderate, best/);
 	});
 
+	test("pickSkips: checked, only for run, board and list, never for a CI job or crew-plain (ADR 0046)", () => {
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "t", repo, pickSkips: true }).args.slice(-1), ["--pick-skips"]);
+		assert.deepEqual(buildCommand({ action: "run", profile: "crew", task: "t", repo, pickSkips: false }).args.slice(-1), ["--no-pick-skips"]);
+		assert.ok(!buildCommand({ action: "run", profile: "crew", task: "t", repo }).args.join(" ").includes("pick-skips"));
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo, pickSkips: true }).args.slice(-1), ["--pick-skips"]);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", task: "t", repo, ci: true, pickSkips: true }), /pickSkips is for local jobs/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew-plain", task: "t", repo, pickSkips: true }), /needs the permission gate/);
+		assert.throws(() => buildCommand({ action: "run", profile: "crew", task: "t", repo, pickSkips: "yes" as never }), /pickSkips must be true or false/);
+		assert.throws(() => buildCommand({ action: "approve", profile: "crew", jobId: ID, pickSkips: true }), /pickSkips is only allowed for run, board and list/);
+		assert.throws(() => buildCommand({ action: "resume", profile: "crew", jobId: ID, pickSkips: true }), /pickSkips is only allowed for run, board and list/);
+	});
+
 	test("a resume with pickMode on a waiting job only hands the mode over (#381)", async () => {
 		const { home, runner } = setup();
 		writeFileSync(join(home, "jobs", `${ID}.json`), JSON.stringify({ id: ID, task: "t", repo, branch: "b", status: "awaiting_plan_approval", round: 1, steps: [], costTotal: 0, costCap: 5, pickMode: "best", createdAt: "", updatedAt: "" }));

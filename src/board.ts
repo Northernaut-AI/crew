@@ -218,7 +218,7 @@ export async function withClaim<T>(home: string, work: () => Promise<T>): Promis
  * `risk:tier2` issues; one a person starts asks as usual. The two skips are for `startIssue` alone: the person who starts one
  * issue they picked turns them on for that job (#123). Auto-pick refuses them.
  */
-export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip"; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipPlan?: boolean; skipReview?: boolean; /** With a skip: GitHub's `updatedAt` of the issue when the person read it. */ seen?: string; /** #381: each job's pick mode. */ pickMode?: PickMode };
+export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip"; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipPlan?: boolean; skipReview?: boolean; /** With a skip: GitHub's `updatedAt` of the issue when the person read it. */ seen?: string; /** #381: each job's pick mode. */ pickMode?: PickMode; /** ADR 0046: the picker decides each job's plan and review skips. */ pickSkips?: boolean };
 
 const anySkip = (o: BoardJobOptions) => !!(o.skipPlanApproval || o.skipPushApproval || o.skipPlan || o.skipReview); // the phase skips too (ADR 0045)
 
@@ -256,7 +256,7 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 		// You wrote the issue: the job is yours, as a New job is (ADR 0034). A failed login read counts as someone else's.
 		const issueByOwner = !!issue.author && issue.author === (await github.login(repo).catch(() => ""));
 		// With a skip, no person reads the plan: the task is the text the person read, with no link to the live issue (#96, #123).
-		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions)), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), ...(jobOptions.pickMode ? { pickMode: jobOptions.pickMode } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...(issueByOwner ? { issueByOwner } : {}), ...skips }) };
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions)), repo, { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), ...(jobOptions.pickMode ? { pickMode: jobOptions.pickMode } : {}), ...(jobOptions.pickSkips ? { pickSkips: true } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...(issueByOwner ? { issueByOwner } : {}), ...skips }) };
 	});
 }
 

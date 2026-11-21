@@ -45,6 +45,8 @@ export interface ListRun {
 	note?: string;
 	/** The pick mode of every job of the run (#381), from `--issues --pick-mode`: a resume of the run keeps it. Absent: each job's from Settings. */
 	pickMode?: PickMode;
+	/** ADR 0046: the picker decides the plan and review skips of every job of the run, from `--issues --pick-skips`: a resume of the run keeps it. */
+	pickSkips?: boolean;
 	/** The current issue; equal to `issues.length` when every issue is resolved. */
 	index: number;
 	issues: ListEntry[];

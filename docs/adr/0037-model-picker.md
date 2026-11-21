@@ -136,3 +136,5 @@ After a round that came back, the prompt always said "Pick a stronger worker ent
 - Rollback: revert the commit. `picks.move` is optional and an older crew ignores it. The prompt change needs no data migration.
 
 Options considered: crew decides the move in code from the facts. It was refused: the picker sees the task, and crew cannot tell a reasoning gap from a capability gap. A repeat count stored on the job: it needs a new field and a migration, and the picker already gets both feedback texts.
+## Update (2026-11-21, ADR 0046: the plan and review skips)
+With `pickSkips` on, the first pick also decides whether the job skips the planner step and the reviewer step (ADR 0045). See ADR 0046. The picker then runs even when no model list has two entries.

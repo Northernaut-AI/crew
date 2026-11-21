@@ -1,6 +1,7 @@
 // The Board's list runs (#96, ADR 0012): pick issues in your order and start them as one run; the status button opens each run, its current issue and what is left; resume, skip or cancel it.
 import { esc } from "/render.js";
-import { $, closeSheet, perform, sheet, state } from "/core.js";
+import { $, changedSwitch, closeSheet, perform, sheet, state } from "/core.js";
+import { pickSkipsRow } from "/phase.js";
 import { listRunsSheet } from "/list-runs.js";
 import { pickModeSelect } from "/pick-mode.js";
 
@@ -20,6 +21,7 @@ function listSheet() {
 		<div id="list-picks">${pickRows()}</div>
 		<p id="list-order" class="meta">Order: none</p>
 		<div class="setting"><div class="grow"><label for="list-pick-mode">Pick for</label><p id="list-pick-help">For every job of this run.</p></div>${pickModeSelect("list-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode, describedBy: "list-pick-help" })}</div>
+		${pickSkipsRow("list", !!state.config.pickSkips, { note: " In a list run the push approval is skipped, so only the planner can be skipped. It applies to an issue you wrote only." })}
 		<div class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" data-list-start disabled>Start the list</button></div>`, true);
 }
 
@@ -55,9 +57,10 @@ document.addEventListener("click", async (ev) => {
 	if ("listStatus" in d) return sheet(listRunsSheet(state.boardLists, state.boardJobs), true);
 	if ("listStart" in d) {
 		const issues = [...(state.listPick ?? [])];
+		const pickSkips = changedSwitch("list-pick-skips", "pickSkips"); // ADR 0046
 		const pickMode = $("#list-pick-mode")?.value; // #381, read before the sheet closes
 		closeSheet();
-		if (await perform({ action: "list", profile: "crew", repo: state.boardData?.repo, issues, seen: seenFor(issues), ...(pickMode && { pickMode }) })) window.dispatchEvent(new Event("crew:render"));
+		if (await perform({ action: "list", profile: "crew", repo: state.boardData?.repo, issues, seen: seenFor(issues), ...(pickMode && { pickMode }), ...pickSkips })) window.dispatchEvent(new Event("crew:render"));
 		return;
 	}
 	if (d.listDo) {

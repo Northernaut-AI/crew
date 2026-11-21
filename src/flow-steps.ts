@@ -170,7 +170,7 @@ export function ciProposal(job: Job, tier2: string[]): string {
  * jobs saved while #88 and #89 let them skip. Only a list run's own job does, while its run is running (#96, ADR 0012): the run sets its skips, never the settings.
  * And a board job a person started for one issue they picked, with the Start job switches on (`handPickedSkips`, #123): that start sets them, never the settings.
  */
-const maySkip = (job: Job) => (!job.pushTo && (!fromOthersIssue(job) || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
+export const maySkip = (job: Job) => (!job.pushTo && (!fromOthersIssue(job) || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
 /** ADR 0045: no planner step, and so no plan to approve. Never a CI job. */
 export const skipsPlanStep = (job: Job) => !job.ci && maySkip(job) && !!job.skipPlan;
 export const skipsReviewStep = (job: Job) => !job.ci && maySkip(job) && !!job.skipReview;

@@ -4,6 +4,9 @@ import { lastOutput, testsFail } from "./flow-steps.ts";
 import { withoutFindings } from "./issues.ts";
 import { type costRanks, laterPick, parsePicks, readPickFacts, routableChoices } from "./model-picks.ts";
 import { envLines, ladderLines } from "./pick-back.ts";
+import { applyPhases, phasesToAsk } from "./pick-phases.ts";
+import { ranWork } from "./sandbox.ts";
+import { readSettings } from "./settings.ts";
 import { MUST_ITEM, type PickFacts, pickerPrompt, reviewVerdict } from "./prompts.ts";
 import { planSize } from "./tier2-lift.ts";
 import type { Job, Role, Step } from "./types.ts";
@@ -88,29 +91,32 @@ function factsFor(job: Job, after: "plan" | "review", home: string, ranks?: Retu
  */
 export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep: (prompt: string, pick?: Step["pick"]) => Promise<Step>, save: () => void, pastJobs: () => Job[], home: string): Promise<boolean> {
 	const first = routableChoices(cfg, job);
+	const ask = !job.picks && !ranWork(job) ? phasesToAsk(job) : []; // ADR 0046: the plan and review skips, at the first pick only
 	const later = Object.keys(first).length || role !== "worker" ? undefined : laterPick(job, cameBack(job));
 	const choices = later?.choices ?? first;
 	const asked = Object.keys(choices) as Role[];
-	if (!asked.length) return false;
+	if (!asked.length && !ask.length) return false;
 	const { ranks, ...facts } = readPickFacts(pastJobs, job, choices);
 	const tried = later?.after === "review" ? job.steps.findLast((s) => s.role === "worker" && s.status === "done")?.model : undefined; // #414: the entry a named move is checked against
 	let answer: Omit<Picks, "asked">;
 	try {
-		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after, home, ranks) : {}), ...facts }), later?.after);
-		answer = step.status === "done" ? parsePicks(step.output ?? "", choices, tried) : { models: {}, why: {}, problem: `the picker step ended ${step.status}` };
+		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after, home, ranks) : {}), ...facts, ...(ask.length ? { phases: ask } : {}) }), later?.after);
+		answer = step.status === "done" ? parsePicks(step.output ?? "", choices, tried, ask) : { models: {}, why: {}, problem: `the picker step ended ${step.status}` };
 	} catch (e) {
 		answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };
 		const cut = job.steps.findLast((s) => s.role === "picker" && s.status === "running");
 		if (cut) cut.status = "failed"; // the job goes on without it: never left as a running step (the panel lists those as live)
 	}
 	const was = job.picks;
+	const problem = [answer.problem, applyPhases(job, answer.phases, !!readSettings(home).headless)].filter(Boolean).join("; "); // crew's own rules for a phase skip (ADR 0046): a dropped one is told here
 	job.picks = {
 		asked: [...new Set([...(was?.asked ?? []), ...asked])],
 		models: { ...was?.models, ...answer.models }, // a role this pick missed keeps the model it had
 		why: { ...was?.why, ...answer.why },
-		...(answer.problem ? { problem: answer.problem } : {}),
+		...(problem ? { problem } : {}),
 		...(answer.move ? { move: answer.move } : {}),
-		lists: was?.lists ?? choices,
+		...(answer.phases ? { phases: answer.phases } : {}),
+		...(was?.lists || asked.length ? { lists: was?.lists ?? choices } : {}), // a pick of the phases alone saves no lists: "Change pick mode" is for model picks
 		...(later ? { after: later.after } : {}),
 		round: job.round,
 	};

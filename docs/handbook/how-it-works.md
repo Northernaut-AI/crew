@@ -426,6 +426,7 @@ Each job is one file: `~/.crew/jobs/<job>.json`. The panel and `crew log` read i
 | `skipPushApproval` | `--skip-push-approval`, or the global setting at the start (on by default with the gate): no person approves an approving review. |
 | `skipPlan` | `--skip-plan`, or the global setting at the start (ADR 0045): no planner step runs; the worker gets the task text. Never for a CI job. |
 | `skipReview` | `--skip-review`, or the global setting at the start (ADR 0045): no reviewer step runs. After crew's tests the job goes on to the push with no verdict (`verdict` stays unset, so auto merge refuses the job). |
+| `pickSkips` | `--pick-skips`, or the global setting at the start (ADR 0046), never for a CI or `crew-plain` job. The first pick, which runs before the flow reads `skipsPlanStep`, also decides `skipPlan` and `skipReview` (`src/pick-phases.ts`). The answer is in `picks.phases`; a review skip crew dropped (the push approval is skipped too) is in `picks.problem`. |
 | `personApproved` | A person approved something in this job: crew never merges its PR on its own (#116). |
 | `autoMerge` | Auto merge and the revert net (#116, #189): `phase` (`checks`, `watch`, `end`), `since`, `polls`, `next` (no look before it), `noCi`, `reruns`, `pr`, `base`, `merged` (`sha`, `parent`, the checks `green` on the parent), `revert` (`url` or `error`, the `failing` checks) and `result`, which `crew status` and the job page show. |
 | `autoApprove` | Only on a job saved before the two skips: it skipped both. |

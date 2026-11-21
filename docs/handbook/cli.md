@@ -56,7 +56,7 @@ crew run "<task>" [--repo <path>] [--base <branch>] [--engine <pi|claude>] [--ap
                [--no-issues | --file-issues] [--run-tests | --no-run-tests]
                [--auto-approve | --no-auto-approve]
                [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-merge-approval]
-               [--skip-plan | --no-skip-plan] [--skip-review | --no-skip-review]
+               [--skip-plan | --no-skip-plan] [--skip-review | --no-skip-review] [--pick-skips | --no-pick-skips]
                [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--model <role>=<model>]
                [--pick-mode <cost|moderate|best>]
 ```
@@ -83,6 +83,8 @@ The job runs in your checkout when HEAD is on the base and has origin's latest c
 | `--no-skip-plan` | | Beats a global on, for this job: the planner runs. |
 | `--skip-review` | settings, else off | Run no reviewer step (ADR 0045): the job goes to the push with no verdict. Crew's own tests run first only with `runTests` on; with them off, nothing checks the code before the push. Refused with no permission gate. The push approval stays its own switch: without `--skip-push-approval` a person still approves the push. With it, nobody reads the code before the PR opens, and crew prints a warning. A job with no verdict never merges itself. |
 | `--no-skip-review` | | Beats a global on, for this job: the reviewer runs. |
+| `--pick-skips` | settings (`pickSkips`), else off | The model picker decides, at its first pick, whether this job skips the planner step and whether it skips the reviewer step (ADR 0046). It reads only the task. It only adds a skip: a phase that `--skip-plan`, `--skip-review` or the settings already skip is not asked. It never skips the reviewer when the push approval is skipped too. A job on someone else's issue, a fix job and a CI job skip nothing. It runs the picker even with no `modelChoices`. Refused with no permission gate, and with `--no-skip-plan` or `--no-skip-review`: they pin a phase. |
+| `--no-pick-skips` | | Beats a global on, for this job. |
 | `--skip-merge-approval` | off | Crew merges this job's PR through [Auto merge](configuration.md#auto-merge)'s checks with no person approving, even after you approved a step (#267, ADR 0028). Your own jobs only. Refused with no permission gate and with `--ci`. See [Skip merge approval](configuration.md#skip-merge-approval). |
 | `--no-skip-merge-approval` | | The default: off. |
 | `--approvals <ask\|list>` | settings (`approvals`), else `ask` | `list` (#273, ADR 0029 in `docs/adr/0029-owner-rules.md`): a person is asked only for the `askOnly` entries of `settings.json`; the plan, push and merge approvals the list leaves out are skipped as their switches skip them; a command the gate cannot check and that matches no `askOnly` command pattern is refused, not asked. Refused with no permission gate. `ask` beats a global `list`, for this job. See [Rules](configuration.md#owner-rules). |
@@ -446,6 +448,7 @@ Does one pass over the open GitHub issues, starts one issue, or runs a list.
 | `--repo <path>` | current folder | The repository. |
 | `--issue <n>` | | Starts a job for this one issue, in its own worktree, and assigns the issue to you. It ignores the slots. It refuses a closed issue, an open blocker, and an issue that has a job. |
 | `--skip-plan`, `--skip-review` | off | With `--issue` only: run no planner step, or no reviewer step, for this one job (ADR 0045). They never come from the settings. |
+| `--pick-skips`, `--no-pick-skips` | settings (`pickSkips`) | For every job the command starts, with `--issue`, `--issues` and Auto-pick (ADR 0046). A job skips a phase only on an issue you wrote. `--list <run>` refuses them: the run keeps the choice it started with. |
 | `--skip-plan-approval`, `--skip-push-approval` | off | With `--issue` only: skip that approval for this one job (#123). They never come from the settings, and they need the permission gate: with no gate they are an error. A skipped push still stops for the files in [Run without approval](configuration.md#run-without-approval), and opens a draft PR. Auto-pick and a list run refuse them. With a skip, the task is the issue's text with no link to the issue. |
 | `--max <n>` | 2 | The most jobs at the same time, from 1 to 4. |
 | `--dry-run` | off | Shows what would start. It changes nothing and takes no lock. |
@@ -496,6 +499,7 @@ Full guide: [Control panel](panel.md).
 | `--skip-push-approval`, `--no-skip-push-approval` | `run` |
 | `--skip-merge-approval`, `--no-skip-merge-approval` | `run` |
 | `--skip-plan`, `--no-skip-plan`, `--skip-review`, `--no-skip-review` | `run` |
+| `--pick-skips`, `--no-pick-skips` | `run`, `board` (not `run --ci`, not `board --list`) |
 | `--approvals <ask\|list>` | `run` |
 | `--run-tests`, `--no-run-tests` | `run` |
 | `--model <role>=<model>` | `run`, `run --ci` |

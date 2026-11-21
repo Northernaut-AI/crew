@@ -59,7 +59,9 @@ export const pickModeFact = (job) => (job.pickMode ? `<dt>Pick for</dt><dd>${esc
 export function pickerOut(text, why) {
 	try {
 		const picks = JSON.parse(text.match(/```crew-picks\s*([\s\S]*?)```/)?.[1] ?? text);
-		const rows = Object.entries(picks).map(([role, p]) => `<li><strong>${esc(role)}</strong> <code>${esc(p?.model ?? "")}</code><br>${esc(p?.why ?? "")}</li>`);
+		const { phases, ...roles } = picks;
+		const rows = Object.entries(roles).map(([role, p]) => `<li><strong>${esc(role)}</strong> <code>${esc(p?.model ?? "")}</code><br>${esc(p?.why ?? "")}</li>`);
+		for (const [phase, p] of Object.entries(phases ?? {})) rows.push(`<li><strong>${phase === "plan" ? "Plan" : "Review"}</strong> ${p?.skip ? "skipped" : "kept"}<br>${esc(p?.why ?? "")}</li>`); // ADR 0046
 		return rows.length ? `${why ? `<p class="muted pick-why">${esc(why)}</p>` : ""}<ul class="pick-out">${rows.join("")}</ul>` : "";
 	} catch {
 		return "";

@@ -14,6 +14,18 @@ export function pickModeArgs(v: unknown, ci = false): string[] {
 	return ["--pick-mode", checkPickMode(v, "pickMode")];
 }
 
+/**
+ * `--pick-skips` or `--no-pick-skips` for a new local job, a board pass or a new list run (ADR 0046): the model picker decides the plan
+ * and review skips. Never a CI job, and never crew-plain: with no gate and no reviewer nothing would stop a Tier 2 change.
+ */
+export function pickSkipsArgs(v: unknown, ci = false, profile = ""): string[] {
+	if (v === undefined) return [];
+	if (typeof v !== "boolean") throw new Error("pickSkips must be true or false");
+	if (ci) throw new Error("pickSkips is for local jobs: the model picker never runs in a CI job");
+	if (v && profile === "crew-plain") throw new Error("pickSkips needs the permission gate: a job with neither a gate nor a reviewer has nothing to stop it");
+	return [v ? "--pick-skips" : "--no-pick-skips"];
+}
+
 /** `--approvals ask|list` for one local job (#273, ADR 0029): not for a CI job, and `list` not with crew-plain, which has no gate to refuse what is not listed. */
 export function approvalsArgs(v: unknown, ci: boolean, profile: string): string[] {
 	if (v === undefined) return [];

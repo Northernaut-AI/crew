@@ -2,6 +2,8 @@
 export interface PhaseSkips {
 	skipPlan?: boolean;
 	skipReview?: boolean;
+	/** ADR 0046: the model picker decides the two skips for each new job. Global only, never `.crew.json`; a job's `--pick-skips` beats it. */
+	pickSkips?: boolean;
 }
 
 /** What a start prints for the phases it skips. With the push approval skipped too, no person and no model reads the code before the PR opens: the owner chose to allow that, with this warning. */

@@ -27,6 +27,20 @@ describe("skipPlan and skipReview (ADR 0045): the job's flags", () => {
 		assert.deepEqual([skipsPlanStep(picked), skipsReviewStep(picked)], [true, true]);
 	});
 
+	test("pickSkips (ADR 0046): saved on a local job only, never for CI or crew-plain", () => {
+		assert.equal(newJob("t", repo, DEFAULTS, { pickSkips: true }, home).pickSkips, true);
+		assert.equal(newJob("t", repo, DEFAULTS, { pickSkips: true, ci: {} }, home).pickSkips, undefined);
+		assert.equal(newJob("t", repo, DEFAULTS, {}, home).pickSkips, undefined);
+		const was = process.env.CREW_PI_NO_EXTENSIONS;
+		process.env.CREW_PI_NO_EXTENSIONS = "1";
+		try {
+			assert.equal(newJob("t", repo, DEFAULTS, { pickSkips: true }, home).pickSkips, undefined, "crew-plain");
+		} finally {
+			if (was === undefined) delete process.env.CREW_PI_NO_EXTENSIONS;
+			else process.env.CREW_PI_NO_EXTENSIONS = was;
+		}
+	});
+
 	test("a skipped plan needs no approval", () => {
 		assert.equal(skipsPlan(newJob("t", repo, DEFAULTS, { skipPlan: true }, home)), true);
 		assert.equal(skipsPlan(newJob("t", repo, DEFAULTS, { skipReview: true }, home)), false, "a skipped review leaves the plan approval alone");

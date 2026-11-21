@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- The picker decides the plan and review skips (ADR 0046): with `pickSkips` on (a Settings default, `crew run --pick-skips`, `crew board --pick-skips`, and **Let the AI decide** in New job, Start job, Run a list and Settings), the model picker's first answer also says whether the job skips the planner and whether it skips the reviewer. It reads only the task and only adds a skip. It never skips the reviewer when the push approval is skipped or in headless mode, and a job on someone else's issue is asked about no phase. The picker runs even with no model list.
 - Skip the plan or the review (ADR 0045): `crew run --skip-plan` and `--skip-review` (and `crew board --issue`), the New job and Start job switches and two Settings defaults, `skipPlan` and `skipReview`. A job with no planner step gives the worker the task text; a job with no reviewer step goes to the push with no verdict (after crew's tests, when `runTests` is on), so it never merges itself. Skipping the review and the push approval together is allowed, with a red warning. A CI job never skips. Note: `--skip-plan` is no typo of `--skip-plan-approval` any more.
 ### Fixed
 - Auto merge (ADR 0044): a Board job (**Start job**, `crew board --issue`) that ends at done now goes on into auto merge, as `crew run` does. `crew approve` that ends a job also goes on when the `mergeAfterPerson` row is off (headless). Before, these PRs stayed open for a person, also with Skip push approval and headless on. The merge checks are unchanged.

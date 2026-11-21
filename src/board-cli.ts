@@ -10,6 +10,7 @@ import { type CrewSettings, readSettings, resolveRunOptions } from "./settings.t
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 import { pickModeArg } from "./pick-mode.ts";
+import { pickSkipsArg } from "./pick-phases.ts";
 import { phaseSkipNotes } from "./phase-skips.ts";
 
 /** `crew board --issue <n>`: the issue to start, if any. */
@@ -36,7 +37,8 @@ export function boardJobOptions(settings: CrewSettings, args: string[], plain: b
 	const seen = issue === undefined ? undefined : issueSeen(args, issue);
 	if (seen !== undefined && !skips.skipPlanApproval && !skips.skipPushApproval && !skips.skipPlan && !skips.skipReview) throw new Error("--seen with --issue goes with a skip: without one, a person reads the plan anyway");
 	const pickMode = pickModeArg(args); // #381: beats settings.json for each job
-	return { ...(pickMode ? { pickMode } : {}), ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(skips.skipPlan ? { skipPlan: true } : {}), ...(skips.skipReview ? { skipReview: true } : {}), ...(seen !== undefined ? { seen } : {}) };
+	const pickSkips = !plain && (pickSkipsArg(args) ?? settings.pickSkips); // ADR 0046: the picker decides the phase skips; flag over setting, never with no gate
+	return { ...(pickMode ? { pickMode } : {}), ...(pickSkips ? { pickSkips: true } : {}), ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(skips.skipPlan ? { skipPlan: true } : {}), ...(skips.skipReview ? { skipReview: true } : {}), ...(seen !== undefined ? { seen } : {}) };
 }
 
 /** `--issue <n> --seen <n>=<time>`: when the person read that one issue, or undefined with no `--seen`. */
@@ -58,7 +60,7 @@ export function listArgs(args: string[]): ({ issues: number[] } | { id: string; 
 	const [issues, id] = [at("--issues"), at("--list")];
 	const seen = seenArg(at("--seen"));
 	if (Object.keys(seen).length && !issues && !id && !args.includes("--issue")) throw new Error("--seen goes with --issue, --issues or --list");
-	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo", "--pick-mode"] : [])].find((f) => args.includes(f)); // a run keeps its pick mode (#381)
+	const other = ["--issue", "--max", "--dry-run", ...(id ? ["--repo", "--pick-mode", "--pick-skips", "--no-pick-skips"] : [])].find((f) => args.includes(f)); // a run keeps its pick mode (#381)
 	if ((issues || id) && other) throw new Error(`${issues ? "--issues" : "--list"} does not go with ${other}`);
 	if (issues && id) throw new Error("choose one of --issues and --list");
 	const actions = (["--skip", "--cancel", "--dismiss"] as const).filter((f) => args.includes(f));
