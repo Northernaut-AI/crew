@@ -62,9 +62,11 @@ test("parseModelList: provider/model per row, the header and anything else left 
 
 test("panelDefaults: the pick mode and the skips Settings give a new job, for the job sheets (ADR 0042)", () => {
 	const home = tempDir("crew-defaults-");
-	assert.deepEqual(panelDefaults(home), { pickMode: "best", skips: { plan: false, push: false }, phase: { plan: false, review: false } });
+	assert.deepEqual(panelDefaults(home), { pickMode: "best", pickSkips: false, skips: { plan: false, push: false }, phase: { plan: false, review: false } });
 	writeFileSync(join(home, "settings.json"), JSON.stringify({ pickMode: "moderate", skipPlanApproval: true }));
-	assert.deepEqual(panelDefaults(home), { pickMode: "moderate", skips: { plan: true, push: false }, phase: { plan: false, review: false } });
+	assert.deepEqual(panelDefaults(home), { pickMode: "moderate", pickSkips: false, skips: { plan: true, push: false }, phase: { plan: false, review: false } });
+	writeFileSync(join(home, "settings.json"), JSON.stringify({ pickSkips: true }));
+	assert.equal(panelDefaults(home).pickSkips, true, "ADR 0046: the Settings value of Let the AI decide");
 	writeFileSync(join(home, "settings.json"), JSON.stringify({ headless: true }));
 	assert.deepEqual(panelDefaults(home).skips, { plan: true, push: true });
 	assert.deepEqual(panelDefaults(home).phase, { plan: false, review: false }, "headless skips the approvals, never a step (ADR 0045)");

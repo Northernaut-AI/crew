@@ -12,7 +12,7 @@ import { boardIssueCommand, listBusyKey, listCommand, listRecord, listRunEnded }
 import { prCommand } from "./pr-command.ts";
 import { benchCommand } from "./bench-command.ts";
 import { chatCommand } from "./chat-command.ts";
-import { approvalsArgs, costCapArgs, modelArgs, pickModeArgs } from "./run-args.ts";
+import { approvalsArgs, costCapArgs, modelArgs, pickModeArgs, pickSkipsArgs } from "./run-args.ts";
 import type { PickMode } from "../types.ts";
 import type { CostCap } from "../config.ts";
 
@@ -23,7 +23,7 @@ const ROLES = ["planner", "reproducer", "worker", "reviewer", "coach", "triager"
 const ACTIONS = ["run", "approve", "reject", "delete", "resume", "log", "board", "improve", "issues", "merge", "pr-ready", "fix-pr", "list", "bench", "chat"];
 /** These start no agent, so a job's profile does not matter to them. */
 const NO_AGENT = ["reject", "delete", "log", "issues"];
-const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs", "message", "pickMode"];
+const FIELDS = ["action", "profile", "jobId", "task", "repo", "reason", "base", "role", "max", "dryRun", "ci", "confirmPr", "runHooks", "noIssues", "fileIssues", "autoApprove", "skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipMergeApproval", "approvals", "models", "issue", "costCap", "issueNumber", "pr", "sha", "method", "reviews", "conflicts", "issues", "listRun", "listDo", "seen", "asks", "result", "post", "once", "engine", "jobs", "message", "pickMode", "pickSkips"];
 
 export interface ActionRequest {
 	action: string;
@@ -78,7 +78,7 @@ export interface ActionRequest {
 	message?: string;
 	/** run: this job's budget. resume: the job's new cost cap (#113), also while it runs or waits. A number, or "unlimited" (#396). */
 	costCap?: CostCap;
-	/** #381: run, board, a new list run: each job's pick mode (absent: Settings). resume: the job's new mode, also while it runs or waits. */ pickMode?: PickMode;
+	/** #381: run, board, a new list run: each job's pick mode (absent: Settings). resume: the job's new mode, also while it runs or waits. */ pickMode?: PickMode; /** ADR 0046: run, board, a new list run: the model picker decides each job's plan and review skips. */ pickSkips?: boolean;
 	/** list (#96): a new run of these issues in this order, or what to do with run `listRun` (`listDo`, default resume). */
 	issues?: number[]; listRun?: string; listDo?: "resume" | "skip" | "cancel" | "dismiss"; /** list, and board with issueNumber and a skip (#123). */ seen?: Record<string, string>; /** approve or reject (#101): the hash of the refused commands the page showed, or none; approve: what the person did or found. */ asks?: string; result?: string; /** approve of a board proposal (#137): post the comment the sheet showed. */ post?: boolean; /** approve of a parked job: grant for this job only, no precedent (#180). */ once?: boolean;
 }
@@ -142,6 +142,7 @@ export function buildCommand(r: ActionRequest): Command {
 	for (const k of ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview"] as const) if (r[k] !== undefined && r.action !== "run" && !(r.action === "board" && r.issueNumber !== undefined)) throw new Error(`${k} is only allowed for run, and for board with issueNumber (one issue you picked, #123)`);
 	if (r.costCap !== undefined && r.action !== "resume" && r.action !== "run") throw new Error("costCap is only allowed for run and resume");
 	if (r.pickMode !== undefined && !["run", "resume", "board", "list"].includes(r.action)) throw new Error("pickMode is only allowed for run, resume, board and list");
+	if (r.pickSkips !== undefined && !["run", "board", "list"].includes(r.action)) throw new Error("pickSkips is only allowed for run, board and list");
 	const onPr = r.action === "merge" || r.action === "pr-ready" || r.action === "fix-pr";
 	if (onPr && r.action !== "fix-pr" && profile === "crew-plain") throw new Error("a merge starts no agent, so crew-plain does not apply to it");
 	if (profile === "crew-plain" && r.action === "fix-pr") throw new Error("a failing check's log, a review and a PR's conflicting files are text that other people or code write, so fix-pr needs the permission gate");
@@ -182,7 +183,7 @@ export function buildCommand(r: ActionRequest): Command {
 			if (r.base !== undefined && ci) throw new Error("base is for local jobs; a CI job starts from its checkout");
 			if (r.engine !== undefined && (ci || (r.engine !== "pi" && r.engine !== "claude") || (r.engine === "claude" && profile === "crew-plain"))) throw new Error(ci ? "engine is for local jobs; a CI job runs on pi" : r.engine === "claude" ? "the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain" : "engine must be pi or claude");
 			const startBase = r.base === undefined ? [] : ["--base", baseBranch(r.base)]; // the branch the job starts from (#41)
-			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...approvalsArgs(r.approvals, ci, profile), ...(r.engine ? ["--engine", r.engine] : []), ...modelArgs(r.models), ...costCapArgs(r.costCap), ...pickModeArgs(r.pickMode, ci)], undefined, undefined);
+			return cmd(["run", ...(ci ? ["--ci"] : []), ...source, "--repo", repo, ...startBase, ...(confirmPr ? ["--confirm-pr"] : []), ...(runHooks ? ["--run-hooks"] : []), ...(noIssues ? ["--no-issues"] : []), ...(fileIssues ? ["--file-issues"] : []), ...skipArgs, ...approvalsArgs(r.approvals, ci, profile), ...(r.engine ? ["--engine", r.engine] : []), ...modelArgs(r.models), ...costCapArgs(r.costCap), ...pickModeArgs(r.pickMode, ci), ...pickSkipsArgs(r.pickSkips, ci, profile)], undefined, undefined);
 		}
 		case "merge":
 		case "pr-ready":
@@ -222,7 +223,7 @@ export function buildCommand(r: ActionRequest): Command {
 			if (r.issueNumber !== undefined) return cmd(boardIssueCommand(r, repo));
 			const max = r.max === undefined ? 2 : r.max;
 			if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 4) throw new Error("max must be 1-4");
-			return cmd(["board", "--repo", repo, "--max", String(max), ...(r.dryRun ? ["--dry-run"] : []), ...pickModeArgs(r.pickMode)]);
+			return cmd(["board", "--repo", repo, "--max", String(max), ...(r.dryRun ? ["--dry-run"] : []), ...pickModeArgs(r.pickMode), ...pickSkipsArgs(r.pickSkips, false, profile)]);
 		}
 	}
 }

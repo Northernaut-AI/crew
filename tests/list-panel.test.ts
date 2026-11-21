@@ -26,6 +26,9 @@ describe("panel: list runs (#96)", () => {
 	test("a new list run takes a pick mode; an existing run refuses one (#381)", () => {
 		assert.deepEqual(buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [3, 1], pickMode: "cost" }).args, ["board", "--repo", "/repo", "--issues", "3,1", "--pick-mode", "cost"]);
 		assert.throws(() => buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", pickMode: "cost" }), /listRun goes alone: the run knows its folder, issues and pick mode/);
+		assert.deepEqual(buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [3], pickSkips: true }).args, ["board", "--repo", "/repo", "--issues", "3", "--pick-skips"]);
+		assert.throws(() => buildCommand({ action: "list", profile: "crew", listRun: "l202611060000abcd", pickSkips: true }), /listRun goes alone/);
+		assert.deepEqual(buildCommand({ action: "board", profile: "crew", repo: "/repo", issueNumber: 3, pickSkips: true }).args, ["board", "--repo", "/repo", "--issue", "3", "--pick-skips"]);
 		assert.throws(() => buildCommand({ action: "list", profile: "crew", repo: "/repo", issues: [1], pickMode: "x" as never }), /pickMode must be one of/);
 	});
 
