@@ -84,7 +84,7 @@ src/
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, board-filter.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -2069,6 +2069,20 @@ The Board's list runs (#96): **Run a list** (tick issues in your order), and the
 | Name | Purpose |
 | --- | --- |
 | `seenFor` | GitHub's `updatedAt` of each issue as the Board shows it, for `seen`. Start job sends it too when a skip is on (#123). |
+
+## src/panel/ui/board-filter.js
+
+The Board's search and label filters, with no DOM access (the tests import it). A filter is `{ q, labels }`: every word of `q` must appear, and an item must carry every chosen label. A job card takes the labels of its issue. A PR has no labels in the board data, so only the search applies to it.
+
+| Name | Purpose |
+| --- | --- |
+| `issueMatches` | Whether an issue passes the filter. The search reads `#number`, title, body and labels. |
+| `jobMatches` | Whether a job card passes: the search reads its title, id and issue number; the labels are those of its issue. |
+| `prMatches` | Whether a PR passes: the search reads `#number`, title, author and branch. |
+| `toggled` | The chosen labels with one added, or removed when it is there. |
+| `isFiltering` | Whether a search or a label is set. |
+| `boardLabels` | Every label on the open issues, plus a chosen one that no issue carries now, sorted. |
+| `filterBar` | The search box, the label toggles and **Clear filters**. It sits outside the `data-results` part, so a refresh keeps what you typed. |
 
 ## src/panel/ui/list-runs.js
 

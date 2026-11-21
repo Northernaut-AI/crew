@@ -29,7 +29,7 @@ function setPref(key, value) {
 		// nothing to do: the choice lasts until the page reloads
 	}
 }
-Object.assign(state, { jobsView: pref("jobsView") || "status", boardRepo: pref("boardRepo") });
+Object.assign(state, { jobsView: pref("jobsView") || "status", boardRepo: pref("boardRepo"), boardFilter: { q: "", labels: [] } });
 
 async function api(path, body) {
 	const res = await fetch(path, {

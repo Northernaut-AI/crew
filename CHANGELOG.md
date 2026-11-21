@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- The Board has a search box and label filters. The search reads the number, title, body and labels of an issue, and the title of a PR or job. Chosen labels narrow the issue columns and the jobs on those issues (an issue must carry all of them). **Clear filters** resets both.
 - The picker decides the plan and review skips (ADR 0046): with `pickSkips` on (a Settings default, `crew run --pick-skips`, `crew board --pick-skips`, and **Let the AI decide** in New job, Start job, Run a list and Settings), the model picker's first answer also says whether the job skips the planner and whether it skips the reviewer. It reads only the task and only adds a skip. It never skips the reviewer when the push approval is skipped or in headless mode, and a job on someone else's issue is asked about no phase. The picker runs even with no model list.
 - Skip the plan or the review (ADR 0045): `crew run --skip-plan` and `--skip-review` (and `crew board --issue`), the New job and Start job switches and two Settings defaults, `skipPlan` and `skipReview`. A job with no planner step gives the worker the task text; a job with no reviewer step goes to the push with no verdict (after crew's tests, when `runTests` is on), so it never merges itself. Skipping the review and the push approval together is allowed, with a red warning. A CI job never skips. Note: `--skip-plan` is no typo of `--skip-plan-approval` any more.
 ### Fixed
