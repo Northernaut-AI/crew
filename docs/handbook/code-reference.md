@@ -146,7 +146,7 @@ Where a job stops, and the note it leaves.
 | `noteRewrite` | The note for a verdict crew rewrote (REQUEST CHANGES with no [must] item counted as APPROVE), and the same fact saved as `verdictRewritten`: a `skipMergeApproval` job is never merged on it (#267). |
 | `doneNote` | A done job whose origin is no GitHub host says ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
-| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
+| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, each with its gate rule (`refusalRules`, #369), and in a sentence of its own what it refused for touching crew's own state. |
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a changed push URL, a verdict crew rewrote, over the cap; then the stop list on the diff (`stopListPush`, #188). Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/tier2-lift.ts

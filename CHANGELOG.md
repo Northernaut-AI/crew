@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- Worker with no commit (#369): the stop note now names the gate rule of each refused command, for example `` `git rm -r --cached dist` (rule: danger) ``. With ADR 0043's stop after three empty rounds, a person sees what was refused and why, and does not need the step's log.
 - Budget (ADR 0045, #403, #400): what one step may spend (`remainingUsd`) is now at most $50 (`MAX_COST_CAP_USD`). Before, a Claude Code step of a job with an unlimited cap reserved all that crew's spending cap had left, so every other Claude Code step waited 10 min and failed. With no spending cap, the step budget could also be `Infinity`, which `claudeArgs` reported as over budget. Jobs with a number cap see no change.
 - Tests (#429, #401, #387): `tests/setup.ts` now clears `CREW_PANEL_RUN`. A reviewer in a job that the panel started has it set to `1`, and then about 100 tests in `tests/auto-merge.test.ts` and `tests/cli.test.ts` failed (`driveAutoMerge` never waited). The tests now give the same result in a plain shell and in a panel job.
 - Auto merge (ADR 0044): a Board job (**Start job**, `crew board --issue`) that ends at done now goes on into auto merge, as `crew run` does. `crew approve` that ends a job also goes on when the `mergeAfterPerson` row is off (headless). Before, these PRs stayed open for a person, also with Skip push approval and headless on. The merge checks are unchanged.
