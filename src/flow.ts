@@ -10,12 +10,13 @@ import { skillsRulesNote } from "./skills-age.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, liftTier2, measureTestsBefore, noteRewrite, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPush, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPlanStep, skipsPush, skipsReviewStep, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { roleStep } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
 import { skipModeGoOn, skipModeNote } from "./skip-mode.ts";
+import { skippedReview } from "./flow-skip-review.ts";
 import { configModels } from "./gate-proof.ts";
 import { personEvent, stopEvent } from "./job-events.ts";
 import { fileAll, needsFiling, withoutFindings } from "./issues.ts";
@@ -41,12 +42,11 @@ const MAX_TEST_FIXES = 2; // how many worker rounds in a row may go to a failing
  *   over_budget -(resume with a higher cap from a human, or under crew's spending cap again)-> where it stopped. A push is never stopped: it costs no model money.
  *   A person may change a job's cap at any status but done, cancelled and failed for good (#113); a running job takes it at its next check.
  *
- * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches
- * awaiting_push_approval, and only a human `approve` from there pushes.
+ * Only a completed review with verdict APPROVE or NEEDS HUMAN (Tier 2) reaches awaiting_push_approval, and only a human `approve` from there pushes.
+ * `job.skipPlan` and `job.skipReview` (ADR 0045, local jobs) drop the planner step (planning -> working) and the reviewer step (tests, then on to the push with no verdict).
  *
  * `job.skipPlanApproval` and `job.skipPushApproval` (local jobs; set at the start from flags or the settings, never from the repo) skip one wait each:
- *   planning -> working, and a review with verdict APPROVE -> pushing. It opens a PR and never merges.
- *   NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap all still stop the job.
+ *   planning -> working, and a review with verdict APPROVE -> pushing. It opens a PR and never merges. NEEDS HUMAN, no verdict, the last round, a moved branch and the cost cap all still stop the job.
  *
  * CI jobs (`ci` set) never wait for a human, unless `ci.confirmPr` asks them to (-> awaiting_push_approval before pushing):
  *   planning -> reproducing -> working <-> reviewing -> pushing (draft PR) -> done
@@ -245,6 +245,7 @@ export class Crew {
 							if (merge) return this.stop(job, "cancelled", merge);
 						}
 						if (testsLocally(job) && job.testsBefore === undefined) await prepareSandbox(job, cfg, this.docker, engine).then(() => measureTestsBefore(this.actions, job, testRunnerFor(job, this.runTests, this.docker), cfg.worktreeSetup, save)); // the planner sees them (#184); a sandbox job's in its container
+						if (skipsPlanStep(job)) { job.status = "working"; this.store.save(job); break; } // ADR 0045: no planner step
 						await this.step(job, "planner", cfg, plannerPrompt(job, home));
 						const local = job.ci ? undefined : await shapedPlanStop(job, home, () => this.step(job, "planner", cfg, plannerPrompt(job, home)), () => budgetStop(job, this.store), save); // #231
 						if (local) return this.stop(job, local.status, local.note, local.cause);
@@ -266,9 +267,7 @@ export class Crew {
 						const step = await this.step(job, "reproducer", cfg, reproducerPrompt(job, lastOutput(job, "planner") ?? ""));
 						const held = await afterReproducer(this.actions, job, job.ci!, step, this.runTests, () => this.store.save(job));
 						if (held) return this.stop(job, "needs_human", held);
-						job.status = "working";
-						this.store.save(job);
-						break;
+						job.status = "working"; this.store.save(job); break;
 					}
 					case "working": {
 						if (await beforeWorker(this.actions, job, () => this.store.save(job))) break;
@@ -307,6 +306,7 @@ export class Crew {
 							}
 							delete job.testFixes;
 						}
+						if (skipsReviewStep(job)) { const out = await skippedReview(this.actions, job, head.sha, home, save); if (out) return this.stop(job, out.status, out.note, out.cause); break; } // ADR 0045: no reviewer step
 						const step = await this.step(job, "reviewer", cfg, reviewerPrompt(job, lastOutput(job, "planner") ?? ""));
 						const after = await onJobBranch(this.actions, home, job, await this.actions.head(job.repo)); // before any check, restore or push (#179, #208)
 						if (after.branch !== job.branch) return this.stop(job, "needs_human", `the reviewer left branch ${job.branch} (now on ${after.branch || "a detached HEAD"})`, "branch");

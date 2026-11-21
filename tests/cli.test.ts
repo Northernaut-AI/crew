@@ -12,6 +12,7 @@ import { boardJobOptions, listArgs } from "../src/board-cli.ts";
 import { piRepoDir } from "../src/config.ts";
 import type { Job } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
+import { phaseSkipNotes } from "../src/phase-skips.ts";
 
 test("runArgs: task, repo and options, in any order", () => {
 	assert.deepEqual(runArgs(["fix", "it", "--repo", "/r"], "/cwd"), { task: "fix it", repo: resolve("/r") });
@@ -30,7 +31,7 @@ test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
 	assert.throws(() => runArgs(["x", "--confirm-pr"], "/cwd"), /--ci/);
 	assert.throws(() => runArgs(["x", "--run-hooks"], "/cwd"), /--ci/);
 	// A typo in an opt-out must not leave the global skip on (#77).
-	for (const typo of ["--no-auto-aprove", "--skip-plan", "--no-skip-push", "--dry-run"]) assert.throws(() => runArgs(["x", typo], "/cwd"), new RegExp(`unknown option ${typo}`), typo);
+	for (const typo of ["--no-auto-aprove", "--skip-plan-aproval", "--no-skip-push", "--dry-run"]) assert.throws(() => runArgs(["x", typo], "/cwd"), new RegExp(`unknown option ${typo}`), typo);
 });
 
 test("runArgs: --base is the branch the job starts from; it must be a branch name (#41); --engine picks pi or claude (#195)", () => {
@@ -42,6 +43,27 @@ test("runArgs: --base is the branch the job starts from; it must be a branch nam
 	for (const bad of [["fix", "--engine"], ["fix", "--engine", "durable"], ["fix", "--engine", "--repo"]]) {
 		assert.throws(() => runArgs(bad, "/cwd"), /--engine/, bad.join(" "));
 	}
+});
+
+test("runArgs: --skip-plan and --skip-review skip a phase, each with its own opt-out (ADR 0045)", () => {
+	assert.deepEqual(runArgs(["x", "--skip-plan", "--no-skip-review"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlan: true, skipReview: false });
+	assert.deepEqual(runArgs(["x", "--no-skip-plan", "--skip-review"], "/cwd"), { task: "x", repo: resolve("/cwd"), skipPlan: false, skipReview: true });
+	for (const name of ["skip-plan", "skip-review"]) assert.throws(() => runArgs(["x", `--${name}`, `--no-${name}`], "/cwd"), new RegExp(`choose one of --${name} and --no-${name}`));
+	assert.throws(() => runArgs(["x", "--skip-planning"], "/cwd"), /unknown option --skip-planning/, "a typo never leaves a phase skipped by luck");
+});
+
+test("phaseSkipNotes: says what a job skips, with a warning when review and push approval both go (ADR 0045)", () => {
+	assert.deepEqual(phaseSkipNotes({}), []);
+	assert.deepEqual(phaseSkipNotes({ skipPlan: true }), ["Plan is skipped: no planner step runs, and the worker gets the task."]);
+	assert.deepEqual(phaseSkipNotes({ skipReview: true }), ["Review is skipped: no reviewer reads the diff. Push approval still waits for a person."]);
+	assert.deepEqual(phaseSkipNotes({ skipReview: true, skipPushApproval: true }), ["Review is skipped: no reviewer reads the diff.", "WARNING: review and push approval are both skipped: nobody reads this code before the PR opens."]);
+});
+
+test("boardJobOptions: --skip-plan and --skip-review go with --issue only, and never come from the settings (ADR 0045)", () => {
+	assert.deepEqual(boardJobOptions({ skipPlan: true, skipReview: true }, ["--issue", "7"], false), {}, "the global phase skips never reach a board job");
+	assert.deepEqual(boardJobOptions({}, ["--issue", "7", "--skip-plan", "--skip-review"], false), { skipPlan: true, skipReview: true });
+	assert.deepEqual(boardJobOptions({}, ["--issue", "7", "--skip-review", "--seen", "7=2026-11-06T10:00:00Z"], false), { skipReview: true, seen: "2026-11-06T10:00:00Z" }, "a skip needs the time the person read the issue");
+	for (const args of [["--skip-plan"], ["--max", "2", "--skip-review"], ["--list", "l1", "--skip-plan"]]) assert.throws(() => boardJobOptions({}, args, false), /go with --issue <n> only/, args.join(" "));
 });
 
 test("runArgs: each skip has its own choice, and a conflict is an error (#77)", () => {

@@ -218,12 +218,12 @@ export async function withClaim<T>(home: string, work: () => Promise<T>): Promis
  * `risk:tier2` issues; one a person starts asks as usual. The two skips are for `startIssue` alone: the person who starts one
  * issue they picked turns them on for that job (#123). Auto-pick refuses them.
  */
-export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip"; skipPlanApproval?: boolean; skipPushApproval?: boolean; /** With a skip: GitHub's `updatedAt` of the issue when the person read it. */ seen?: string; /** #381: each job's pick mode. */ pickMode?: PickMode };
+export type BoardJobOptions = { noIssues?: boolean; tier2?: "proposal" | "skip"; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipPlan?: boolean; skipReview?: boolean; /** With a skip: GitHub's `updatedAt` of the issue when the person read it. */ seen?: string; /** #381: each job's pick mode. */ pickMode?: PickMode };
 
-const anySkip = (o: BoardJobOptions) => !!(o.skipPlanApproval || o.skipPushApproval);
+const anySkip = (o: BoardJobOptions) => !!(o.skipPlanApproval || o.skipPushApproval || o.skipPlan || o.skipReview); // the phase skips too (ADR 0045)
 
 /** The skips a person turned on for the one issue they started, saved with `handPickedSkips` so the job may use them (#123). */
-const handPicked = (o: BoardJobOptions) => (anySkip(o) ? { ...(o.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(o.skipPushApproval ? { skipPushApproval: true } : {}), handPickedSkips: true } : {});
+const handPicked = (o: BoardJobOptions) => (anySkip(o) ? { ...(o.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(o.skipPushApproval ? { skipPushApproval: true } : {}), ...(o.skipPlan ? { skipPlan: true } : {}), ...(o.skipReview ? { skipReview: true } : {}), handPickedSkips: true } : {});
 
 /** `host/owner/name` of the repo an issue lives in, from its URL: gh's default repo, which in a fork clone is upstream, not origin (#137). */
 export function issueRepoOf(url: string, n: number): string | undefined {

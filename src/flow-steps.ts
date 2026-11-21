@@ -171,7 +171,10 @@ export function ciProposal(job: Job, tier2: string[]): string {
  * And a board job a person started for one issue they picked, with the Start job switches on (`handPickedSkips`, #123): that start sets them, never the settings.
  */
 const maySkip = (job: Job) => (!job.pushTo && (!fromOthersIssue(job) || !!job.handPickedSkips)) || (job.listRun !== undefined && listRunActive(job.listRun));
-export const skipsPlan = (job: Job) => maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove);
+/** ADR 0045: no planner step, and so no plan to approve. Never a CI job. */
+export const skipsPlanStep = (job: Job) => !job.ci && maySkip(job) && !!job.skipPlan;
+export const skipsReviewStep = (job: Job) => !job.ci && maySkip(job) && !!job.skipReview;
+export const skipsPlan = (job: Job) => skipsPlanStep(job) || (maySkip(job) && !!(job.skipPlanApproval ?? job.autoApprove));
 export const skipsPush = (job: Job) => maySkip(job) && !!(job.skipPushApproval ?? job.autoApprove);
 
 /** `owner/name#n` when the issue's repo is known (`host/owner/name`), so the PR closes it also from another repo (a fork clone, #114). */
@@ -184,20 +187,18 @@ export function prBody(job: Job): string {
 		"",
 		...(job.issue !== undefined ? [`Closes ${closesRef(job.issue, job.issueRepo)}`, ""] : []),
 		`Review rounds: ${reviewCount(job)}. Verdict: ${job.verdict ?? "n/a"}. Cost: $${job.costTotal.toFixed(2)}.`,
-		...(skipsPlan(job) && skipsPush(job)
+		...(skipsPlanStep(job)
+			? [`Plan skipped: no planner step ran.${skipsPush(job) ? " Push approved automatically: no person looked at this before the PR." : ""}`] // ADR 0045
+			: skipsPlan(job) && skipsPush(job)
 			? ["Plan and push approved automatically: no person looked at this before the PR."]
 			: skipsPlan(job) ? ["Plan approved automatically: no person read it before the work began."]
 			: skipsPush(job) ? ["Push approved automatically: a person read the plan, but no one looked at the review before the PR."] : []),
+		...(skipsReviewStep(job) ? ["Review skipped: no reviewer read this diff."] : []),
 		...(job.skipMergeApproval ? ["Merge approval skipped: crew merges this PR itself, with no person approving, when every check passed and the review approved this commit. If it does not, the job page says why (ADR 0028)."] : []),
 		...(job.listRun ? [`List run \`${job.listRun}\`: crew merges this PR itself when the review approves, its head is the commit crew pushed, a check succeeded and none failed or runs, and no stop applies (ADR 0012).`] : []),
 		...(job.note ? [`Note: ${job.note}`] : []),
 		...(job.sameModelReview === "allowed" ? ["The review used the same model that wrote the code: allowSameModelReview is on (#181 off)."] : job.sameModelReview ? ["The review used the same model that wrote the code, at a higher reasoning level: no other model was set (#181)."] : []),
-		"",
-		"<details><summary>Plan</summary>",
-		"",
-		lastOutput(job, "planner") ?? "",
-		"",
-		"</details>",
+		...(skipsPlanStep(job) ? [] : ["", "<details><summary>Plan</summary>", "", lastOutput(job, "planner") ?? "", "", "</details>"]),
 	].join("\n");
 }
 

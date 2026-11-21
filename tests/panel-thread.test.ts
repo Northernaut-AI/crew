@@ -85,6 +85,15 @@ describe("threadMessages: one thread per job", () => {
 		assert.deepEqual(labels(j), ["Create PR", "Reject"]);
 	});
 
+	test("a skipped review never reads as a review: the push card and the inbox line say no reviewer read the diff (ADR 0045)", () => {
+		const j = job("awaiting_push_approval", [step("worker", 5, 20)], { skipReview: true, note: "review skipped: no reviewer read this diff" });
+		assert.equal(last(j).text, "Review skipped · create the PR?");
+		assert.equal(waitReason(j), "No reviewer read this diff. Ready to push.");
+		const reviewed = job("awaiting_push_approval", [step("worker", 5, 20), step("reviewer", 21, 25, { output: "VERDICT: APPROVE\n\nGood." })], { skipReview: true, verdict: "APPROVE" });
+		assert.equal(last(reviewed).text, "Review: APPROVE · create the PR?", "a job that has a verdict keeps it, whatever its flag says");
+		assert.equal(waitReason(reviewed), "The review says APPROVE. Ready to push.");
+	});
+
 	test("a failed job: the failed step's line and the error card with the real error first", () => {
 		const j = job("failed", [step("planner", 1, 4, { output: PLAN }), step("worker", 5, 9, { status: "failed", error: "Provider error: 529 overloaded\nmore" })], { resumeFrom: "working" });
 		assert.deepEqual(types(j), ["task", "step-done", "step-done", "failed"]);

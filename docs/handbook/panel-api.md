@@ -92,6 +92,7 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | Field | Rule |
 | --- | --- |
 | `skipPlanApproval`, `skipPushApproval`, `autoApprove`, `fileIssues` | `true` or `false`. Optional. Saving a skip drops the old `autoApprove` from the file. |
+| `skipPlan`, `skipReview` | `true` or `false`. Optional. The global default for a job that runs no planner step, or no reviewer step (ADR 0045). Not for one folder. |
 | `models` | Object of role to model name, or to `{ "model", "fallback" }` (#117). Replaces the models of its scope. Empty clears them. A fallback equal to its model is refused. |
 | `tier2Paths` | List of globs. Replaces the Tier 2 globs of its scope. Empty clears them. Each glob is trimmed, at most 200 characters, with no control character, not starting with `/` or `!` and with no `..` segment. At most 100. |
 | `tier2Exclude` | List of built-in Tier 2 entries to leave out (#143). Replaces the list of its scope. Empty clears it. Only exact entries of the built-in list, never `risk-map.yml`, `.pi/**` or `**/product-pack.yml`, and never half of `package.json` / `**/package.json` or `.env*` / `**/.env*` or `.npmrc` / `**/.npmrc`, also with the other list. |
@@ -124,7 +125,7 @@ Every body needs `action`. Crew refuses a field that it does not know.
 
 | Action | Fields | CLI command |
 | --- | --- | --- |
-| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `skipMergeApproval`, `models`, `costCap`, `engine` | `crew run [--ci] <task> --repo <repo> [flags]` |
+| `run` | `task` or `issue`, `repo`, and optional `ci`, `confirmPr`, `runHooks`, `noIssues`, `fileIssues`, `autoApprove`, `skipPlanApproval`, `skipPushApproval`, `skipPlan`, `skipReview`, `skipMergeApproval`, `models`, `costCap`, `engine` | `crew run [--ci] <task> --repo <repo> [flags]` |
 | `issues` | `jobId` | `crew issues <job> --file` |
 | `approve` | `jobId`, `base` (optional), `once` (optional, a parked job: only this job, #180) | `crew approve <job> [--base <base>] [--once]` |
 | `merge` | `repo`, `pr`, `sha`, `method` (optional) | `crew merge --repo <repo> --pr <n> --sha <commit> [--method <m>]`. Not with `crew-plain`. |
@@ -176,6 +177,7 @@ Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). An
 | `noIssues` | `true` or `false`. Only for `run`, and not with `ci`. |
 | `fileIssues` | `true` or `false`. Only for `run`, and not with `noIssues`. |
 | `skipPlanApproval`, `skipPushApproval` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: the job follows the global setting. |
+| `skipPlan`, `skipReview` | `true` or `false`. For `run`, not with `ci`, and for `board` with `issueNumber` (then with `seen`, as the approval skips). Not set: the job follows the global setting. Allowed with `crew-plain`: no approval goes. Sent as `--skip-plan` or `--no-skip-plan`, `--skip-review` or `--no-skip-review`. |
 | `skipMergeApproval` | `true` or `false`. Only for `run`, and not with `ci`. `true` is refused with `crew-plain`. Not set: off. There is no setting for it (#267). |
 | `autoApprove` | Both of the two above. A flag for one approval beats it. Same rules. |
 | `models` | Object of role (`planner`, `reproducer`, `worker`, `reviewer`) to model name. Only for `run`. |

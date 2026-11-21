@@ -930,8 +930,8 @@ describe("panel board cards", () => {
 		const sheetCode = /function startIssueSheet\(i\) \{[^]*?\n\}/.exec(code)![0];
 		assert.match(sheetCode, /<button class="btn" data-close autofocus>Cancel<\/button>/, "the sheet does not open with the focus on a switch");
 		assert.doesNotMatch(sheetCode, /id="si-skip-(plan|push)"[^>]*autofocus/);
-		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title"\$\{on\.plan \|\| on\.push \? "" : " hidden"\}>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
-		assert.match(code, /\$\("#si-text"\)\.hidden = !\(\$\("#si-skip-plan"\)\.checked \|\| \$\("#si-skip-push"\)\.checked\)/, "shown only with a switch on, by the hidden attribute");
+		assert.match(sheetCode, /<section class="si-text" id="si-text" aria-labelledby="si-text-title"\$\{on\.plan \|\| on\.push \|\| on\.noPlanner \|\| on\.noReviewer \? "" : " hidden"\}>[^]*\$\{i\.body \? `<div class="doc md">\$\{agentMarkdown\(i\.body\)\}<\/div>`/, "the text crew works from, through agentMarkdown (escaped)");
+		assert.match(code, /\$\("#si-text"\)\.hidden = !\["plan", "push", "planner", "reviewer"\]\.some\(\(k\) => \$\(`#si-skip-\$\{k\}`\)\.checked\)/, "shown only with a switch on (an approval or a phase skip, ADR 0045), by the hidden attribute");
 		assert.doesNotMatch(allCss(), /si-text/, "no :has() rule decides it");
 		for (const k of ["plan", "push"]) assert.match(sheetCode, new RegExp(`id="si-skip-${k}" class="switch" aria-describedby="si-skip-${k}-off si-skip-${k}-on si-skip-note si-text-note"`));
 		assert.match(code, /\.\.\.\(Object\.keys\(skips\)\.length && \{ seen: seenFor\(\[n\]\) \}\)/, "seen only with a skip");
@@ -1291,7 +1291,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		assert.match(ui("settings.js"), /\.\.\.changedSwitch\(`\$\{pre\}-skip-plan`, "skipPlanApproval"\), \.\.\.changedSwitch\(`\$\{pre\}-skip-push`, "skipPushApproval"\)/, "Save writes a skip only when the person changed it (on the default engine)");
 		assert.match(ui("settings.js"), /await api\("\/api\/settings", \{ \.\.\.skipFlags\("s", state\.settingsApi\),/);
 		assert.doesNotMatch(ui("settings.js"), /skipPlanApproval: \$\("#s-skip-plan"\)\.checked/);
-		assert.match(ui("composer.js"), /\.\.\.\(ci \? \{\} : skipFlags\("nj", state\.jobDefaults\.api\)\)/, "New job sends a skip only when changed, or both on another engine");
+		assert.match(ui("composer.js"), /\.\.\.\(ci \? \{\} : \{ \.\.\.skipFlags\("nj", state\.jobDefaults\.api\), \.\.\.changedSwitch\("nj-skip-planner", "skipPlan"\), \.\.\.changedSwitch\("nj-skip-reviewer", "skipReview"\) \}\)/, "New job sends a skip only when changed, or both on another engine");
 		assert.match(ui("composer.js"), /id="nj-skip-plan" hidden data-initial=/, "the Ask me switch shows the skip box the helpers read");
 		assert.match(ui("core.js"), /export const changedSwitch = \(id, key\) => \(\$\(`#\$\{id\}`\)\.checked === \(\$\(`#\$\{id\}`\)\.dataset\.initial === "1"\) \? \{\} :/);
 		assert.match(ui("settings.js"), /<span id="s-skips-note">\$\{esc\(skipsNote\(gateProven\)\)\}<\/span>/, "the line follows the proof");
@@ -1370,7 +1370,8 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v58/);
+		assert.match(sw, /crew-panel-v59/);
+		assert.match(sw, /"\/phase\.js"/, "ADR 0045: the phase skips module");
 		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
 		assert.match(sw, /"\/claude-skills-edit\.js"/);
 	});

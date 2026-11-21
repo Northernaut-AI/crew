@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Skip the plan or the review (ADR 0045): `crew run --skip-plan` and `--skip-review` (and `crew board --issue`), the New job and Start job switches and two Settings defaults, `skipPlan` and `skipReview`. A job with no planner step gives the worker the task text; a job with no reviewer step goes to the push with no verdict (after crew's tests, when `runTests` is on), so it never merges itself. Skipping the review and the push approval together is allowed, with a red warning. A CI job never skips. Note: `--skip-plan` is no typo of `--skip-plan-approval` any more.
 ### Fixed
 - Setup (#382): `scripts/setup.sh` now runs `npm ci --include=dev --ignore-scripts` before `npm test`. On a fresh clone, 6 test entries failed without the dev dependencies, so the script stopped before "Setup done." The Install steps in the handbook now say this.
 - Worker with no commit (#369): the stop note now names the gate rule of each refused command, for example `` `git rm -r --cached dist` (rule: danger) ``. With ADR 0043's stop after three empty rounds, a person sees what was refused and why, and does not need the step's log.

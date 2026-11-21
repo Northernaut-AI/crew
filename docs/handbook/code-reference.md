@@ -163,6 +163,13 @@ A person's yes at a Tier 2 stop lets the job go on (ADR 0034).
 | `tier2StopNote` | The note of a Tier 2 stop: what a yes frees, and what stays with a person. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once, with the same two parts. |
 
+## src/flow-skip-review.ts
+
+| Name | What it does |
+| --- | --- |
+| `skippedReview` | A job with `skipReview` (ADR 0045), after crew's tests passed, when they run: sets `reviewedSha`, leaves `verdict` unset, and takes the way on to the push an approving review takes (uncommitted files stop it, the base moves it back to the work, the push approval waits unless skipped, else the unattended-push guard). Returns a stop for the flow to apply, or undefined when the job's status changed. |
+| `REVIEW_SKIPPED_NOTE` | The note of such a job: `review skipped: no reviewer read this diff`. |
+
 ## src/skip-mode.ts
 
 Skip mode (ADR 0034): a job that skips both approvals asks no person about a command.
@@ -260,6 +267,7 @@ Helpers of the dispatcher.
 | `openFixPr` | A fix job's PR while it is open, by its saved number. |
 | `ciChecks` | The CI checks after an approving review. |
 | `skipsPlan`, `skipsPush` | Whether a job skips the plan approval, or the push approval. A job from before the two flags skips both when it has `autoApprove`. A board job (`issue`) or fix job (`pushTo`) never skips, whatever it saved, unless a list run started it (`listRun`, #96) and that run is running (`listRunActive`), or it is a board job a person started for one issue with its own switches (`handPickedSkips`, #123; never a fix job). |
+| `skipsPlanStep`, `skipsReviewStep` | Whether a job skips the planner step, or the reviewer step (ADR 0045). Never a CI job; the same `maySkip` rule as the approvals. A skipped plan also counts as `skipsPlan`: there is no plan to approve. |
 | `ciProposal` | CI: the text of the Tier 2 proposal. |
 | `pushOnce` | Pushes the reviewed commit and opens the PR, each at most once. A job whose origin is no GitHub host (`notOnGitHub`, #223) pushes and makes no PR call: no PR lookup, no PR. It saves `noPr` on the job. A PR fix job pushes only while its PR is open, never pushes again once it pushed that commit, and never opens a PR; a review fix then replies on its threads. |
 | `handOff` | CI: writes the reviewed commit and the PR text to the hand-off folder. |
@@ -1198,6 +1206,8 @@ The money keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `proofOnlySkips` | The skips of a new job that only the proof of the gate turned on. The job saves them (`skipsByProof`) and drops them after its branch or worktree exists when the proof fails in that tree. |
 | `cleanGlobs`, `globProblem`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH`, `MAX_SETTINGS_TIER2_GLOBS` | The Tier 2 glob checks, in `src/tier2-lists.ts` for the file limit and re-exported here. |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
+| `PhaseSkips` | `skipPlan` and `skipReview` (ADR 0045), in `src/phase-skips.ts`: the settings, `RunFlags` and the job share them. |
+| `phaseSkipNotes` | The lines a start prints for the phases it skips, and a warning when review and push approval are both skipped (the owner's choice, ADR 0045). |
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 | `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
@@ -2110,6 +2120,16 @@ Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choic
 | `expandRow` | A row as saved entries: one `model[:level]` for each chosen level. |
 | `countLine` | What a role's list does now, by its number of entries. |
 | `modelChoicesChange` | What **Save changes** sends: all lists as one `modelChoices` object, only when one changed, never from a folder scope. A list of one model or more than 6 is an error that names the list. |
+
+## src/panel/ui/phase.js
+
+The two phase skips in the panel (ADR 0045). Pure, no DOM, so a test reads them.
+
+| Name | Purpose |
+| --- | --- |
+| `phaseDefaults` | What Settings gives a new job: `{ plan, review }` from `skipPlan` and `skipReview`. Headless and the proof of the gate never turn them on. |
+| `phaseRows` | The two switch rows, **Skip the planner** and **Skip the reviewer**, with ids `<pre>-skip-planner` and `<pre>-skip-reviewer`. `data-initial` holds what the form showed, so a save sends only a change. Used by New job (`nj`), Start job (`si`) and Settings (`s`, disabled in a folder's view). |
+| `phaseNotice` | The warning under the New job form. Red only when the review and the push approval are both skipped: nobody reads the code before the PR opens. A CI job skips no phase, so it has none. |
 
 ## src/panel/ui/pick-mode.js
 
