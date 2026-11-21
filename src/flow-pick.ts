@@ -6,6 +6,7 @@ import { type costRanks, laterPick, parsePicks, readPickFacts, routableChoices }
 import { envLines, ladderLines } from "./pick-back.ts";
 import { applyPhases, phasesToAsk } from "./pick-phases.ts";
 import { ranWork } from "./sandbox.ts";
+import { readSettings } from "./settings.ts";
 import { MUST_ITEM, type PickFacts, pickerPrompt, reviewVerdict } from "./prompts.ts";
 import { planSize } from "./tier2-lift.ts";
 import type { Job, Role, Step } from "./types.ts";
@@ -107,7 +108,7 @@ export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep:
 		if (cut) cut.status = "failed"; // the job goes on without it: never left as a running step (the panel lists those as live)
 	}
 	const was = job.picks;
-	const problem = [answer.problem, applyPhases(job, answer.phases)].filter(Boolean).join("; "); // crew's own rules for a phase skip (ADR 0046): a dropped one is told here
+	const problem = [answer.problem, applyPhases(job, answer.phases, !!readSettings(home).headless)].filter(Boolean).join("; "); // crew's own rules for a phase skip (ADR 0046): a dropped one is told here
 	job.picks = {
 		asked: [...new Set([...(was?.asked ?? []), ...asked])],
 		models: { ...was?.models, ...answer.models }, // a role this pick missed keeps the model it had

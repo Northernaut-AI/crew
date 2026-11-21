@@ -1,5 +1,6 @@
 import { maySkip, skipsPush } from "./flow-steps.ts";
 import { cleanModelText } from "./issues.ts";
+import { fromOthersIssue } from "./store.ts";
 import type { Job } from "./types.ts";
 
 /** The two phases the model picker may decide to skip (ADR 0046): the planner step and the reviewer step of ADR 0045. */
@@ -15,6 +16,7 @@ const oneLine = (text: string, max: number) => cleanModelText(text.replace(/[\u0
  */
 export function phasesToAsk(job: Job): Phase[] {
 	if (!job.pickSkips || job.ci || job.plain || !maySkip(job)) return [];
+	if (fromOthersIssue(job) && !job.handPickedSkips) return []; // an active list run lets its job skip, but another person's issue text must not remove the planner
 	return [...(job.skipPlan ? [] : ["plan" as const]), ...(job.skipReview ? [] : ["review" as const])];
 }
 
@@ -40,12 +42,14 @@ export function parsePhases(raw: unknown, ask: Phase[]): { phases?: PickedPhases
 
 /**
  * Crew's rules for the picker's answer. A skip is only added, never turned off. A review skip is dropped when the push approval is
- * skipped too: that pair (no reviewer, no person) stays the owner's own choice (ADR 0045). Returns a note for what was dropped.
+ * skipped too, or in headless mode (which goes on to the push with no person and no stop-list check): that pair (no reviewer, no
+ * person) stays the owner's own choice (ADR 0045). Returns a note for what was dropped.
  */
-export function applyPhases(job: Job, phases: PickedPhases | undefined): string | undefined {
+export function applyPhases(job: Job, phases: PickedPhases | undefined, headless = false): string | undefined {
 	if (phases?.plan?.skip) job.skipPlan = true;
 	if (!phases?.review?.skip) return undefined;
 	if (skipsPush(job)) return "the picker's review skip was dropped: the push approval is skipped too";
+	if (headless) return "the picker's review skip was dropped: headless mode goes on to the push with no person";
 	job.skipReview = true;
 	return undefined;
 }

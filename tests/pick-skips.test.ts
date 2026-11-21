@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type CrewConfig, DEFAULTS } from "../src/config.ts";
 import { newJob } from "../src/flow-new-job.ts";
 import { pickModels } from "../src/flow-pick.ts";
@@ -88,6 +90,18 @@ describe("the picker decides the phase skips", () => {
 		await run(j, DEFAULTS, answer({ phases: both }));
 		assert.deepEqual([j.skipPlan, j.skipReview], [true, undefined]);
 		assert.match(j.picks?.problem ?? "", /push approval is skipped too/);
+	});
+
+	test("headless mode drops the review skip: the job would go on to the push with no person (final review)", async () => {
+		writeFileSync(join(home, "settings.json"), JSON.stringify({ headless: true }));
+		try {
+			const j = job();
+			await run(j, DEFAULTS, answer({ phases: both }));
+			assert.deepEqual([j.skipPlan, j.skipReview], [true, undefined]);
+			assert.match(j.picks?.problem ?? "", /headless/);
+		} finally {
+			rmSync(join(home, "settings.json"), { force: true });
+		}
 	});
 
 	test("a pick is made once", async () => {

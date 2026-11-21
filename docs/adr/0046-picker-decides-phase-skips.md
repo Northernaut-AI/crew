@@ -12,7 +12,8 @@ A switch `pickSkips`: a global setting (default off), `--pick-skips` and `--no-p
 
 - The picker decides at its first pick, from the task text only (the owner's choice, `docs/decisions/user/2026-11-21-picker-decides-skips-at-first-pick.md`). It cannot see the plan's size or the Tier 2 files.
 - The picker only adds a skip. A phase that a flag or the settings already skip is not asked. A skip is never turned off.
-- The picker's review skip is dropped when the push approval is skipped too. No reviewer and no person together stays the owner's own choice (ADR 0045).
+- The picker's review skip is dropped when the push approval is skipped too, and in headless mode (which goes on to the push with no person and no stop-list check). No reviewer and no person together stays the owner's own choice (ADR 0045).
+- A job on someone else's issue is asked about no phase, also inside an active list run, unless the person picked the issue by hand (found by the final review: a list run lets its jobs skip, but the issue text is not the owner's).
 - With the switch on, the first pick runs even when no model list has two entries. The prompt then asks for the phases only. The first pick runs before the flow reads `skipsPlanStep`, so a skipped plan never starts the planner.
 - A picker step that fails or answers badly skips nothing. The job goes on, and `picks.problem` says why.
 - `--pick-skips` with `--no-skip-plan` or `--no-skip-review` is refused: a person cannot pin a phase and hand it to the picker. The decision cannot change after the job starts.

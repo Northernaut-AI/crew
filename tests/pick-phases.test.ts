@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
 import { newJob } from "../src/flow-new-job.ts";
+import { maySkip } from "../src/flow-steps.ts";
+import { saveList } from "../src/list-state.ts";
 import { applyPhases, parsePhases, phaseExample, phasePromptLines, phasesToAsk, pickSkipsArg } from "../src/pick-phases.ts";
 import type { Job } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
@@ -21,6 +23,22 @@ describe("the picker's phase skips: the pure rules", () => {
 		assert.deepEqual(phasesToAsk(make({ issue: 7 })), [], "someone else's issue");
 		assert.deepEqual(phasesToAsk(make({ issue: 7, handPickedSkips: true })), ["plan", "review"], "an issue the person picked by hand");
 		assert.deepEqual(phasesToAsk({ ...make(), pickSkips: undefined }), [], "switch off");
+	});
+
+	test("phasesToAsk: a list-run job on someone else's issue is asked about no phase, on an issue the owner wrote it is (final review)", () => {
+		const home = tempDir("crew-pickphase-list-");
+		const was = process.env.CREW_HOME;
+		process.env.CREW_HOME = home;
+		try {
+			saveList(home, { id: "l202611210000abcd", repo, status: "running", index: 0, issues: [], createdAt: "", updatedAt: "" });
+			const others = { ...make({ issue: 7 }), listRun: "l202611210000abcd" };
+			assert.equal(maySkip(others), true, "the premise: an active list run lets its job skip");
+			assert.deepEqual(phasesToAsk(others), [], "untrusted issue text must not remove the planner");
+			assert.deepEqual(phasesToAsk({ ...others, issueByOwner: true }), ["plan", "review"]);
+		} finally {
+			if (was === undefined) delete process.env.CREW_HOME;
+			else process.env.CREW_HOME = was;
+		}
 	});
 
 	test("parsePhases: a phase not asked, a non-boolean skip and a missing why are problems", () => {
@@ -47,6 +65,15 @@ describe("the picker's phase skips: the pure rules", () => {
 		assert.equal(applyPhases(open, { review: { skip: true, why: "d" } }), undefined);
 		assert.deepEqual([open.skipPlan, open.skipReview], [undefined, true]);
 		assert.equal(applyPhases(open, undefined), undefined);
+	});
+
+	test("applyPhases drops a review skip in headless mode too: headless goes on to the push with no person and no stop-list check (final review)", () => {
+		const job = make();
+		assert.match(applyPhases(job, { plan: { skip: true, why: "a" }, review: { skip: true, why: "b" } }, true) ?? "", /headless/);
+		assert.deepEqual([job.skipPlan, job.skipReview], [true, undefined]);
+		const calm = make();
+		assert.equal(applyPhases(calm, { review: { skip: true, why: "b" } }, false), undefined);
+		assert.equal(calm.skipReview, true);
 	});
 
 	test("the prompt lines and the example name only the phases asked", () => {
