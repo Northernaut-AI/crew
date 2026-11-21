@@ -89,7 +89,7 @@ docs/
   handbook/         this handbook
   adr/              architecture decisions
 tests/              node:test files, one for each area
-scripts/setup.sh    hooks and tests
+scripts/setup.sh    hooks, dev dependencies and tests
 ```
 
 ## Layers

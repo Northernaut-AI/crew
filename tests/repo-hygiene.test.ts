@@ -52,6 +52,13 @@ describe("repo hygiene", () => {
 		assert.match(read("scripts/ui-check.mjs"), /CREW_UI_REQUIRED === "1"/);
 	});
 
+	test("setup.sh installs the dev dependencies before it runs the tests, and the Install steps say so (#382)", () => {
+		const setup = read("scripts/setup.sh").split("\n");
+		const install = setup.findIndex((l) => /^npm ci --include=dev --ignore-scripts\b/.test(l));
+		assert.ok(install >= 0 && install < setup.findIndex((l) => /^npm test\b/.test(l)), "npm ci before npm test");
+		assert.match(read("docs/handbook/getting-started.md"), /It sets the Git hooks folder, installs the dev dependencies \(`npm ci --include=dev --ignore-scripts`\) and runs the tests\./);
+	});
+
 	test("no source file over 400 lines", () => {
 		const big = (readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[])
 			.filter((f) => f.endsWith(".ts") || /^panel[\\/]ui[\\/].*\.js$/.test(f))
