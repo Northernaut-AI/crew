@@ -85,13 +85,13 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       --file: file the ones you pick as GitHub issues after a duplicate search (a dry run shows the text; --yes files)
   crew bench [--jobs <id,...> | --last <n>] [--cost-cap <usd>] [--picker] [--yes] [--json]   replay finished jobs (default the last 5) with today's skills, prompts,
                                       models and engine in scratch worktrees: tests, rounds, touches, cost against the jobs' own; spends only with --yes
-  crew board [--repo <path>] [--max <n>] [--dry-run] [--pick-mode <cost|moderate|best>]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
+  crew board [--repo <path>] [--max <n>] [--dry-run] [--pick-mode <cost|moderate|best>] [--pick-skips]   start jobs for ready GitHub issues (blockers closed), each in its own worktree
   crew merge --repo <path> --pr <n> --sha <commit> [--method squash|merge|rebase]   merge a PR, only at that commit and only if every check passed
   crew pr-ready --repo <path> --pr <n>   take a PR out of draft
   crew fix-pr --repo <path> --pr <n> [--sha <commit>] [--reviews | --conflicts]   start a job that fixes the failing checks of an open PR (--reviews: its open review comments, then replies on each thread;
                                       --conflicts: merges its base in and resolves the conflicts), on the PR's own branch (approve it to push)
-  crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--skip-plan] [--skip-review] [--seen <n>=<time>] [--pick-mode <mode>]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
-  crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...] [--pick-mode <mode>]   a list run: the issues you chose, in your order, one at a time (each job with that pick mode); it approves each plan
+  crew board [--repo <path>] --issue <n> [--skip-plan-approval] [--skip-push-approval] [--skip-plan] [--skip-review] [--seen <n>=<time>] [--pick-mode <mode>] [--pick-skips]   start a job for one issue you chose, in its own worktree, and assign it to you; the skips are for this job only
+  crew board [--repo <path>] --issues <n,n,...> [--seen <n>=<time>,...] [--pick-mode <mode>] [--pick-skips]   a list run: the issues you chose, in your order, one at a time (each job with that pick mode); it approves each plan
                                       and push and merges each PR itself, unless a stop applies (needs the permission gate)
   crew board --list <run> [--skip | --cancel | --dismiss] [--seen <n>=<time>]   resume a list run (--skip: go on without its current issue; --cancel: stop it;
                                       --dismiss: take a run that ended off the Board);
