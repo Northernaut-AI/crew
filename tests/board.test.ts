@@ -152,9 +152,9 @@ describe("start one issue", () => {
 		const store = new Store(home);
 		const log: string[] = [];
 		const gates: (() => void)[] = [];
-		const starts: { opts: { pickMode?: string; assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }; task: string }[] = [];
+		const starts: { opts: { pickMode?: string; pickSkips?: boolean; assignedByCrew?: boolean; worktree?: boolean; issue?: number; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }; task: string }[] = [];
 		const crew = {
-			start: (task: string, repo: string, opts: { pickMode?: string; issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }) => {
+			start: (task: string, repo: string, opts: { pickMode?: string; pickSkips?: boolean; issue?: number; assignedByCrew?: boolean; worktree?: boolean; noIssues?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean }) => {
 				const j = { ...job(opts.issue!, "planning"), id: `j${opts.issue}${starts.length}`, baseRepo: repo, assignedByCrew: opts.assignedByCrew };
 				store.save(j);
 				starts.push({ opts, task });
@@ -287,6 +287,17 @@ describe("start one issue", () => {
 		}
 		await run;
 		assert.deepEqual(s.starts.map((x) => x.opts.pickMode), ["cost", "cost"]);
+	});
+
+	test("a pass with pickSkips gives it to every job it starts (ADR 0046)", async () => {
+		const s = setup([issue(1, { labels: ["bug"] }), issue(2, { labels: ["bug"] })]);
+		const run = runBoard(s.crew, s.store, {} as Actions, s.github, "/repo", 2, false, { pickSkips: true });
+		for (let i = 0; i < 2; i++) {
+			while (s.gates.length <= i) await settle();
+			s.gates[i]();
+		}
+		await run;
+		assert.deepEqual(s.starts.map((x) => x.opts.pickSkips), [true, true]);
 	});
 
 	test("tier2: skip keeps a pass off risk:tier2 issues; proposal goes on the job; a proposal holds its issue but no slot (#100)", async () => {

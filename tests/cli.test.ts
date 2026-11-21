@@ -207,6 +207,18 @@ test("crew board --pick-mode: for --issue, --issues and Auto-pick (#381)", () =>
 	assert.throws(() => boardJobOptions({}, ["--pick-mode", "cheap"], false), /--pick-mode must be one of/);
 });
 
+test("crew board --pick-skips: for --issue, --issues and Auto-pick, and a list run keeps its own (ADR 0046)", () => {
+	assert.equal(boardJobOptions({}, ["--pick-skips"], false).pickSkips, true);
+	assert.equal(boardJobOptions({}, ["--issue", "3", "--pick-skips", "--skip-plan"], false).pickSkips, true);
+	assert.equal(boardJobOptions({ pickSkips: true }, [], false).pickSkips, true, "the setting is the default");
+	assert.equal("pickSkips" in boardJobOptions({ pickSkips: true }, ["--no-pick-skips"], false), false, "the job's own flag beats it");
+	assert.equal("pickSkips" in boardJobOptions({ pickSkips: true }, [], true), false, "no gate: none");
+	assert.equal("pickSkips" in boardJobOptions({}, [], false), false);
+	assert.throws(() => boardJobOptions({}, ["--pick-skips", "--no-pick-skips"], false), /choose one of/);
+	assert.throws(() => listArgs(["--list", "l202611060000abcd", "--pick-skips"]), /--list does not go with --pick-skips/);
+	assert.throws(() => listArgs(["--list", "l202611060000abcd", "--no-pick-skips"]), /--list does not go with --no-pick-skips/);
+});
+
 test("--pick-skips on run: the flag, its opt-out and the refusals (ADR 0046)", () => {
 	assert.equal(runArgs(["t", "--pick-skips"], "/r").pickSkips, true);
 	assert.equal(runArgs(["t", "--no-pick-skips"], "/r").pickSkips, false);
