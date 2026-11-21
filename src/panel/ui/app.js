@@ -4,6 +4,7 @@ import { $, api, closeSheet, markTab, notify, perform, setPref, sheet, showBanne
 import { cardStale, RAIL } from "/inbox.js";
 import { SECTIONS, sectionOf } from "/settings-sections.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
+import { toggled } from "/board-filter.js";
 import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
@@ -17,7 +18,7 @@ function focusKey(el) {
 	if (el.matches("a[href]")) return `a[href="${CSS.escape(el.getAttribute("href"))}"]`;
 	// Buttons of one action: the job id, the scope (Allow once, Allow for this repo) and the drawer tell them apart.
 	if (el.dataset.confirm) return `${el.closest(".drawer") ? ".drawer " : ""}[data-confirm="${CSS.escape(el.dataset.confirm)}"][data-id="${CSS.escape(el.dataset.id ?? "")}"]${el.dataset.scope ? `[data-scope="${CSS.escape(el.dataset.scope)}"]` : ""}`;
-	for (const attr of ["data-run", "data-jobs-view", "data-new-job", "data-pick-folder", "data-job-options", "data-board-auto", "data-board-refresh"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+	for (const attr of ["data-run", "data-jobs-view", "data-new-job", "data-pick-folder", "data-job-options", "data-board-auto", "data-board-refresh", "data-board-label", "data-board-clear"]) if (el.hasAttribute(attr)) return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
 	return null;
 }
 
@@ -192,6 +193,8 @@ document.addEventListener("click", async (ev) => {
 		afterRender = () => view.removeAttribute("aria-busy");
 		return render();
 	}
+	if ("boardLabel" in d) return (state.boardFilter.labels = toggled(state.boardFilter.labels, d.boardLabel)), render();
+	if ("boardClear" in d) return (state.boardFilter = { q: "", labels: [] }), render();
 	if ("boardAuto" in d) return autoPickSheet().catch((e) => notify(e.message, true));
 	if (d.issue || d.startIssue) {
 		const i = state.boardData?.issues.find((x) => String(x.number) === (d.issue || d.startIssue));
@@ -330,7 +333,7 @@ let typing;
 document.addEventListener("input", (ev) => {
 	if (ev.target.id === "nj-task") Object.assign(state, { draftTask: ev.target.value, composing: true }); // a thread that comes to need you does not take the pane you type in
 	if (ev.target.id === "picker-q") return paintPicker();
-	const m = { "f-q": ["filters", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
+	const m = { "f-q": ["filters", "q"], "b-q": ["boardFilter", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
 	if (!m) return;
 	state[m[0]][m[1]] = ev.target.value.trim();
 	clearTimeout(typing);

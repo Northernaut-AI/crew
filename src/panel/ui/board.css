@@ -99,3 +99,14 @@ button.bcard-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-or
 @media (prefers-reduced-motion: no-preference) {
 	.sheet.picker[open] { animation: sheet-in 0.18s ease-out; }
 }
+/* Search and label filters (above the columns). The chips scroll sideways on one line, so many labels do not push the columns down. */
+.board-filter { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.board-filter > .field { flex: 1 1 14rem; min-width: 0; width: auto; }
+.label-chips { flex: 1 1 100%; display: flex; gap: 0.35rem; overflow-x: auto; scrollbar-width: thin; padding-bottom: 0.15rem; }
+.label-chip { flex: none; min-height: var(--tap); }
+.label-chip[aria-pressed="true"] { background: var(--active-bg); border-color: var(--active); color: var(--active); font-weight: 700; }
+@media (min-width: 768px) {
+	.board-filter > .field { flex: 0 1 18rem; }
+	.label-chips { flex: 1 1 0; min-width: 0; }
+	.label-chip { min-height: 0; }
+}
