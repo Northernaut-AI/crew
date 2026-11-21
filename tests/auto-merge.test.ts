@@ -944,7 +944,7 @@ describe("gh pr merge fails after GitHub merged (fix round 1)", () => {
 describe("the panel is not blocked by a wait (fix round 1, review I5)", () => {
 	test("the tests do not inherit CREW_PANEL_RUN (#429): a reviewer that a panel job started runs them as a plain shell does", () => {
 		const { NODE_TEST_CONTEXT: _runner, ...env } = process.env; // a plain child, not a test of this run
-		const out = execFileSync(process.execPath, ["--import", "./tests/setup.ts", "-e", "console.log(process.env.CREW_PANEL_RUN ?? 'unset')"], { env: { ...env, CREW_PANEL_RUN: "1" }, encoding: "utf8" });
+		const out = execFileSync(process.execPath, ["--import", new URL("./setup.ts", import.meta.url).href, "-e", "console.log(process.env.CREW_PANEL_RUN ?? 'unset')"], { env: { ...env, CREW_PANEL_RUN: "1" }, encoding: "utf8" });
 		assert.equal(out.split("\n")[0], "unset"); // the first line: the test runner may print an empty report after it
 	});
 
