@@ -1,7 +1,7 @@
 import { jobCapUpdate, spendShort, spendSection, spendUpdate } from "/budget.js";
 import { collectModels, inheritedModels, modelRows, ROLE_INFO, scopeValues } from "/models.js";
 import { esc, folderName, parseRoute } from "/render.js";
-import { phaseDefaults, phaseRows } from "/phase.js";
+import { phaseDefaults, phaseRows, pickSkipsRow } from "/phase.js";
 import { autoMergeSection, engineProof, gateProofText, settingsSkips, skipsNote, skipsToSend, stopListNote } from "/merge.js";
 import { tier2PathsChange, tier2Section } from "/riskmap.js";
 import { askForChanges, headlessSection, STOP_ROW, stopRowsSection } from "/stops.js";
@@ -80,7 +80,7 @@ export async function settingsScreen() {
 		</div>
 		<p class="note" id="s-skip-board">${scope ? `${FOR_ALL_FOLDERS} ` : ""}These are the New job defaults. A Board job's Start job sheet starts its switches from them for an issue you wrote; Auto-pick and the Fix jobs still ask for both. In list mode too, these two decide the plan and the push.</p>
 		<h3 id="s-phase-title">Skip steps</h3>
-		<div class="group" role="group" aria-labelledby="s-phase-title">${phaseRows("s", phaseDefaults(settings), { disabled: !!scope })}</div>
+		<div class="group" role="group" aria-labelledby="s-phase-title">${phaseRows("s", phaseDefaults(settings), { disabled: !!scope })}${pickSkipsRow("s", !!settings.pickSkips, { disabled: !!scope, note: " A job on someone else's issue, a CI job and a fix job skip nothing." })}</div>
 		<p class="note" id="s-phase-note">${scope ? `${FOR_ALL_FOLDERS} ` : ""}These are the New job defaults: a job with no planner step, or no reviewer step. A Board job follows them only for an issue you wrote; Auto-pick and the Fix jobs never skip a step. A job that skips its review never merges itself.</p>
 		${stopListNote()}`)}
 		${part("approvals answers models rules house-rules", `<label for="s-scope">Applies to</label>
@@ -265,7 +265,7 @@ export async function saveSettingsForm() {
 	const choices = modelChoicesChange(PICK_ROLES.map((role) => ({ role, value: $(`#s-choices-${role}`).value, initial: JSON.parse($(`#s-choices-${role}`).dataset.initial) })), state.settingsScope);
 	if (choices.error) return failOn(choices.error, choices.field);
 	try {
-		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...(state.settingsScope ? {} : { skipPlan: $("#s-skip-planner").checked, skipReview: $("#s-skip-reviewer").checked }), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker"), ...pickModeChange($("#s-pick-mode").value, $("#s-pick-mode").dataset.initial, state.settingsScope) }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...jobCap.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
+		const answer = await api("/api/settings", { ...skipFlags("s", state.settingsApi), ...(state.settingsScope ? {} : { skipPlan: $("#s-skip-planner").checked, skipReview: $("#s-skip-reviewer").checked, ...changedSwitch("s-pick-skips", "pickSkips") }), ...choices.update, ...(state.settingsScope ? {} : { ...changedSwitch("s-same-review", "allowSameModelReview"), ...changedSwitch("s-picker", "modelPicker"), ...pickModeChange($("#s-pick-mode").value, $("#s-pick-mode").dataset.initial, state.settingsScope) }), fileIssues: $("#s-issues").checked, triageNewJobs: $("#s-triage").checked, fileEnhancements: $("#s-ideas").checked, repoScriptCommands: $("#s-scripts").checked, ...autoAnswerChange(), ...autoMergeChange(), ...rulesChange(), ...tier2Change(), ...stopsChange(), ...summary, tier2: $("#s-tier2").value, ...engineChange(), models, ...spend.update, ...jobCap.update, ...(state.settingsScope ? { repo: state.settingsScope } : {}) });
 		notify(["Changes saved.", ...(answer.rowNotes ?? [])].join(" ")); // a folder row that replaces an All folders row is said, never silent (#313)
 		api("/api/config").then((c) => (state.config = c)).catch(() => {}); // the job sheets read the pick mode and the skips from it
 		state.settingsShown = null;
@@ -280,7 +280,7 @@ export async function saveSettingsForm() {
 /** New job's boxes start from the settings. A failure reaches the caller: the form never guesses an approval. */
 export async function jobDefaults() {
 	const { settings, modelChoices, gateProven, proofEngine, gateProofs } = await api("/api/settings");
-	return { skips: settingsSkips(settings, gateProven), phase: phaseDefaults(settings), fileIssues: settings.fileIssues !== false, engine: settings.engine ?? "pi", modelChoices, api: { settings, gateProven, proofEngine, gateProofs } };
+	return { skips: settingsSkips(settings, gateProven), phase: phaseDefaults(settings), pickSkips: !!settings.pickSkips, fileIssues: settings.fileIssues !== false, engine: settings.engine ?? "pi", modelChoices, api: { settings, gateProven, proofEngine, gateProofs } };
 }
 
 /** The engine select of New job (`nj`) or Settings (`s`) changed: the skips, their note and the proof it names follow that engine (fix round 1). */

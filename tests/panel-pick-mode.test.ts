@@ -77,6 +77,10 @@ describe("the panel's pick mode", () => {
 		assert.equal(pickerOut(out, "mode: cost effective (ADR 0037)"), '<p class="muted pick-why">mode: cost effective (ADR 0037)</p><ul class="pick-out"><li><strong>worker</strong> <code>a/b:low</code><br>a &lt;b&gt;small&lt;/b&gt; change</li></ul>');
 		assert.equal(pickerOut(out, undefined), '<ul class="pick-out"><li><strong>worker</strong> <code>a/b:low</code><br>a &lt;b&gt;small&lt;/b&gt; change</li></ul>', "a step saved before #381 has no mode line");
 		assert.match(pickerOut(out, `<img src=x onerror="alert(1)">`), /^<p class="muted pick-why">&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;<\/p>/);
+		const phases = "```crew-picks\n" + JSON.stringify({ phases: { plan: { skip: true, why: "a <i>typo</i>" }, review: { skip: false, why: "touches auth" } } }) + "\n```\n";
+		assert.equal(pickerOut(phases, undefined), '<ul class="pick-out"><li><strong>Plan</strong> skipped<br>a &lt;i&gt;typo&lt;/i&gt;</li><li><strong>Review</strong> kept<br>touches auth</li></ul>', "ADR 0046: the phase decisions are two lines, with no empty model");
+		const mixed = "```crew-picks\n" + JSON.stringify({ worker: { model: "a/b:low", why: "w" }, phases: { plan: { skip: false, why: "p" } } }) + "\n```\n";
+		assert.match(pickerOut(mixed, undefined), /<strong>worker<\/strong> <code>a\/b:low<\/code><br>w<\/li><li><strong>Plan<\/strong> kept<br>p<\/li>/);
 		assert.equal(pickerOut("No picks, sorry.", "mode: the best (ADR 0037)"), "", "the thread shows such an output as markdown");
 	});
 
