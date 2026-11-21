@@ -61,9 +61,13 @@ export const phasePromptLines = (ask: Phase[]): string[] => (ask.length ? ["", "
 /** The `phases` object of the example answer. */
 export const phaseExample = (ask: Phase[]): PickedPhases => Object.fromEntries(ask.map((p) => [p, { skip: false, why: "<one short sentence>" }]));
 
+/** The refusal for a phase the person pinned to "keep" while the picker decides: one of them has to go. */
+export const PINNED_PHASE = "--no-skip-plan and --no-skip-review pin a phase, so they cannot go with Pick skips: use --no-pick-skips";
+
 /** `--pick-skips` or `--no-pick-skips` (`crew run`, `crew board`): a job's own choice beats the setting. */
 export function pickSkipsArg(args: string[]): boolean | undefined {
 	const [on, off] = [args.includes("--pick-skips"), args.includes("--no-pick-skips")];
 	if (on && off) throw new Error("choose one of --pick-skips and --no-pick-skips");
+	if (on && (args.includes("--no-skip-plan") || args.includes("--no-skip-review"))) throw new Error(PINNED_PHASE);
 	return on ? true : off ? false : undefined;
 }

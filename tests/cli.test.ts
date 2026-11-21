@@ -207,6 +207,18 @@ test("crew board --pick-mode: for --issue, --issues and Auto-pick (#381)", () =>
 	assert.throws(() => boardJobOptions({}, ["--pick-mode", "cheap"], false), /--pick-mode must be one of/);
 });
 
+test("--pick-skips on run: the flag, its opt-out and the refusals (ADR 0046)", () => {
+	assert.equal(runArgs(["t", "--pick-skips"], "/r").pickSkips, true);
+	assert.equal(runArgs(["t", "--no-pick-skips"], "/r").pickSkips, false);
+	assert.equal("pickSkips" in runArgs(["t"], "/r"), false);
+	assert.throws(() => runArgs(["t", "--pick-skips", "--no-pick-skips"], "/r"), /choose one of --pick-skips and --no-pick-skips/);
+	assert.throws(() => runArgs(["t", "--pick-skips", "--no-skip-plan"], "/r"), /pin a phase/);
+	assert.throws(() => runArgs(["t", "--pick-skips", "--no-skip-review"], "/r"), /pin a phase/);
+	assert.equal(runArgs(["t", "--pick-skips", "--skip-plan"], "/r").skipPlan, true, "a phase skipped by hand is not asked: no conflict");
+	assert.throws(() => parseCiArgs(["--ci", "--pick-skips", "task"], "/r"), /--pick-skips is for local jobs/);
+	assert.throws(() => parseCiArgs(["--ci", "--no-pick-skips", "task"], "/r"), /--no-pick-skips is for local jobs/);
+});
+
 test("--pick-mode on run and resume; crew run --ci refuses it (#381)", () => {
 	assert.deepEqual(runArgs(["t", "--pick-mode", "cost"], "/r"), { task: "t", repo: "/r", pickMode: "cost" });
 	assert.deepEqual(runArgs(["--pick-mode", "moderate", "fix", "it"], "/r"), { task: "fix it", repo: "/r", pickMode: "moderate" });
