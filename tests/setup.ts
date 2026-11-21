@@ -16,6 +16,8 @@ if (!process.env.CREW_PI_REPO) {
 	process.env.CREW_TEST_NO_PI_REPO = "1";
 }
 delete process.env.TYPESAFE_API_KEY;
+/** Nor the panel's run flag (#429, #401, #387): a reviewer in a job the panel started has CREW_PANEL_RUN=1, and `driveAutoMerge` then never waits. A test that needs it passes `wait` or sets it. */
+delete process.env.CREW_PANEL_RUN;
 /** Nor your `pi` (#205, #207): the engines' Jev lookup runs `$CREW_PI auth print-api-key`, `hasJevKey` `$CREW_PI auth check`. A test that needs Pi sets its own CREW_PI. */
 // CREW_TEST_NO_PI_GUARD=1: tests/jev.test.ts proves with a logging pi on PATH that no engine test needs this guard.
 if (process.env.CREW_TEST_NO_PI_GUARD === "1") delete process.env.CREW_PI;
