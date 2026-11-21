@@ -72,7 +72,7 @@ function nowCard(job) {
 	}
 	if (job.status === "awaiting_push_approval") {
 		const step = steps.findLastIndex((s) => s.role === "reviewer" && s.output);
-		return { type: "decision", kind: "review", from: "crew", time, step, title: "Ready for a PR", text: `Review: ${job.verdict ?? "ready"} · create the PR?` };
+		return { type: "decision", kind: "review", from: "crew", time, step, title: "Ready for a PR", text: job.verdict || !job.skipReview ? `Review: ${job.verdict ?? "ready"} · create the PR?` : "Review skipped · create the PR?" };
 	}
 	if (asksNewCap(job)) return { type: "decision", kind: "cap", from: "crew", time, step: steps.findLastIndex((s) => s.error), title: "Cost cap reached", text: `${money(job.costTotal)} of ${capMoney(job.costCap)} spent · continue with a new cap?` };
 	if (job.status === "failed" || job.status === "over_budget") {

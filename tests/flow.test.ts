@@ -1927,3 +1927,75 @@ test("a worker on any engine, Claude Code's (no Jev) included, is told crew comm
 		assert.doesNotMatch(w.prompt, /Commit your changes there/);
 	}
 });
+
+describe("skipPlan (ADR 0045)", () => {
+	test("no planner step runs: the worker is given the task, and no plan waits for a person", async () => {
+		const m = make({ worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("Fix the typo in README", "/repo", { skipPlan: true });
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["worker", "reviewer"]);
+		assert.equal(job.status, "awaiting_push_approval", "the push approval is its own switch");
+		const worker = m.engine.calls[0].prompt;
+		assert.match(worker, /Task \(no plan was written\): Fix the typo in README/);
+		assert.doesNotMatch(worker, /Approved plan:/);
+		assert.match(m.engine.calls[1].prompt, /Task \(no plan was written\): Fix the typo in README/, "the reviewer sees the task too");
+	});
+
+	test("the PR says the plan was skipped, with no empty Plan section", async () => {
+		const { prBody } = await import("../src/flow-steps.ts");
+		const job = await make({ worker: ["did it"], reviewer: ["Verdict: APPROVE"] }).crew.start("t", "/repo", { skipPlan: true });
+		const body = prBody(job);
+		assert.match(body, /Plan skipped: no planner step ran/);
+		assert.doesNotMatch(body, /<summary>Plan<\/summary>/);
+	});
+
+	test("without the flag the plan runs as before", async () => {
+		const m = make({ planner: [PLAN6] });
+		assert.equal((await m.crew.start("t", "/repo", {})).status, "awaiting_plan_approval");
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner"]);
+	});
+});
+
+describe("skipReview (ADR 0045)", () => {
+	test("no reviewer step runs: the job waits for the push approval, with no verdict, and says why", async () => {
+		const m = make({ planner: [PLAN6], worker: ["did it"] });
+		const job = await m.crew.start("t", "/repo", { skipPlanApproval: true, skipReview: true });
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"]);
+		assert.equal(job.status, "awaiting_push_approval");
+		assert.equal(job.verdict, undefined, "a skipped review is never an APPROVE");
+		assert.match(job.note ?? "", /review skipped: no reviewer read this diff/);
+		assert.equal(job.reviewedSha, m.actions.sha, "the push sends the commit crew checked, and no other");
+		assert.equal(m.actions.pushes, 0);
+	});
+
+	test("with the push approval skipped too (the owner's choice, option A): the PR opens, and says no reviewer read it", async () => {
+		const m = make({ worker: ["did it"] });
+		const job = await m.crew.start("t", "/repo", { skipPlan: true, skipReview: true, skipPushApproval: true });
+		assert.equal(job.status, "done", job.note ?? "(none)");
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["worker"]);
+		assert.equal(m.actions.pushes, 1);
+		assert.match(m.actions.prBody, /Review skipped: no reviewer read this diff/);
+		assert.equal(job.verdict, undefined);
+	});
+
+	test("the tests still run first: a failure goes back to the worker, not on to the push", async () => {
+		const repo = join(home, "skip-review-tests");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const engine = new FakeEngine({ worker: ["a", "b"] });
+		const actions = new FakeActions();
+		engine.actions = actions;
+		const exits = [0, 1, 0]; // before the work, after round 1, after round 2
+		const crew = new Crew(new Store(home), engine, actions, () => DEFAULTS, async () => ({ exitCode: exits.shift() ?? 0 }), new FakeDocker());
+		const job = await crew.start("t", repo, { skipPlan: true, skipReview: true, runTests: true });
+		assert.deepEqual(engine.calls.map((c) => c.role), ["worker", "worker"]);
+		assert.equal(job.status, "awaiting_push_approval", job.note ?? "(none)");
+		assert.equal(job.tested?.exitCode, 0);
+	});
+
+	test("without the flag the reviewer runs as before", async () => {
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		const job = await m.crew.start("t", "/repo", { skipPlanApproval: true });
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"]);
+		assert.equal(job.verdict, "APPROVE");
+	});
+});

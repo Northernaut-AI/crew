@@ -10,6 +10,7 @@ import { type CrewSettings, readSettings, resolveRunOptions } from "./settings.t
 import type { Store } from "./store.ts";
 import type { Job } from "./types.ts";
 import { pickModeArg } from "./pick-mode.ts";
+import { phaseSkipNotes } from "./phase-skips.ts";
 
 /** `crew board --issue <n>`: the issue to start, if any. */
 export function boardIssueArg(args: string[]): number | undefined {
@@ -28,14 +29,14 @@ export function boardIssueArg(args: string[]): number | undefined {
  * With a skip, `--seen <n>=<time>` says when the person read the issue: crew refuses it if GitHub changed it since.
  */
 export function boardJobOptions(settings: CrewSettings, args: string[], plain: boolean): BoardJobOptions {
-	const flags = { skipPlanApproval: args.includes("--skip-plan-approval") || undefined, skipPushApproval: args.includes("--skip-push-approval") || undefined };
+	const flags = { skipPlanApproval: args.includes("--skip-plan-approval") || undefined, skipPushApproval: args.includes("--skip-push-approval") || undefined, skipPlan: args.includes("--skip-plan") || undefined, skipReview: args.includes("--skip-review") || undefined };
 	const issue = boardIssueArg(args);
-	if ((flags.skipPlanApproval || flags.skipPushApproval) && issue === undefined) throw new Error("--skip-plan-approval and --skip-push-approval go with --issue <n> only: Auto-pick and list runs set their own approvals");
+	if ((flags.skipPlanApproval || flags.skipPushApproval || flags.skipPlan || flags.skipReview) && issue === undefined) throw new Error("--skip-plan-approval, --skip-push-approval, --skip-plan and --skip-review go with --issue <n> only: Auto-pick and list runs set their own approvals");
 	const skips = resolveRunOptions({ autoApprove: false }, flags, plain); // only its own flags: a board job never takes the default skips (#188)
 	const seen = issue === undefined ? undefined : issueSeen(args, issue);
-	if (seen !== undefined && !skips.skipPlanApproval && !skips.skipPushApproval) throw new Error("--seen with --issue goes with a skip: without one, a person reads the plan anyway");
+	if (seen !== undefined && !skips.skipPlanApproval && !skips.skipPushApproval && !skips.skipPlan && !skips.skipReview) throw new Error("--seen with --issue goes with a skip: without one, a person reads the plan anyway");
 	const pickMode = pickModeArg(args); // #381: beats settings.json for each job
-	return { ...(pickMode ? { pickMode } : {}), ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(seen !== undefined ? { seen } : {}) };
+	return { ...(pickMode ? { pickMode } : {}), ...(resolveRunOptions(settings, {}).noIssues ? { noIssues: true } : {}), ...(settings.tier2 && settings.tier2 !== "ask" ? { tier2: settings.tier2 } : {}), ...(skips.skipPlanApproval ? { skipPlanApproval: true } : {}), ...(skips.skipPushApproval ? { skipPushApproval: true } : {}), ...(skips.skipPlan ? { skipPlan: true } : {}), ...(skips.skipReview ? { skipReview: true } : {}), ...(seen !== undefined ? { seen } : {}) };
 }
 
 /** `--issue <n> --seen <n>=<time>`: when the person read that one issue, or undefined with no `--seen`. */
@@ -119,6 +120,7 @@ export async function boardMain(rest: string[], o: { store: Store; home: string;
 	if (issueNumber !== undefined) {
 		if (jobOptions.skipPlanApproval) console.log("Plan approval is skipped for this job: no person approves the plan.");
 		if (jobOptions.skipPushApproval) console.log("Push approval is skipped for this job: an approving review opens a draft PR with no person.");
+		phaseSkipNotes(jobOptions).forEach((line) => console.log(line));
 		const { job, warnings } = await startIssue(await o.getCrew(), o.store, new GhBoard(), repo, issueNumber, jobOptions);
 		console.log(o.summary(job));
 		warnings.forEach((w) => console.log(`  warning: ${w}`));

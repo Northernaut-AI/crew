@@ -201,7 +201,7 @@ export function filingFlags(ci, on) {
 }
 
 /** Warning text under the New job form. Red (danger) when a box removes a safety step. A flag left out is off. @param {{ ci?: boolean, skipPermissions?: boolean, confirmPr?: boolean, runHooks?: boolean, noIssues?: boolean, fileIssues?: boolean, skipPlanApproval?: boolean, skipPushApproval?: boolean, skipMergeApproval?: boolean }} flags */
-export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, skipPlanApproval, skipPushApproval, skipMergeApproval }) {
+export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssues, fileIssues, skipPlanApproval, skipPushApproval, skipMergeApproval, skipPlan }) {
 	const parts = [];
 	if (!ci && skipPlanApproval) parts.push("Plan approval skipped: no person reads the plan before the work begins.");
 	if (!ci && skipPushApproval) parts.push("Push approval skipped: when the review says APPROVE, crew pushes and opens a PR with no person. A review that says NEEDS HUMAN, a review with no verdict, a moved branch and the cost cap still stop it.");
@@ -213,7 +213,7 @@ export function newJobNotice({ ci, skipPermissions, confirmPr, runHooks, noIssue
 	const filing = noIssues ? " Crew files no issues by itself: use File issues in the thread." : fileIssues ? ` ${ci ? "After the push" : "When the job stops"}, crew files what its steps found, with your login. This is model text.` : "";
 	// Local jobs need a clean checkout too: untracked files count, and the job is cancelled at once (#83).
 	if (!ci) parts.unshift("The folder must have no uncommitted changes, untracked files included, or the job is cancelled at its start.");
-	if (parts.length === 1 && !ci) return { text: `${parts[0]} It plans first, then waits for your approval. ${filing.trim()}`.trim(), danger: false };
+	if (parts.length === 1 && !ci) return { text: `${parts[0]}${skipPlan ? "" : " It plans first, then waits for your approval."} ${filing.trim()}`.trim(), danger: false };
 	return { text: `${parts.join(" ")}${filing}`, danger: true };
 }
 

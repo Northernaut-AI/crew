@@ -10,13 +10,14 @@ import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_G
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
 import type { PickMode, Role } from "./types.ts";
 import { checkPickMode } from "./pick-mode.ts";
+import type { PhaseSkips } from "./phase-skips.ts";
 import { type AskFor, checkAskFor, mergeAskFor } from "./stops.ts";
 
 /**
  * Your own settings for this machine: `<CREW_HOME>/settings.json`. Outside every checkout on purpose, because a
  * worker can write `.crew.json`, so nothing that removes an approval may ever be read from a repo.
  */
-export interface CrewSettings extends OwnerRules {
+export interface CrewSettings extends OwnerRules, PhaseSkips {
 	/** New local jobs pass the plan with no person. A job's own flag beats it. */
 	skipPlanApproval?: boolean;
 	/** New local jobs push and open a PR on an approving review with no person. A job's own flag beats it. */
@@ -117,7 +118,7 @@ export interface RepoSettings extends OwnerRules {
 }
 
 /** What the panel may send to change the settings. */
-export interface SettingsUpdate extends OwnerRules {
+export interface SettingsUpdate extends OwnerRules, PhaseSkips {
 	skipPlanApproval?: boolean;
 	skipPushApproval?: boolean;
 	skipTier2?: boolean;
@@ -151,7 +152,7 @@ export interface SettingsUpdate extends OwnerRules {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -308,7 +309,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
 	if (update.headless === true) next.headless = true;
 	if (update.headless === false) delete next.headless; // off is the default: dropped
-	if (update.runTests !== undefined) next.runTests = update.runTests;
+	for (const key of ["runTests", "skipPlan", "skipReview"] as const) if (update[key] !== undefined) next[key] = update[key];
 	const askFor = update.askFor === undefined ? next.askFor : mergeAskFor(next.askFor, update.askFor);
 	if (askFor) next.askFor = askFor;
 	else delete next.askFor;

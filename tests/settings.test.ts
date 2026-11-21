@@ -246,6 +246,25 @@ describe("what a new job starts with", () => {
 		assert.deepEqual(updateSettings({}, { runTests: true }), { runTests: true }, "the panel sets it too (ADR 0036)");
 	});
 
+	test("skipPlan and skipReview: the setting is the default, the job's own flag beats it, and nothing else turns them on", () => {
+		assert.deepEqual(checkSettings({ skipPlan: true, skipReview: false }), { skipPlan: true, skipReview: false });
+		assert.throws(() => checkSettings({ skipPlan: "yes" }), /skipPlan must be true or false/);
+		assert.throws(() => checkSettings({ skipReview: 1 }), /skipReview must be true or false/);
+		assert.deepEqual(updateSettings({}, { skipPlan: true, skipReview: true }), { skipPlan: true, skipReview: true }, "the panel sets both");
+		assert.deepEqual(resolveRunOptions({ skipPlan: true }, {}), { skipPlan: true });
+		assert.deepEqual(resolveRunOptions({ skipReview: true }, {}), { skipReview: true });
+		assert.deepEqual(resolveRunOptions({ skipPlan: true, skipReview: true }, { skipPlan: false, skipReview: false }), {}, "the job's own flag beats the setting");
+		assert.deepEqual(resolveRunOptions({}, { skipPlan: true, skipReview: true }), { skipPlan: true, skipReview: true });
+		assert.deepEqual(resolveRunOptions({ headless: true, autoApprove: true }, { autoApprove: true }, false, true), SKIPS, "neither headless, the old shorthand nor the proof of the gate skips a phase");
+	});
+
+	test("no gate: skipping a phase is refused like an approval, and the setting does not apply (ADR 0045)", () => {
+		assert.throws(() => resolveRunOptions({}, { skipReview: true }, true), /skipping an approval or a step needs the permission gate/);
+		assert.throws(() => resolveRunOptions({}, { skipPlan: true }, true), /needs the permission gate/);
+		assert.deepEqual(resolveRunOptions({ skipPlan: true, skipReview: true }, {}, true), {}, "no gate: the global default is not applied");
+		assert.deepEqual(resolveRunOptions({ skipPlan: true, skipReview: true }, { skipPlan: false }, true), {}, "an opt-out is no skip, so it is no error");
+	});
+
 	test("skipMergeApproval is no setting: neither the file nor the panel can carry it (#267, ADR 0028)", () => {
 		assert.throws(() => updateSettings({}, { skipMergeApproval: true } as never), /unknown field: skipMergeApproval/);
 		assert.throws(() => checkSettings({ skipMergeApproval: true } as never), /unknown setting: skipMergeApproval/, "a file with the key is refused whole, never read");

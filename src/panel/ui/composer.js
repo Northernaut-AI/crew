@@ -5,7 +5,8 @@ import { esc, filingFlags, folderName, MAX_COST_CAP_USD, newJobNotice } from "/r
 import { capFieldValue, capLabel, unlimitedBox } from "/budget.js";
 import { modelRows, ROLE_INFO } from "/models.js";
 import { LIST_RISK } from "/rules.js";
-import { $, notify, perform, pref, state } from "/core.js";
+import { $, changedSwitch, notify, perform, pref, state } from "/core.js";
+import { phaseNotice, phaseRows } from "/phase.js";
 import { rememberFolder } from "/picker.js";
 import { pickModeSelect } from "/pick-mode.js";
 import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, readModelRows, skipFlags } from "/settings.js";
@@ -52,6 +53,7 @@ function optionsHtml(defaults) {
 			<input type="checkbox" id="nj-skip-plan" hidden data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}>
 			${ask("push", "Ask me before the PR", "crew stops for you after the review, before the push.", "When the review says APPROVE, crew pushes and opens a PR. It still stops for you on the stop list, and merges only with Merge my PRs on in Settings.")}
 			<input type="checkbox" id="nj-skip-push" hidden data-initial="${defaults.skips.push ? "1" : "0"}" ${defaults.skips.push ? "checked" : ""}>
+			${phaseRows("nj", defaults.phase)}
 			<div class="setting"><div class="grow"><label for="nj-skip-merge">Merge it for me</label><p class="when-off" id="nj-skip-merge-off">You merge the PR yourself, or Merge my PRs does when you approved nothing.</p><p class="when-on warn" id="nj-skip-merge-on">crew merges the PR with no person approving, when every check passed and the review approved this commit. Never a Tier 2 change or one over the cost cap.</p></div>
 			<input type="checkbox" role="switch" class="switch" id="nj-skip-merge" aria-describedby="nj-skip-merge-on nj-skip-merge-off"></div>
 			<div class="setting col"><div class="grow"><label for="nj-approvals">Who is asked</label><p id="nj-approvals-help" class="muted">Default follows Settings, Rules. The list mode asks you only for what that list names.</p></div>
@@ -121,7 +123,9 @@ export function updateJobNotice() {
 	if ($("#nj-engine-wrap")) $("#nj-engine-wrap").hidden = ci;
 	$("#nj-pick-wrap").hidden = ci; // #381: the model picker never runs in a CI job
 	for (const k of ["plan", "push"]) $(`#nj-ask-${k}`).checked = !$(`#nj-skip-${k}`).checked; // engineSwitched may have changed a skip
-	const n = (state.jobNotice = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, skipMergeApproval: $("#nj-skip-merge").checked, ...filingFlags(ci, $("#nj-issues").checked) }));
+	const base = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, skipMergeApproval: $("#nj-skip-merge").checked, skipPlan: $("#nj-skip-planner").checked, ...filingFlags(ci, $("#nj-issues").checked) });
+	const phase = phaseNotice({ ci, skipPlan: $("#nj-skip-planner").checked, skipReview: $("#nj-skip-reviewer").checked, skipPushApproval: $("#nj-skip-push").checked });
+	const n = (state.jobNotice = { text: [base.text, phase.text].filter(Boolean).join(" "), danger: base.danger || phase.danger });
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";
 	el.innerHTML = esc(n.text);
@@ -151,7 +155,7 @@ async function startJob(t) {
 		...(issue ? { issue } : { task }),
 		...(ci ? { confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked } : {}),
 		...filingFlags(ci, $("#nj-issues").checked),
-		...(ci ? {} : skipFlags("nj", state.jobDefaults.api)), // a default stays the CLI's, with its own gate proof; another engine sends what it shows
+		...(ci ? {} : { ...skipFlags("nj", state.jobDefaults.api), ...changedSwitch("nj-skip-planner", "skipPlan"), ...changedSwitch("nj-skip-reviewer", "skipReview") }), // a default stays the CLI's, with its own gate proof; another engine sends what it shows
 		...(!ci && $("#nj-skip-merge")?.checked ? { skipMergeApproval: true } : {}), // the box only: never a default, never from Settings (ADR 0028)
 		...(!ci && $("#nj-approvals")?.value ? { approvals: $("#nj-approvals").value } : {}), // "": Default, no --approvals (ADR 0029)
 		...(!ci && $("#nj-base").value.trim() ? { base: $("#nj-base").value.trim() } : {}),
@@ -194,7 +198,7 @@ document.addEventListener("click", async (ev) => {
 document.addEventListener("change", (ev) => {
 	if (ev.target.dataset?.capUnlimited) $(`#${ev.target.dataset.capUnlimited}`).disabled = ev.target.checked; // #396: every "No job cap" box (unlimitedBox)
 	if (ev.target.id === "nj-approvals") $("#nj-approvals-warn").hidden = ev.target.value !== "list";
-	if (ev.target.id === "nj-skip-merge") return updateJobNotice();
+	if (["nj-skip-merge", "nj-skip-planner", "nj-skip-reviewer"].includes(ev.target.id)) return updateJobNotice();
 	const k = /^nj-ask-(plan|push)$/.exec(ev.target.id)?.[1];
 	if (!k) return;
 	$(`#nj-skip-${k}`).checked = !ev.target.checked;

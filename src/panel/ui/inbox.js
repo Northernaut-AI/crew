@@ -59,7 +59,7 @@ export function waitReason(job) {
 	if (parkedOn(job)) return parkedLine(job);
 	if (stalled(job)) return "No process runs it. Resume or reject it.";
 	if (job.status === "awaiting_plan_approval") return "The plan is ready for you to read.";
-	if (job.status === "awaiting_push_approval") return job.verdict ? `The review says ${job.verdict}. Ready to push.` : "The review is ready. Ready to push.";
+	if (job.status === "awaiting_push_approval") return job.verdict ? `The review says ${job.verdict}. Ready to push.` : job.skipReview ? "No reviewer read this diff. Ready to push." : "The review is ready. Ready to push."; // a skipped review has no verdict (ADR 0045)
 	if (job.status === "needs_human" && job.syncMerge?.files?.length) return `${job.syncMerge.base} moved and conflicts with this branch.`;
 	if (job.status === "over_budget") return asksNewCap(job) ? "It reached its cost cap. Continue with a new cap?" : "It reached its cost cap.";
 	if (job.status === "failed") return `Failed: ${cut(stopText(job))}`;
