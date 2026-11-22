@@ -29,7 +29,7 @@ The two tests in `tests/sandbox.integration.test.ts` need Docker. There is no li
 - Tier 2 has no list in this repo: no `risk-map.yml` (ADR 0032). With no map, crew uses its built-in list (`package.json`, `.github/**`, `.env*`, `.npmrc`, `migrations/**` and the like), the gate's own rules, and the `tier2Paths` the code owner sets in crew's settings (Settings, Files that need a person). The code owner approves those. Change that list in the settings, not in the repo.
 - Write an ADR first when a change adds a dependency, or changes the gate, the engine, the sandbox or the approval rules. Write it in the same PR; do not wait for a person.
 - Headless (ADR 0036): the owner decides in crew's settings (`headless`, `askFor`) where crew still asks a person. Where a stop row is off, no person approves it. Then an agent may change any file of this repo: the engine, the gate rules, the sandbox, the auth and approval code, Tier 2 files and these docs. A job must not stop and wait on its own for a rule in this file. The one closed area is crew's own state (the panel token, `settings.json`, `jobs/`): the permission gate refuses a step there. That is a refusal, not a stop row.
-- No source file over 400 lines (`tests/repo-hygiene.test.ts`).
+- No source file over 30000 bytes, counted with LF line ends (`tests/repo-hygiene.test.ts`, ADR 0049). Split a file by responsibility; do not pack lines.
 - Every change gets a line under `## [Unreleased]` in `CHANGELOG.md`.
 - Commits: say why. A commit that changes a Tier 2 file says `Tier 2: <files>` in its body. No attribution lines (no `Co-Authored-By`, no "Generated with"). Never `--no-verify`.
 - No `any`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`, and do not loosen `tsconfig.json`.
