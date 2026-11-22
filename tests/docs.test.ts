@@ -96,7 +96,7 @@ describe("handbook", () => {
 		assert.match(runner, /KEEP_RUNS = 200;/);
 		assert.match(runner, /KEEP_DAYS = 30;/);
 		for (const c of ["panel", "configuration"]) assert.match(chapter(c), /beyond the newest 200, or older than 30 days/, c);
-		assert.match(read("src/cli.ts"), /portText === undefined \? 4317 :/);
+		assert.match(read("src/cli-options.ts"), /portText === undefined \? 4317 :/);
 		assert.match(chapter("cli"), /\| `--port <n>` \| 4317 \|/);
 		assert.match(read("src/config.ts"), /TEST_TIMEOUT_MS = 30 \* 60_000;/);
 		assert.match(chapter("how-it-works"), /\| One CI test command \| 30 minutes \|/);

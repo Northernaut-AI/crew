@@ -7,6 +7,8 @@ This chapter lists every module and every function. `npm test` fails if an expor
 ```
 src/
   cli.ts            command line
+  cli-status.ts     crew status text: a job's summary and its next step
+  cli-options.ts    the flags of crew run, crew panel and crew resume
   cli-args.ts       crew approve and crew reject arguments
   flow.ts           the dispatcher (class Crew)
   flow-steps.ts     helpers of the dispatcher
@@ -49,6 +51,7 @@ src/
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
   job-events.ts     each stop for a person and each person's answer, on the job (#177)
   bench.ts          crew bench: past jobs again in scratch worktrees (#178)
+  bench-format.ts   what `crew bench` prints, out of bench.ts for the file limit (#385)
   budget.ts         the spending cap for all jobs
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
@@ -56,8 +59,11 @@ src/
   git-push.ts       where crew pushes, and the push itself (#80)
   gh-hosts.ts       whether origin is a GitHub host: no PR, no auto merge, no issue filing when it is not (#223)
   prompts.ts        role prompts
+  prompts-picker.ts the model picker's prompt (#386)
+  prompts-review.ts the reviewer prompt's notes: plan scope, tests, earlier reviews, merges
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
+  settings-update.ts the settings after a save from the panel (#399)
   house-rules.ts    your house rules: the size limit, the folder override, the block every step gets (#272)
   tier2-lists.ts    the built-in Tier 2 lists, what tier2Exclude may remove, the Tier 2 glob checks
   types.ts          shared types
@@ -83,6 +89,7 @@ src/
   gate-proof.ts     proof that the permission gate loads (#188)
   rules-age.ts      whether the gate rules crew runs are older than ~/dev or crew's pin (#221)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
+  auto-merge-checks.ts why an auto merge waits: the checks, the PR's state (#116)
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
@@ -137,6 +144,14 @@ scripts/setup.sh    hooks, dev dependencies and tests
 | `printable` | GitHub's text (a file name in an auto merge result) as a terminal may show it: ESC sequences (CSI, OSC) and control characters removed, tab and newline kept (#279). `crew status` and `crew run` print the result through it. |
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
+
+## src/cli-status.ts
+
+Out of `src/cli.ts` for the file limit (#399): `summary` and `shownAnswers` are described in the `src/cli.ts` section, which exports them too.
+
+## src/cli-options.ts
+
+Out of `src/cli.ts` for the file limit (#399): `runArgs`, `panelArgs` and `resumeArgs` are described in the `src/cli.ts` section, which exports them too.
 
 ## src/flow-stops.ts
 
@@ -1085,6 +1100,14 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `Bench` | The run. Each job replays with its own sandbox decision: in a container with its saved `sandboxCfg` (checked first by `noSandbox`: the engine, `sandboxBashProven`, `probeDocker`), else on the host, whatever today's config says (#186 review I5). Each step's allowed list, repo scripts and sandbox grants are built with `allowedFor` and `inSandboxNoNetwork` on the replay's own state (#245), so a host replay gets no allowed list (a host job that opted in to crew's test run keeps it), and `scriptShell` goes with the repo's script commands, as in the job flow (#260). Methods: `run`, `replay`, `noSandbox`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
 | `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost (#354). |
 
+## src/bench-format.ts
+
+Out of `src/bench.ts` for the file limit (#385); `src/bench.ts` re-exports `formatBench`.
+
+| Name | Purpose |
+| --- | --- |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost. |
+
 ## src/git-guard.ts
 
 Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the filter drivers in the tree's git config. A step could write one, so crew pins them when a job starts (#80).
@@ -1180,6 +1203,21 @@ The base branch (#131), for `src/actions.ts`.
 | `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What crew adds to the reviewer skill's rules on what may block (#183), what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
+## src/prompts-picker.ts
+
+The model picker's prompt, out of `src/prompts.ts` for the file limit (#386); `src/prompts.ts` re-exports `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts` and `pickerPrompt`, which stay described in the `src/prompts.ts` section.
+
+## src/prompts-review.ts
+
+The notes the reviewer's prompt adds, out of `src/prompts.ts` for the file limit (#386).
+
+| Name | Purpose |
+| --- | --- |
+| `planScopeNote` | The approved plan's `Out of scope:` and `Verify:` lines, as data for the reviewer. |
+| `testsNote` | What crew measured on this commit when the job runs its tests locally. |
+| `laterReviewNote` | Everything before this review: the findings already filed and the last review. |
+| `mergedNote`, `conflictFixNote` | A base merged in since the last review (#131); and a conflict fix job's merge and its resolutions (#94). |
+
 ## src/host-class-x.ts
 
 A scrubbed host step for class X (ADR 0040, #273).
@@ -1250,6 +1288,15 @@ The money keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 | `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
+
+## src/settings-update.ts
+
+Out of `src/settings.ts` for the file limit (#399): `updateSettings` is described in the `src/settings.ts` section, which re-exports it. It reads `BOOLEANS`, `checkTier2`, `checkSettings` and `repoKey` from there.
+
+| Name | Purpose |
+| --- | --- |
+| `BOOLEANS` | The settings keys that hold a true or false. |
+| `checkTier2` | Refuses a `tier2` that is not one of `ask`, `proposal` and `skip`. |
 
 ## src/owner-rules.ts
 
@@ -1633,6 +1680,16 @@ Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own pr
 | `watchAutoMerges` | The panel's waiter: a timer that runs the same looks every 15 seconds, one pass at a time. |
 | `mergeDeps` | The real gh, git and push, run from crew's home. |
 | `closeOnStop` | A rejected or cancelled job's open phase ends: crew leaves its PR as it is. |
+
+## src/auto-merge-checks.ts
+
+Out of `src/auto-merge.ts` for the file limit (#399).
+
+| Name | Purpose |
+| --- | --- |
+| `few` | The first five names, then "and n more". |
+| `notYet` | Why crew does not merge now, re-validated from GitHub: a reason to wait, `{ leave }` for good, `{ noCi }`, or undefined. |
+| `PrNow` | The PR as `readListPr` reads it. |
 
 ## src/merge-gh.ts
 

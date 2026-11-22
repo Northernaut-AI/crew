@@ -1,15 +1,12 @@
 #!/usr/bin/env node
-import { dirname, join, resolve } from "node:path";
-import { isLoopback } from "./panel/host.ts";
-import { GitActions, SAFE_BRANCH } from "./actions.ts";
+import { dirname, join } from "node:path";
+import { GitActions } from "./actions.ts";
 import { boardMain } from "./board-cli.ts";
 import { readFixablePr, startFixJob } from "./fix-pr.ts";
 import { readConflictFix } from "./fix-conflicts.ts";
 import { readReviewFix } from "./fix-review.ts";
 import { mergePr, readyPr } from "./pr.ts";
 import { catchesUp, catchUpAutoMerges, driveAutoMerge, mergeAfterApprove, mergeDeps } from "./auto-merge.ts";
-import { shownCommand } from "./engines/durable-gate.ts";
-import { asksHash } from "./flow-asks.ts";
 import { layersRulesProblem } from "./decisions.ts";
 import { rulesAgeProblem } from "./rules-age.ts";
 import { realExec } from "./panel/health.ts";
@@ -18,10 +15,9 @@ import { refusedInStep } from "./step-guard.ts"; // a crew step gets no person-o
 export { refusedInStep } from "./step-guard.ts";
 import { precedentsMain } from "./precedents-cli.ts";
 import { summaryLines, summaryReport } from "./calls.ts";
-import { fallbackNotes } from "./flow-fallback.ts";
 import { proposalPreview } from "./flow-proposal.ts";
-import { CI_DROP_ENV, CiGitActions, ciMain, optionValue, parseCostCap, publishMain } from "./ci.ts";
-import { type CostCap, operatorModels, parseModelArgs, type RoleModels, withJobModels } from "./config.ts";
+import { CI_DROP_ENV, CiGitActions, ciMain, publishMain } from "./ci.ts";
+import { operatorModels, withJobModels } from "./config.ts";
 import { createEngine, engineKind, jobEngine } from "./engines/select.ts";
 import { configModels, gateRulesRepo, jobGateProven } from "./gate-proof.ts";
 import { Crew } from "./flow.ts";
@@ -29,16 +25,17 @@ import { chatMain } from "./chat-cli.ts";
 import { improveMain } from "./improve-cli.ts";
 import { logMain } from "./log-cli.ts";
 import { retroMain } from "./retro-cli.ts";
-import { APPROVALS, type Approvals } from "./owner-rules.ts";
 import { issuesLine } from "./issues.ts";
-import { readSettings, resolveRunOptions, SETTINGS_ENGINES, type SettingsEngine, settingsConfigFor } from "./settings.ts";
+import { shownAnswers, summary } from "./cli-status.ts";
+export { shownAnswers };
+import { readSettings, resolveRunOptions, settingsConfigFor } from "./settings.ts";
 import { proofOnlySkips } from "./run-options.ts";
 import { benchMain, realBench, statsMain } from "./stats-cli.ts";
 import { dropSentCap, dropUndenies, withJobLock } from "./job-lock.ts";
 import { crewHome, DELETABLE, holdsIssue, Store } from "./store.ts";
-import type { Job, PickMode } from "./types.ts";
-import { pickModeArg } from "./pick-mode.ts";
-import { pickSkipsArg } from "./pick-phases.ts";
+import type { Job } from "./types.ts";
+import { panelArgs, resumeArgs, runArgs } from "./cli-options.ts";
+export { panelArgs, resumeArgs, runArgs };
 import { phaseSkipNotes } from "./phase-skips.ts";
 
 export { boardIssueArg } from "./board-cli.ts";
@@ -98,79 +95,6 @@ const HELP = `crew: planner -> worker -> reviewer, with human approvals
                                       --seen: when you last looked at each issue (GitHub's updatedAt); a newer issue is refused
   crew panel [--port 4317] [--host <ip>] [--insecure-http] [--allow-plain] [--new-token]   web control panel for your phone (localhost only unless you pass --host)`;
 
-const NEXT: Partial<Record<Job["status"], string>> = {
-	awaiting_plan_approval: "read the plan (crew log <job> planner), then: crew approve <job>",
-	awaiting_push_approval: "check the review (crew log <job> reviewer), then: crew approve <job>",
-	needs_human: "read the note and crew log <job>; crew approve <job> goes on as the note says (the last review to the worker, a worker resolves a base-branch conflict), or fix it by hand first and approve to review your change; or crew reject <job>",
-	failed: "see the note; fix the cause, then crew resume <job>",
-	over_budget: "continue with a higher cap: crew resume <job> --cost-cap <usd or unlimited> (not for CI jobs), or crew reject <job>",
-	proposal: "Tier 2: read the proposal (CI: ci.proposal in the job file; else the plan, crew log <job> planner); a human makes the change. A board job: crew approve <job> shows the comment, crew approve <job> --post posts it on the issue under your gh login and ends the job, crew reject <job> drops it; else copy it by hand. Auto-pick leaves the issue either way: start it by hand",
-	ready: "hand-off written: crew publish --handoff <dir> --repo <path> pushes it and opens the draft PR",
-};
-
-const CI_PUSH_NEXT = "check the review (crew log <job> reviewer), then: crew approve <job>  (plain git push and a draft PR)";
-
-/** The answers `crew status` shows: the last 5, and every deny without you not undone, for its undo id (#221). */
-export const shownAnswers = (job: Pick<Job, "answers">): NonNullable<Job["answers"]> => (job.answers ?? []).filter((a, i, all) => i >= all.length - 5 || (a.cause === "deny" && a.result !== "failed"));
-
-function summary(job: Job): string {
-	const next = job.ci && job.status === "awaiting_push_approval" ? CI_PUSH_NEXT : NEXT[job.status];
-	const issues = issuesLine(job);
-	const lines = [
-		`${job.id}  ${job.status}  round ${job.round}  $${job.costTotal.toFixed(2)}/${job.costCap}  ${job.repo}`,
-		`  task: ${job.task}`,
-		...(job.note ? [`  note: ${job.note}`] : []),
-		...(job.gateWarning && !["done", "cancelled"].includes(job.status) ? [`  warning: ${job.gateWarning}`] : []),
-		...fallbackNotes(job).map((n) => `  fallback: ${n}`),
-		...(job.repoCommands?.length ? [`  repo scripts: ${job.repoCommands.join(", ")}  (exact grants, where this job has an allowed list)`] : []),
-		...shownAnswers(job).map((a) => `  answered without you (${a.kind}${a.result ? `, ${a.result}` : ""}): ${a.text}`),
-		...(job.status === "needs_human" && job.pendingCommands?.length ? [...job.pendingCommands.map((p) => `  waits on: ${p.why ? `[${p.why}, cannot be granted] ` : ""}${shownCommand(p.command)}${p.rule ? `  (rule: ${p.rule})` : ""}`), `  asks: ${asksHash(job)}  (crew approve ${job.id} --asks ${asksHash(job)})`] : []),
-		...(job.prUrl ? [`  PR: ${job.prUrl}`] : []),
-		...(job.autoMerge?.result ? [`  auto merge: ${printable(job.autoMerge.result)}`] : []),
-		...(issues ? [`  ${issues}`] : []),
-		...(next ? [`  next: ${next.replaceAll("<job>", job.id)}`] : []),
-	];
-	return lines.join("\n");
-}
-
-const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine", "--approvals", "--pick-mode"];
-const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--skip-merge-approval", "--no-skip-merge-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements", "--skip-plan", "--no-skip-plan", "--skip-review", "--no-skip-review", "--pick-skips", "--no-pick-skips"];
-
-/** `crew run` options, without --ci. A CI-only flag is an error: ignoring it would do what you tried to rule out. */
-export function runArgs(args: string[], cwd = process.cwd()): { task: string; repo: string; base?: string; noIssues?: boolean; autoApprove?: boolean; skipPlanApproval?: boolean; skipPushApproval?: boolean; skipPlan?: boolean; skipReview?: boolean; pickSkips?: boolean; skipMergeApproval?: boolean; runTests?: boolean; triage?: boolean; fileEnhancements?: boolean; engine?: SettingsEngine; approvals?: Approvals; models?: RoleModels; costCap?: CostCap; pickMode?: PickMode } {
-	for (const flag of ["--confirm-pr", "--run-hooks"]) if (args.includes(flag)) throw new Error(`${flag} needs --ci`);
-	// A typo in an opt-out (`--no-auto-aprove`) must not leave the global skip on (#77).
-	for (let i = 0; i < args.length; i++) {
-		if (RUN_VALUE_OPTIONS.includes(args[i])) i++;
-		else if (args[i].startsWith("--") && !RUN_FLAGS.includes(args[i])) throw new Error(`unknown option ${args[i]} (see crew help)`);
-	}
-	const choice = (on: string, off: string) => {
-		if (args.includes(on) && args.includes(off)) throw new Error(`choose one of ${on} and ${off}`);
-		return args.includes(on) ? true : args.includes(off) ? false : undefined;
-	};
-	const task = positional(args, RUN_VALUE_OPTIONS).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd or unlimited>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-plan | --no-skip-plan] [--skip-review | --no-skip-review] [--pick-skips | --no-pick-skips] [--skip-merge-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>] [--pick-mode <cost|moderate|best>]');
-	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
-	const pickMode = pickModeArg(args);
-	const noIssues = choice("--no-issues", "--file-issues");
-	const autoApprove = choice("--auto-approve", "--no-auto-approve");
-	const skipPlanApproval = choice("--skip-plan-approval", "--no-skip-plan-approval");
-	const skipPushApproval = choice("--skip-push-approval", "--no-skip-push-approval");
-	const skipMergeApproval = choice("--skip-merge-approval", "--no-skip-merge-approval");
-	const [skipPlan, skipReview, pickSkips] = [choice("--skip-plan", "--no-skip-plan"), choice("--skip-review", "--no-skip-review"), pickSkipsArg(args)]; // ADR 0045, ADR 0046
-	const runTests = choice("--run-tests", "--no-run-tests");
-	const triage = choice("--triage", "--no-triage");
-	const fileEnhancements = choice("--file-enhancements", "--no-file-enhancements");
-	const models = parseModelArgs(args);
-	const base = optionValue(args, "--base");
-	if (base !== undefined && !SAFE_BRANCH.test(base)) throw new Error("--base must be a branch name");
-	const engine = optionValue(args, "--engine");
-	if (engine !== undefined && !SETTINGS_ENGINES.includes(engine as SettingsEngine)) throw new Error(`--engine must be one of ${SETTINGS_ENGINES.join(", ")}`);
-	const approvals = optionValue(args, "--approvals");
-	if (approvals !== undefined && !APPROVALS.includes(approvals as Approvals)) throw new Error(`--approvals must be one of ${APPROVALS.join(", ")}`);
-	return { task, repo: resolve(optionValue(args, "--repo") ?? cwd), ...(base ? { base } : {}), ...(noIssues !== undefined ? { noIssues } : {}), ...(autoApprove !== undefined ? { autoApprove } : {}), ...(skipPlanApproval !== undefined ? { skipPlanApproval } : {}), ...(skipPushApproval !== undefined ? { skipPushApproval } : {}), ...(skipPlan !== undefined ? { skipPlan } : {}), ...(skipReview !== undefined ? { skipReview } : {}), ...(pickSkips !== undefined ? { pickSkips } : {}), ...(skipMergeApproval !== undefined ? { skipMergeApproval } : {}), ...(runTests !== undefined ? { runTests } : {}), ...(triage !== undefined ? { triage } : {}), ...(fileEnhancements !== undefined ? { fileEnhancements } : {}), ...(engine ? { engine: engine as SettingsEngine } : {}), ...(approvals ? { approvals: approvals as Approvals } : {}), ...(models ? { models } : {}), ...(costCap !== undefined ? { costCap } : {}), ...(pickMode ? { pickMode } : {}) };
-}
-
 /** A CI job keeps its rules in whichever process approves or resumes it: no tokens for Pi, plain push, draft PR, its own base. */
 export function partsFor(job: Pick<Job, "ci" | "prBase">): { actions: GitActions; dropEnv: string[] } {
 	if (!job.ci) return { actions: new GitActions(), dropEnv: [] };
@@ -182,34 +106,6 @@ export function partsFor(job: Pick<Job, "ci" | "prBase">): { actions: GitActions
 /** Inside a caller's try: a bad CREW_MODELS becomes that caller's error. */
 function ciConfig(home: string) {
 	return settingsConfigFor(home, operatorModels(process.env.CREW_MODELS));
-}
-
-/** `crew panel` options. The host stays on this machine unless you name another one on purpose. */
-export function panelArgs(args: string[]): { port: number; host: string; exposed: boolean; allowPlain?: boolean; insecureHttp?: boolean; newToken?: boolean } {
-	const opt = (name: string) => {
-		const i = args.indexOf(name);
-		if (i >= 0 && args[i + 1] === undefined) throw new Error(`${name} needs a value`);
-		return i >= 0 ? args[i + 1] : undefined;
-	};
-	const unknown = args.find((a, i) => a.startsWith("--") && !["--host", "--port", "--allow-plain", "--insecure-http", "--new-token"].includes(a) && !["--host", "--port"].includes(args[i - 1])); if (unknown) throw new Error(`unknown option ${unknown}: crew panel takes --port, --host, --insecure-http, --allow-plain and --new-token`);
-	const host = opt("--host") ?? "127.0.0.1";
-	if (!/^[A-Za-z0-9.:_-]+$/.test(host) || host.startsWith("-")) throw new Error("--host must be an IP address or host name");
-	const portText = opt("--port");
-	const port = portText === undefined ? 4317 : Number(portText);
-	if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error("--port must be a number from 1 to 65535");
-	return { port, host, exposed: !isLoopback(host), ...(args.includes("--allow-plain") ? { allowPlain: true } : {}), ...(args.includes("--insecure-http") ? { insecureHttp: true } : {}), ...(args.includes("--new-token") ? { newToken: true } : {}) };
-}
-
-/** `crew resume` options. A bad --cost-cap is an error: resuming at the old cap would look like it worked. */
-export function resumeArgs(args: string[]): { id?: string; costCap?: CostCap; pickMode?: PickMode; capOnly?: true } {
-	const id = positional(args, ["--cost-cap", "--pick-mode"])[0];
-	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
-	const pickMode = pickModeArg(args); // #381
-	const capOnly = args.includes("--cap-only");
-	if (capOnly && costCap === undefined && !pickMode) throw new Error("--cap-only needs --cost-cap or --pick-mode: crew resume <job> --cost-cap <usd> --cap-only");
-	if (costCap === undefined && !pickMode) return { id };
-	if (!id) throw new Error(costCap === undefined ? "--pick-mode needs a job: crew resume <job> --pick-mode <mode>" : "--cost-cap needs a job: crew resume <job> --cost-cap <usd>");
-	return { id, ...(costCap !== undefined ? { costCap } : {}), ...(pickMode ? { pickMode } : {}), ...(capOnly ? { capOnly: true as const } : {}) };
 }
 
 export const UNFINISHED: Job["status"][] = ["planning", "reproducing", "working", "reviewing", "pushing", "failed"];
