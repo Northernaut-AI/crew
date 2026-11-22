@@ -28,18 +28,19 @@ const home = (settings: object) => {
 const job = (over: Partial<Job> = {}): Job => ({ ...newJob("t", tempDir("crew-3b-repo-"), DEFAULTS, {}, home({})), ...over });
 const parsed = (json: string | undefined) => JSON.parse(json ?? "null") as { off?: string[]; list?: number; run?: number } | null;
 const noRead = () => false;
-const LIST_IDS = ["find", "sed", "uniq", "cut", "tr", "nl", "diff", "cmp", "stat", "file", "basename", "dirname", "realpath", "du", "df", "date", "uname", "arch", "whoami", "docker-ps", "docker-images", "docker-info", "docker-version", "docker-context-ls", "docker-volume-ls", "docker-network-ls", "gofmt", "npm-test", "npm-run", "pnpm-test", "pnpm-run", "yarn-test", "yarn-run", "yarn", "npx", "make", "pytest", "python-pytest", "python3-pytest", "go-test", "go-vet", "go-build", "cargo-test", "cargo-check", "cargo-clippy", "cargo-build", "cargo-fmt", "rustfmt", "tsc", "flutter-test", "flutter-analyze", "dart-test", "dart-analyze", "eslint", "prettier", "mypy", "ruff"].map((n) => `list:${n}`);
+const LIST_IDS = ["find", "uniq", "cut", "tr", "nl", "diff", "cmp", "stat", "file", "basename", "dirname", "realpath", "du", "df", "date", "uname", "arch", "whoami", "docker-ps", "docker-images", "docker-info", "docker-version", "docker-context-ls", "docker-volume-ls", "docker-network-ls", "gofmt", "npm-test", "npm-run", "pnpm-test", "pnpm-run", "yarn-test", "yarn-run", "yarn", "npx", "make", "pytest", "python-pytest", "python3-pytest", "go-test", "go-vet", "go-build", "cargo-test", "cargo-check", "cargo-clippy", "cargo-build", "cargo-fmt", "rustfmt", "tsc", "flutter-test", "flutter-analyze", "dart-test", "dart-analyze", "eslint", "prettier", "mypy", "ruff"].map((n) => `list:${n}`);
 
-describe("the gate pin at northernaut-pi 5914414", () => {
-	test("the pin, CI's two checkouts and the fixture name the same commit; the schema is 5", () => {
+describe("the gate pin at northernaut-pi (ADR 0010: nested-repo, worktree-delete; list:sed gone)", () => {
+	test("the pin, CI's two checkouts and the fixture name the same commit; the schema is 6", () => {
 		const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-		assert.equal(PI_PIN, "5914414b7fe2566b8191c6222a51aac3d91470f9");
+		assert.match(PI_PIN, /^[0-9a-f]{40}$/);
 		assert.equal(read(".github/workflows/ci.yml").split(`ref: ${PI_PIN}`).length, 3, "both checkouts");
-		assert.match(read("tests/fixtures/gate-rules.ts").split("\n")[0], /at commit 5914414 \(#108/);
-		assert.equal(gate.GATE_RULES_SCHEMA, 5);
+		assert.ok(read("tests/fixtures/gate-rules.ts").split("\n")[0].includes(`at commit ${PI_PIN.slice(0, 7)} (crew#338`), "the fixture's header");
+		assert.equal(gate.GATE_RULES_SCHEMA, 6);
+		assert.ok(gate.GATE_ROWS.some((r) => r.id === "nested-repo") && gate.GATE_ROWS.some((r) => r.id === "worktree-delete"));
 	});
 
-	test("the pinned gate has 57 allow-list rows (27 R and T, 30 X), none locked, and no xargs, column, sw_vers, shfmt or dart format row", () => {
+	test("the pinned gate has 56 allow-list rows (26 R and T, 30 X), none locked, and no sed, xargs, column, sw_vers, shfmt or dart format row", () => {
 		const rows = gate.GATE_ROWS.filter((r) => r.kind === "list");
 		assert.deepEqual(rows.map((r) => r.id), LIST_IDS);
 		assert.ok(rows.every((r) => r.locked === false && r.reason.length > 0));
@@ -56,7 +57,8 @@ describe("the allow list in the Rules view", () => {
 		assert.ok(listed.every((r) => r.action === "allow" && r.canTurnOff === true && !r.locked));
 		assert.deepEqual(listed.find((r) => r.id === "list:nl"), { id: "list:nl", source: "gate", action: "allow", kind: "list", pattern: "list:nl", reason: "nl with the options the gate knows only reads", canTurnOff: true, off: true });
 		assert.equal(listed.find((r) => r.id === "list:gofmt")?.reason, "gofmt formats files inside the project");
-		assert.ok(rows.filter((r) => r.kind !== "list").every((r) => r.action !== "allow"), "a row of another kind still refuses or asks");
+		assert.ok(rows.filter((r) => r.kind !== "list" && r.id !== "worktree-delete").every((r) => r.action !== "allow"), "a row of another kind still refuses or asks");
+		assert.equal(rows.find((r) => r.id === "worktree-delete")?.action, "allow", "but worktree-delete allows (crew#389)");
 		const folder = tempDir("crew-3b-folder-");
 		const inFolder = rulesView(updateSettings({ turnedOff: ["list:nl"] }, { repo: folder, turnedOff: ["list:du"] }), folder, view).rows;
 		assert.equal(inFolder.find((r) => r.id === "list:nl")?.inherited, true, "off for all folders shows in a folder");
@@ -66,10 +68,10 @@ describe("the allow list in the Rules view", () => {
 	test("the section shows them in their own group, with what turning one off does; the group is absent with a gate that has no list", () => {
 		const html = rulesSection(rulesView({ turnedOff: ["list:nl"] }, undefined, view), "");
 		assert.equal(LIST_GROUP, "Allow list (with compound commands per part)");
-		const group = html.slice(html.indexOf(`<summary>${LIST_GROUP} (57)</summary>`));
+		const group = html.slice(html.indexOf(`<summary>${LIST_GROUP} (56)</summary>`));
 		assert.ok(group.startsWith("<summary>"), "the group with its count");
 		assert.match(group, /<li data-rule="list:nl"><span class="chip">Gate<\/span> <code>list:nl<\/code> <span class="chip">Allowed<\/span> <span class="muted">nl with the options the gate knows only reads<\/span> <label class="check"><input type="checkbox" data-off-id="list:nl" checked> /);
-		assert.equal((group.match(/data-off-id="list:/g) ?? []).length, 57, "a checkbox for each");
+		assert.equal((group.match(/data-off-id="list:/g) ?? []).length, 56, "a checkbox for each");
 		assert.ok(!group.includes('data-rule="danger:'), "no refusing row in it");
 		const locked = html.slice(html.indexOf("<summary>Gate, locked"), html.indexOf(`<summary>${LIST_GROUP}`));
 		assert.ok(locked.includes('data-rule="danger:') && !locked.includes('data-rule="list:'), "and no list row among the refusing rows");

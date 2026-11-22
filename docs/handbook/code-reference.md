@@ -786,7 +786,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 
 | Name | Purpose |
 | --- | --- |
-| `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. |
+| `GateRules`, `GateInput` | Types: the rules of the permission gate (northernaut-pi ab2a368 or later), and one tool call, with its grants and the settings' Tier 2 globs. From GATE_RULES_SCHEMA 6 (northernaut-pi ADR 0010, crew ADR 0048) also `nestedRepoCommand` (rule `nested-repo`, #335) and `worktreeDelete` (rule `worktree-delete`, #389), which `gateVerdict` calls when the rules have them. |
 | `GATE_RULE_NAMES` | The functions and the class of the gate rules that `DurableEngine` and `ClaudeEngine` need before they start a step (`shellWords` for the Claude Code gate's nested-agent check, #172). |
 | `Tier2Extra` | Crew's changes to the gate's Tier 2 list, as the gate's `Tier2Extra` (a plain list adds; `{ add, exclude }` also leaves built-in entries out, northernaut-pi ADR 0004). |
 | `readOnlyCommand` | `isReadOnly` as the Pi gate calls it, `isReadOnly(command, cwd, bash, platform, fsr, true)` with this call's resolver and `crew` (`bash` true for the bash tool, false for PowerShell; a read-only compound command, ADR 0007; `crew`: a recursive read that reaches a credential file in the project is not read-only, northernaut-pi 6438b4f). Rules with no resolver check (`takesResolver`), no `crew` (`takesCrew`) or no #53 checks (`checksCredentialLeaks`, 3d637f0) give no read-only shortcut: the command goes on to the Tier 2, allowed and Jev checks (fails closed). So Claude Code's `cd "<project>" && cat package.json` is a read, not a Tier 2 refusal. |
