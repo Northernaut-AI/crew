@@ -4,9 +4,9 @@ import { esc, MAX_COST_CAP_USD } from "./render.js";
 /** A job cost cap for people to read: "$5" or "unlimited" (#396). Same as capText in src/config.ts; a test keeps them equal. */
 export const capLabel = (cap) => (cap === "unlimited" ? "unlimited" : `$${cap}`);
 
-/** The box next to the cost cap field `field` (#396, ADR 0041). Checked, it turns the field off (the change listener in composer.js). */
-export const unlimitedBox = (field, checked) => `<div class="flag"><div class="row"><input type="checkbox" id="${field}-unlimited" data-cap-unlimited="${field}" aria-describedby="${field}-unlimited-help"${checked ? " checked" : ""}><label for="${field}-unlimited">No job cap (unlimited)</label></div>
-	<p id="${field}-unlimited-help" class="muted">Needs a cap for all jobs together (Settings).</p></div>`;
+/** The switch under the cost cap field `field` (#396, ADR 0041). On, it turns the field off (the change listener in composer.js). A switch row as
+ * the other toggles in the sheet, so its target is 44 px (#436). */
+export const unlimitedBox = (field, checked) => `<div class="setting"><div class="grow"><label for="${field}-unlimited">No job cap (unlimited)</label><p id="${field}-unlimited-help">Needs a cap for all jobs together (Settings).</p></div><input type="checkbox" role="switch" class="switch" id="${field}-unlimited" data-cap-unlimited="${field}" aria-describedby="${field}-unlimited-help"${checked ? " checked" : ""}></div>`;
 
 /** What a job's cost cap field sends: "unlimited" when its box is checked, else the number typed, else undefined (blank: no change, or crew's default). */
 export const capFieldValue = (text, unlimited) => (unlimited ? "unlimited" : String(text ?? "").trim() ? Number(text) : undefined);

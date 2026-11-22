@@ -10,12 +10,12 @@
 | northernaut-pi | Pi package | The permission gate, the skills and the prompts | `pi list` |
 | GitHub CLI | any recent | Opens PRs, reads issues | `gh auth status` |
 
-Crew has two npm dependencies, for the experimental durable engine. The default engine does not use them, so you do not need `npm install` for normal use.
+Crew has two npm dependencies, for the experimental durable engine. The default engine does not use them, so crew runs without them. Some tests need them and the dev dependencies, so the setup script installs them.
 
 ## Install
 
 1. Clone the repository.
-2. Run the setup script. It sets the Git hooks folder and runs the tests.
+2. Run the setup script. It sets the Git hooks folder, installs the dev dependencies (`npm ci --include=dev --ignore-scripts`) and runs the tests.
 
 ```
 sh scripts/setup.sh

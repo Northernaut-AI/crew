@@ -232,8 +232,8 @@ test("--pick-skips on run: the flag, its opt-out and the refusals (ADR 0046)", (
 });
 
 test("--pick-mode on run and resume; crew run --ci refuses it (#381)", () => {
-	assert.deepEqual(runArgs(["t", "--pick-mode", "cost"], "/r"), { task: "t", repo: "/r", pickMode: "cost" });
-	assert.deepEqual(runArgs(["--pick-mode", "moderate", "fix", "it"], "/r"), { task: "fix it", repo: "/r", pickMode: "moderate" });
+	assert.deepEqual(runArgs(["t", "--pick-mode", "cost"], "/r"), { task: "t", repo: resolve("/r"), pickMode: "cost" });
+	assert.deepEqual(runArgs(["--pick-mode", "moderate", "fix", "it"], "/r"), { task: "fix it", repo: resolve("/r"), pickMode: "moderate" });
 	assert.throws(() => runArgs(["t", "--pick-mode", "cheap"], "/r"), /--pick-mode must be one of cost, moderate, best/);
 	assert.deepEqual(resumeArgs(["j1", "--pick-mode", "best"]), { id: "j1", pickMode: "best" });
 	assert.deepEqual(resumeArgs(["--pick-mode", "cost", "j1", "--cap-only"]), { id: "j1", pickMode: "cost", capOnly: true });

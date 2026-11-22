@@ -12,7 +12,7 @@ logbook, so a job survives a crash or restart and continues where it stopped.
 
 ## Setup
 
-    sh scripts/setup.sh          # hooks + tests
+    sh scripts/setup.sh          # hooks, dev deps, tests
     # ~/.bashrc already has: alias crew='node "$HOME/dev/crew/src/cli.ts"'
 
 ## Use

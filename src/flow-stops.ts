@@ -103,11 +103,13 @@ export async function unattendedPushStop(actions: Actions, job: Job, headSha: st
 
 /**
  * Why a worker round left nothing to commit (#68). When the permission gate blocked the worker's commands (with no answer
- * from Jev it blocks every unchecked command), that is the likely cause, so the note says so and names the first ones.
+ * from Jev it blocks every unchecked command), that is the likely cause, so the note says so and names the first ones, each with its gate rule (#369).
  */
 export function noCommitsNote(job: Job, step: Step): string {
 	const base = `worker made no new commits in round ${job.round}`;
-	const few = (xs: string[]) => `${xs.slice(0, 3).map((c) => `\`${c}\``).join(", ")}${xs.length > 3 ? ", ..." : ""}`;
+	const rules = step.refusalRules ?? {};
+	const named = (c: string) => `\`${c}\`${Object.hasOwn(rules, c) ? ` (rule: ${rules[c]})` : ""}`; // the rule says what to change (#369)
+	const few = (xs: string[]) => `${xs.slice(0, 3).map(named).join(", ")}${xs.length > 3 ? ", ..." : ""}`;
 	const s = (n: number) => (n === 1 ? "" : "s");
 	// A refusal for crew's own state is no Jev matter: no answer from Jev, and no approve, would have let it run.
 	const state = step.crewStateBlocked ?? [];

@@ -89,7 +89,7 @@ docs/
   handbook/         this handbook
   adr/              architecture decisions
 tests/              node:test files, one for each area
-scripts/setup.sh    hooks and tests
+scripts/setup.sh    hooks, dev dependencies and tests
 ```
 
 ## Layers
@@ -146,7 +146,7 @@ Where a job stops, and the note it leaves.
 | `noteRewrite` | The note for a verdict crew rewrote (REQUEST CHANGES with no [must] item counted as APPROVE), and the same fact saved as `verdictRewritten`: a `skipMergeApproval` job is never merged on it (#267). |
 | `doneNote` | A done job whose origin is no GitHub host says ``pushed `crew/<job>` to origin; no PR: origin is not a GitHub host`` (#223). A done review fix names the threads GitHub refused its reply on. |
 | `pushUrlChange`, `pinPushUrl` | `<CREW_HOME>/push-urls.json`: the push URL crew last pushed to from each folder. A job whose origin URL differs stops before an unattended push. |
-| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, and in a sentence of its own what it refused for touching crew's own state. |
+| `noCommitsNote` | The note when a worker round left nothing to commit; names the commands the permission gate blocked, if any, each with its gate rule (`refusalRules`, #369), and in a sentence of its own what it refused for touching crew's own state. |
 | `pushNeedsPerson`, `unattendedPushStop` | Why an approving review still waits for a person with the push skip on: no gate, a changed push URL, a verdict crew rewrote, over the cap; then the stop list on the diff (`stopListPush`, #188). Moved here from `src/flow-steps.ts` for its file limit. |
 
 ## src/tier2-lift.ts
@@ -904,7 +904,7 @@ The spending cap for all jobs (#112): `spendCapUsd` and `spendWindow` in `settin
 | `refuseNewJob` | Throws `no new job: ...` while the cap is reached. `Crew.start`, `crew run --ci` (before it assigns the issue), a board pass, a one-issue or list start, and `crew improve` call it first. |
 | `storeCapReached` | The cap's note for a store's home, or undefined. It reads the job files itself and skips one that cannot be read, with a count on stderr, so one bad file never stops every job. A list run checks it before a fix job. |
 | `capHandedOver` | Whether `crew resume --cost-cap` only hands the cap over (a crew process holds the job, or it waits for a person) and runs nothing. The panel runner lets only such a resume past its busy checks. Same rule as `canChangeCap` in the page. |
-| `remainingUsd` | What a job's next step may still spend: its cap less its spend, or the spending cap less the window's spend and what other jobs' running steps reserved (#200), whichever is less. `runWithFallback` puts it on the step's request (`budgetUsd`), for Claude Code's `--max-budget-usd` (#172). With `reserved` false: real spend only (`reserveBudget` uses it to decide whether to wait). `storeCapReached`, and so `budgetStop` and `refuseNewJob`, count real spend only: a reservation never stops or refuses a job. |
+| `remainingUsd` | What a job's next step may still spend: its cap less its spend, at most `MAX_COST_CAP_USD` for one step (ADR 0047: an unlimited cap reserves no more, and is never Infinity), or the spending cap less the window's spend and what other jobs' running steps reserved (#200), whichever is less. `runWithFallback` puts it on the step's request (`budgetUsd`), for Claude Code's `--max-budget-usd` (#172). With `reserved` false: real spend only (`reserveBudget` uses it to decide whether to wait). `storeCapReached`, and so `budgetStop` and `refuseNewJob`, count real spend only: a reservation never stops or refuses a job. |
 | `reserveChat`, `CHAT_RESERVATION` | A chat's `chatBudget` reserved under the reservations' lock as key `chat` (#303): it must fit in what other reservations left, else nothing is reserved; `release` removes it once the answer's cost is saved. No spending cap: none. |
 | `Reservation`, `RESERVATION_MAX_AGE_MS`, `reservationsFile`, `openReservations`, `reservedUsd` | The spending reservations of running Claude Code steps (#200): `<CREW_HOME>/spend-reservations.json`, a list of `{ job, step, usd, at, pid }`, at most one per job. One whose pid no longer runs is dropped at once; one older than `RESERVATION_MAX_AGE_MS` (1 hour: the engines' 45 min step timeout and a margin) too, as a backstop. No file: none. A file that does not parse, or an entry with no `job`, number `usd` or `at`, or a `pid` that is no positive integer, throws with the file's path and "Delete the file when no job runs". `reservedUsd`: what they hold, but one job's. |
 | `reserveBudget`, `RESERVE_POLL_MS`, `RESERVE_WAIT_MS`, `RESERVATIONS_LOCK_WAIT_MS` | Reserves what a step may spend (`remainingUsd`, read under the lock `spend-reservations` in the jobs folder, the job lock's file lock, by `withWaitedLock` (#225): another process's lock is waited for while its heartbeat is fresh, up to `RESERVATIONS_LOCK_WAIT_MS` (60 s, `lockWaitMs` in tests), then a clear error; a stale one is taken over; a reject stops this wait too). Just before it writes, the lock must still be its own (`stillHeld`), else nothing is written and it fails with "crew lost the lock ... while it was paused"; a rename Windows refuses for a moment (EPERM, EACCES, EBUSY) is tried 10 times, 20 ms apart. A `release` that cannot take the lock appends the reservation to `dropFile` (`<CREW_HOME>/spend-reservations.drop`, `job<TAB>step`) and logs why: every reader leaves it out at once (`openReservations`), and the next lock holder writes the file without it and removes the marks, and returns it with `release`. A job's older reservation is replaced. Under $0.01 left after the others' reservations while real spend is under the cap: it checks again every `RESERVE_POLL_MS` (30 s), for at most `RESERVE_WAIT_MS` (10 min), stops on the job's reject, then throws a resumable error that names the waiting. Under $0.01 by real spend: returns it (the step refuses to start, the loop stops the job as over budget). No spending cap: no file and no lock. |
@@ -2278,7 +2278,7 @@ Pure helpers for money on the page: the spending cap for all jobs on the Setting
 | --- | --- |
 | `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `capLabel` | A job cost cap as text: `$5` or `unlimited` (#396). The same as `capText` in `config.ts`; a test keeps them equal. |
-| `unlimitedBox` | The **No job cap (unlimited)** box next to a cost cap field. Checked, it turns the number field off. |
+| `unlimitedBox` | The **No job cap (unlimited)** switch row under a cost cap field (#436: a switch, so its target is 44 px). On, it turns the number field off. |
 | `capFieldValue` | What a job's cost cap field sends: `"unlimited"` when its box is checked, else the number, else nothing. |
 | `SPEND_WINDOWS` | The window choices and their labels. |
 | `spendNow`, `spendShort` | One sentence: the cap and the spend in its window; and the same in a few words for the row on the Settings list. |

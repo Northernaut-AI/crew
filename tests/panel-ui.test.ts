@@ -1554,8 +1554,9 @@ describe("#396: an unlimited job cap on the page", () => {
 		assert.equal(capFieldValue("", false), undefined);
 		assert.equal(capFieldValue(undefined, undefined), undefined);
 		const box = unlimitedBox("cost-cap", true);
-		assert.match(box, /<input type="checkbox" id="cost-cap-unlimited" data-cap-unlimited="cost-cap" aria-describedby="cost-cap-unlimited-help" checked><label for="cost-cap-unlimited">No job cap \(unlimited\)<\/label>/);
-		assert.match(box, /<p id="cost-cap-unlimited-help" class="muted">Needs a cap for all jobs together \(Settings\)\.<\/p>/);
+		// A switch row as the other toggles in the sheet, with a 44 px target (.switch::after), not a 22 px .flag box (#436)
+		assert.match(box, /^<div class="setting"><div class="grow"><label for="cost-cap-unlimited">No job cap \(unlimited\)<\/label><p id="cost-cap-unlimited-help">Needs a cap for all jobs together \(Settings\)\.<\/p><\/div>/);
+		assert.match(box, /<input type="checkbox" role="switch" class="switch" id="cost-cap-unlimited" data-cap-unlimited="cost-cap" aria-describedby="cost-cap-unlimited-help" checked><\/div>$/);
 		assert.doesNotMatch(unlimitedBox("nj-cap", false), /checked/);
 		const on = spendSection({ spendCapUsd: 100, jobCostCapUsd: "unlimited" }, { window: "month", spentUsd: 0, capUsd: 100 });
 		assert.match(on, /id="s-job-cap"[^>]*value=""[^>]*disabled>/, "the number field is off and never shows the word");

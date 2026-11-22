@@ -500,6 +500,14 @@ describe("park and ask: the rules", () => {
 		assert.doesNotMatch(only, /Jev/);
 	});
 
+	test("no commits: each refused command names its gate rule, so a stop after empty rounds says what to change (#369)", () => {
+		const note = noCommitsNote(job(), step({ asks: undefined, blocked: ["git rm -r --cached dist", "npm test"], refusalRules: { "git rm -r --cached dist": "danger" } }));
+		assert.match(note, /blocked 2 of its commands \(`git rm -r --cached dist` \(rule: danger\), `npm test`\)/);
+		const state = noCommitsNote(job(), step({ asks: undefined, crewStateBlocked: ["cat ~/.crew/settings.json"], refusalRules: { "cat ~/.crew/settings.json": "crew-state" } }));
+		assert.match(state, /\(`cat ~\/\.crew\/settings\.json` \(rule: crew-state\)\)/);
+		assert.match(noCommitsNote(job(), step({ asks: undefined, blocked: ["toString"], refusalRules: {} })), /\(`toString`\)\./, "a text that names an Object key has no rule");
+	});
+
 	test("a cancelled or done job keeps no grant and no result text (S5)", () => {
 		for (const status of ["cancelled", "done"] as const) {
 			const j = job({ status, grants: { role: "worker", round: 2, commands: ["npm test"] }, personResult: "ran it", pendingCommands: [{ ...ask("npm test"), role: "worker", round: 1 }] });
