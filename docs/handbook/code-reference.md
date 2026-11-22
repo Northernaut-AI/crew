@@ -24,6 +24,8 @@ src/
   layers-types.ts   the data of the layers before a person
   run-options.ts    the approvals and filing of a new local job (resolveRunOptions)
   flow-role-step.ts one role step (moved from Crew.step)
+  flow-resume.ts    Crew.approve and Crew.resume (moved, #394)
+  flow-rounds.ts    the working and reviewing cases of the loop (moved, #394)
   precedents-cli.ts crew precedents
   proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
@@ -64,11 +66,15 @@ src/
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
+  ci-handoff.ts     CI: the hand-off bundle and publish (moved, #394)
+  ci-test-runner.ts CI: the shell test runner (moved, #394)
   repo-scripts.ts   a repo's own build, lint and test scripts as exact grants (#176)
   ci-pr-body.ts     CI: safe text for a PR
   board.ts          GitHub board
+  board-start.ts    the options a board job starts with (moved, #394)
   board-cli.ts      crew board: a pass, one issue, a list run
   list-run.ts       list runs (#96): the driver, the PR loop
+  list-follow.ts    list runs: follow the PR, fix jobs, merge (moved, #394)
   list-claims.ts    list runs: assign each picked issue to the user, skip one another person took, release (#275)
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
@@ -455,6 +461,24 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 | `branchTips` | Every local branch and its tip, at a worker or reviewer step's start: a left branch is put back only when the step moved nothing. |
 | `dropRefs` | Deletes checkpoint refs; any other ref is refused. |
 | `diffSummary` | The judge's diff: `git diff --stat` and the diff, cut. |
+
+## src/flow-resume.ts
+
+Moved from `Crew.approve` and `Crew.resume` (#394): `src/flow.ts` keeps the methods and their signatures.
+
+| Name | Purpose |
+| --- | --- |
+| `ResumeDeps` | What the two functions need from the dispatcher: the store, the actions, the triage approve and `advance`. |
+| `approveJob`, `resumeJob` | The bodies of `Crew.approve` and `Crew.resume`. |
+
+## src/flow-rounds.ts
+
+Moved from `Crew`'s loop (#394): the working and reviewing cases.
+
+| Name | Purpose |
+| --- | --- |
+| `RoundDeps` | What a round needs from the dispatcher: the actions, the store, the test runner and Docker client, a role step, a stop, a proposal and the judge's context. |
+| `workingRound`, `reviewingRound` | One pass of the working or reviewing case: the job to stop the loop with, or undefined to go round again. |
 
 ## src/flow-role-step.ts
 
@@ -1409,11 +1433,9 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 
 | Name | Purpose |
 | --- | --- |
-| `BoardJobOptions` | What a board job follows: issue filing and the Tier 2 mode from the settings, and for `startIssue` alone the two skips the person turned on for that one issue (#123). The global skips never reach it. |
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
-| `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
 | `endedAsProposal` | `proposed`, or a job at `proposal` (also one saved before `proposed`). |
 | `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
@@ -1444,6 +1466,28 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip`, `--cancel` or `--dismiss`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
+## src/board-start.ts
+
+Moved from `src/board.ts` (#394), and still exported from it where noted: the options a board job starts with.
+
+| Name | Purpose |
+| --- | --- |
+| `BoardJobOptions` | What a board job follows: issue filing and the Tier 2 mode from the settings, and for `startIssue` alone the two skips the person turned on for that one issue (#123). The global skips never reach it. |
+| `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
+| `anySkip`, `handPicked` | Whether any phase skip is on, and the skips saved with `handPickedSkips` for the one issue a person started. |
+| `claimStartOptions` | The `StartOptions` that `claimIssue` hands to `crew.start` for a claimed issue. |
+
+## src/list-follow.ts
+
+Moved from `src/list-run.ts` (#394): the PR half of a list run, with the limits it uses. `src/list-run.ts` exports the two limits too.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
+| `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
+| `now`, `pause`, `waited` | The run's clock, a pause with a note, and a wait with a note that pauses past `LIST_MAX_WAIT_MS`. |
+| `PrNow`, `openPr`, `checkPr` | The PR as read this tick, the entry's PR while it is open, and the checks, fix jobs and merge conditions for it. |
+
 ## src/list-run.ts
 
 A list run (#96, ADR 0012): issues you picked, in your order, one at a time. State in `<CREW_HOME>/lists/<id>.json`.
@@ -1453,8 +1497,6 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `ListDeps` | What a run needs: a `Crew`, the store, GitHub, gh for PR reads, and the local diff of the PR (`diff`). |
 | `localDiff` | The PR's change in the main checkout: the base fetched from origin, to the head crew pushed. |
 | `LIST_POLL_MS` | How often a run looks at its PR while it waits: 2 minutes. |
-| `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
-| `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
 | `createList` | Checks and saves a new run. Refuses with every reason at once: no permission gate, a list that is empty, longer than 20 or repeats an issue, another running or paused list in the folder, an issue that is closed, already has a job, or is blocked by an issue not earlier in the list. |
 | `currentJob` | The run's newest job for an issue: its issue job, or a fix job on its PR. A cancelled job a person resumed past does not count. |
 | `driveList` | Drives a run until it ends or pauses, holding the run's lock. Refuses while another run in the folder is running or paused. `skip` leaves the current issue. A paused run resumes with fresh caps. |
@@ -1654,19 +1696,33 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `CiArgs`, `CiStatus`, `CiResult` | Types. |
 | `parseCiArgs`, `parsePublishArgs` | Parse the flags. |
 | `parseCostCap` | Checks a `--cost-cap` value. |
-| `ISSUE_REF` | The `owner/repo#N` pattern. |
 | `optionValue`, `positionalCi`, `resultPath` | Argument helpers. |
 | `ciStatus`, `ciExitCode` | Map a job to a result status and an exit code. |
 | `ciResult`, `failedResult` | Build the result. |
 | `ciStepSummary` | One line for each step, for the run log. |
 | `CI_DROP_ENV`, `scrubbedEnv` | Variables that steps and tests do not get. |
-| `shellTestRunner` | Runs the test command, with `scrubbedEnv` and `withoutGitLogin` (review I5): it runs code a worker wrote, outside the gate, so it gets a step's git credential clearing. |
 | `fetchIssue`, `readTaskFile`, `ciIssueTask` | Read the task. |
-| `checkHandoff`, `bundleHeads`, `publishHandoff` | Verify and publish a hand-off. |
 | `ciBase` | Finds the PR base. |
-| `CiGitActions` | Git for CI: branches from the checkout, plain `git push` (the base class's, with no saved push URL), draft PRs, `handoff`. |
 | `ciMain`, `publishMain` | The entry points. They always write a result and return an exit code. |
 | `agentResult` | Keeps the agent job's cost, tests and steps. |
+
+## src/ci-handoff.ts
+
+Moved from `src/ci.ts` (#394), and still exported from it: the hand-off bundle that `crew run --ci --handoff` writes and `crew publish` pushes.
+
+| Name | Purpose |
+| --- | --- |
+| `ISSUE_REF` | The `owner/repo#N` pattern. |
+| `checkHandoff`, `publishHandoff` | Verify and publish a hand-off. |
+| `CiGitActions` | Git for CI: branches from the checkout, plain `git push` (the base class's, with no saved push URL), draft PRs, `handoff`. |
+
+## src/ci-test-runner.ts
+
+Moved from `src/ci.ts` (#394), and still exported from it.
+
+| Name | Purpose |
+| --- | --- |
+| `shellTestRunner` | Runs the test command, with `scrubbedEnv` and `withoutGitLogin` (review I5): it runs code a worker wrote, outside the gate, so it gets a step's git credential clearing. |
 
 ## src/ci-checks.ts
 
