@@ -406,6 +406,8 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | Name | Purpose |
 | --- | --- |
 | `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. After a round that came back it also gets crew's facts (#414): the kind (the tests with the command and exit code, or the review with its `[must]` count), how many rounds in a row the last worker entry ran, the review text of the round before, the last worker step's gate lines (`envLines`) and the ladder of each tried entry (`ladderLines`); the worker's answer may name its `move`, which `parsePicks` checks against the last worker step's entry and the job keeps as `picks.move`. Every pick also gets each entry's past results in this folder and its cost rank (`readPickFacts`, from the job files the `pastJobs` reader gives; a read error becomes a "past results unknown" line, and the pick goes on). A pick after the plan also gets crew's count of the plan's files and of its Tier 2 files (#413, `planSize`; the Tier 2 count ignores `tier2Lifted`), so it needs the crew `home`. Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
+| `nextPicks` | The job's picks after one more picker answer: the roles asked so far, each role's newest pick (a role the answer missed keeps its model), the first pick's lists, and when the pick ran (`after`, `round`). `pickModels` and `crew bench --picker` both use it (#373). |
+| `cameBack`, `factsFor` | Whether the last round came back to the worker (its tests failed, or its review asked for changes), and what a later pick knows besides the task: the plan, and what came back with crew's facts (#414). Exported for `crew bench --picker` (#373). |
 
 ## src/pick-mode.ts
 
@@ -1104,7 +1106,7 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
 | `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
 | `BenchTrial` | A job's trial as its run records it before the worktree exists: repo, name, branch and the tip the run last saw. Only these are ever removed. |
-| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
+| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun`, `BenchPick` | The record, saved in `<CREW_HOME>/bench/<id>.json`. With `--picker`, `BenchJob.pickLog` holds each pick as it came (`BenchPick`: when it ran, its models, why, problem and cost, #373). A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
 | `benchTotals` | The totals of one side; the touches only over the jobs known on both sides; `pickerCost`, the model picker's share of the cost (#354). |
@@ -1118,7 +1120,7 @@ Out of `src/bench.ts` for the file limit (#385); `src/bench.ts` re-exports `form
 
 | Name | Purpose |
 | --- | --- |
-| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost. |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, a line for each pick of each job (the first, after the plan, after a round that came back, #373; the merged picks for a run saved before) and the picker's cost. |
 
 ## src/git-guard.ts
 

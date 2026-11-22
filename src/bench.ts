@@ -12,7 +12,8 @@ import { withoutFindings } from "./issues.ts";
 import { stopCause, type TouchCause } from "./job-events.ts";
 import { listPlanStop, stopListPush } from "./list-stops.ts";
 import { jobMetrics } from "./metrics.ts";
-import { parsePicks, readPickFacts, routableChoices } from "./model-picks.ts";
+import { cameBack, factsFor, nextPicks } from "./flow-pick.ts";
+import { laterPick, parsePicks, readPickFacts, routableChoices } from "./model-picks.ts";
 import { pickerPrompt, plannerPrompt, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { stepModel } from "./review-model.ts";
 import { inSandboxNoNetwork, nestedGitDirs, removeSandbox, sandboxCfgOf, testRunnerFor, whyNoSandbox, type DockerCli } from "./sandbox.ts";
@@ -79,8 +80,21 @@ export interface BenchJob {
 	notComparable?: string;
 	/** Why its worktree or branch could not be removed. */
 	cleanup?: string;
-	/** With `--picker`: the picker's answer, as a job saves it (`problem`: why it picked nothing or less). */
+	/** With `--picker`: the picker's answers, merged as a job saves them (`problem`: why the last one picked nothing or less). */
 	picks?: Job["picks"];
+	/** With `--picker` (#373): each pick as it came, the first one and each later one (after the plan, after a round that came back). */
+	pickLog?: BenchPick[];
+}
+
+/** One picker answer of a replay (#373): when it ran, and what it picked or why it picked nothing. */
+export interface BenchPick {
+	/** Undefined: the first pick, before the planner. */
+	after?: "plan" | "review";
+	round: number;
+	models: Partial<Record<Role, string>>;
+	why: Partial<Record<Role, string>>;
+	problem?: string;
+	cost: number;
 }
 
 export interface BenchTotals {
@@ -165,7 +179,7 @@ function replayJob(j: Job, cwd: string, branch: string, base: string, cap: numbe
 	const box = sandboxCfgOf(j);
 	return {
 		id: j.id, task: j.task, repo: cwd, branch, status: "working", round: 1, steps: [], costTotal: 0, costCap: cap, createdAt: j.createdAt, updatedAt: j.updatedAt, syncedSha: base, ...(j.engine ? { engine: j.engine } : {}),
-		...(tests ? { testCommand: j.testCommand, runTests: true } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
+		...(tests ? { testCommand: j.testCommand, runTests: true, ...(j.testsBefore !== undefined ? { testsBefore: j.testsBefore } : {}) } : {}), ...(j.allowedCommands ? { allowedCommands: j.allowedCommands } : {}), ...(j.repoCommands ? { repoCommands: j.repoCommands } : {}),
 		...(j.riskMap ? { riskMap: j.riskMap } : {}), ...(box ? { sandboxCfg: box } : {}), ...(j.sandboxFrom ? { sandboxFrom: j.sandboxFrom } : {}), ...(j.issue !== undefined ? { issue: j.issue } : {}),
 	};
 }
@@ -262,10 +276,14 @@ export class Bench {
 			const tier2 = settingsTier2Globs(repo, home);
 			const rows = await trialRules(view, home, repo); // the owner's command rows, as a job step gets them (#313)
 			const step = async (role: "picker" | "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
+				const model = role === "picker" ? cfg.models.picker : rolesOf(use)[role]!;
+				const startedAt = new Date().toISOString();
 				const res = await trials.step(run, () => spent(run), {
-					role, sessionId: `${name}-${role}-r${t.round}`, model: role === "picker" ? cfg.models.picker : rolesOf(use)[role]!, tools: cfg.tools[role], prompt, cwd, resume: false,
+					role, sessionId: `${name}-${role}-r${t.round}`, model, tools: cfg.tools[role], prompt, cwd, resume: false,
 					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(repoScripts.length ? { scriptShell: true } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}), ...rows,
 				}, sandbox);
+				// The replay's own record, as a job keeps it: what a later pick reads (the plan, the rounds, the review that came back, #373).
+				t.steps.push({ role, round: t.round, sessionId: `${name}-${role}-r${t.round}`, model, status: "done", startedAt, endedAt: new Date().toISOString(), output: res.text, cost: res.cost });
 				r.bench.cost += res.cost;
 				run.costTotal = spent(run);
 				if (res.asks?.length || res.ungrantable?.length) touch("park");
@@ -273,25 +291,41 @@ export class Bench {
 				return res;
 			};
 			const stop = (c: TouchCause) => ((r.status = "stopped"), (r.stop = c), touch(c));
-			const choices = picker ? routableChoices(cfg, t) : {}; // as the job flow's picker step (src/flow-pick.ts), but the cap and a changed checkout still end the run
-			const asked = Object.keys(choices) as Role[];
-			if (asked.length) {
+			/**
+			 * A picker step as the job flow's (src/flow-pick.ts `pickModels`), but the cap and a changed checkout still end the run: the first pick
+			 * before the planner (`routableChoices`), then the later picks before a worker step (`laterPick`, #373): once the plan exists, and each
+			 * round that came back, with the same facts. Past lines: jobs of the replayed job's folder, before it; cost rank: jobs of any date; never its own result.
+			 */
+			const pick = async (): Promise<void> => {
+				const first = picker ? routableChoices(cfg, t) : {};
+				const later = Object.keys(first).length || !picker ? undefined : laterPick(t, cameBack(t));
+				const choices = later?.choices ?? first;
+				const asked = Object.keys(choices) as Role[];
+				if (!asked.length) return;
+				const { ranks, ...facts } = readPickFacts(() => this.store.list(), job, choices);
+				const tried = later?.after === "review" ? t.steps.findLast((x) => x.role === "worker" && x.status === "done")?.model : undefined;
+				let [answer, cost]: [Omit<NonNullable<Job["picks"]>, "asked">, number] = [{ models: {}, why: {} }, 0];
 				try {
-					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, readPickFacts(() => this.store.list(), job, choices))); // past lines: jobs of the replayed job's folder, before it; cost rank: jobs of any date; never its own result
-					[t.picks, r.bench.pickerCost] = [{ asked, ...parsePicks(res.text, choices) }, res.cost];
+					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, { ...(later ? factsFor(t, later.after, home, ranks) : {}), ...facts }));
+					[answer, cost] = [parsePicks(res.text, choices, tried), res.cost];
 				} catch (e) {
 					if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
-					t.picks = { asked, models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };
+					answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };
 				}
+				r.bench.pickerCost = (r.bench.pickerCost ?? 0) + cost;
+				t.picks = nextPicks(t.picks, asked, choices, answer, later?.after, t.round);
+				(r.pickLog ??= []).push({ ...(later ? { after: later.after } : {}), round: t.round, models: answer.models, why: answer.why, ...(answer.problem ? { problem: answer.problem } : {}), cost });
 				[r.picks, use] = [t.picks, applyPicks(cfg, t)];
 				r.models = rolesOf(use);
-			}
+			};
+			await pick();
 			const thePlan = (await step("planner", plannerPrompt(t))).text;
 			const planStop = skipsPlan(job) ? listPlanStop(t, thePlan, home, true) : undefined; // the stop list on a plan no person reads (#188)
 			if (!skipsPlan(job) || planStop) touch(planStop ? stopCause({ status: "awaiting_plan_approval", note: planStop }) : "plan");
 			let feedback: string | undefined;
 			let [fixes, reviews] = [0, 0];
 			while (true) {
+				await pick(); // after the plan, then each round that came back (#373)
 				const head0 = await this.env.headOf(cwd);
 				await step("worker", workerPrompt(t, thePlan, feedback, true));
 				r.bench.rounds = t.round;
@@ -337,6 +371,7 @@ export class Bench {
 		} finally {
 			r.bench.touches = Object.values(r.touches).reduce((a, n) => a + (n ?? 0), 0);
 			r.bench.cost = Math.round(r.bench.cost * 10_000) / 10_000;
+			if (r.bench.pickerCost !== undefined) r.bench.pickerCost = Math.round(r.bench.pickerCost * 10_000) / 10_000; // the sum of each pick (#373)
 			if (trialDir && r.trial && (await this.env.branchOf(trialDir).catch(() => "")) === branch) r.trial.tip = await this.env.headOf(trialDir).catch(() => r.trial!.tip); // the trial's own commits; unreadable: the last one recorded
 			if (r.trial) await this.removeTrial(r.trial).catch((e: Error) => (r.cleanup = e.message.slice(0, 300)));
 		}

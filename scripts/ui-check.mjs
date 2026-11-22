@@ -143,11 +143,31 @@ try {
 					const what = (e) => `${e.tagName.toLowerCase()}${e.className ? `.${String(e.className).trim().split(/\s+/).join(".")}` : ""} "${(e.textContent ?? "").trim().slice(0, 30)}"`;
 					// Cut text (M7): words wider than their control, or a sheet or card whose content runs past its edge. Screen-reader-only text (1 px) is not.
 					const cut = [...root.querySelectorAll("button, a.btn, label, .chip, .sheet-body, .card, .next, .action-bar")].filter((e) => seen(e) && e.clientWidth > 1 && e.scrollWidth > e.clientWidth + 1).map(what);
-					return { cut, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]"), markup: !!window.__xss || !!document.querySelector('img[src="x"]') };
+					// A label squeezed narrower than one of its words (#405, the Pick for of #397): the word breaks over lines, letter by letter at
+					// worst, and never overflows, so `cut` cannot see it. Text in a 1 px box (screen-reader-only) is left out.
+					const wordBreaks = (e) => {
+						const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+						for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+							if ((n.parentElement?.getBoundingClientRect().width ?? 0) <= 1) continue;
+							for (const m of n.data.matchAll(/\S+/g)) {
+								const r = document.createRange();
+								r.setStart(n, m.index);
+								r.setEnd(n, m.index + m[0].length);
+								if (r.getClientRects().length > 1) return m[0];
+							}
+						}
+						return undefined;
+					};
+					const broken = [...root.querySelectorAll("label")].filter(seen).flatMap((e) => { // an inline label has no clientWidth, and its words break too
+						const word = wordBreaks(e);
+						return word === undefined ? [] : [`${what(e)} (the word "${word.slice(0, 30)}")`];
+					});
+					return { cut, broken, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]"), markup: !!window.__xss || !!document.querySelector('img[src="x"]') };
 				}, ERROR_WORDS.source);
 				const label = `${name} (${size}, ${scheme})`;
 				if (found.sideways) problems.push(`${label}: sideways scroll, ${found.sideways}`);
 				for (const c of found.cut) problems.push(`${label}: text cut off in ${c}`);
+				for (const b of found.broken) problems.push(`${label}: a word breaks over lines in ${b}`);
 				if (found.error || found.retry) problems.push(`${label}: error on screen: ${found.error || "Try again button"}`);
 				if (found.markup) problems.push(`${label}: job text became markup (an img element, or its onerror ran)`);
 				for (const e of errors) problems.push(`${label}: ${e}`);
@@ -230,7 +250,7 @@ try {
 				if (!/^Default \(Settings\)(: .+)?$/.test(first ?? "") || value !== "") throw new Error(`${where}: Pick for starts on ${JSON.stringify(value)} and its first choice is ${JSON.stringify(first)}, not "Default (Settings)"`);
 			};
 			/** A Pick for label stays on one line, is not narrower than its text, and its select stays inside the sheet (#397: the select took the
-			 * whole row and the label broke into one letter a line; `check()` cannot see that, its box is never narrower than a letter). */
+			 * whole row and the label broke into one letter a line). `check()` sees a word that breaks in any label since #405; this keeps the select's edge. */
 			const pickLabelProblems = async (where, id) => {
 				const m = await page.evaluate((id) => {
 					const label = document.querySelector(`dialog[open] label[for="${id}"]`);
