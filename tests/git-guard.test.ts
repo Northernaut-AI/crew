@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
@@ -160,18 +160,36 @@ describe("the note for a repo a step left in the job tree (#336)", () => {
 		assert.match(err ?? "", /wt is a git repository that was not there when the job started/);
 		const named = /`git -C "(.+?)" worktree remove --force "(.+?)"`/.exec(err ?? "");
 		assert.ok(named, err);
-		assert.equal(realpathSync(named[1]), realpathSync(dir), "the repo that owns it (macOS: /var is /private/var)");
+		assert.equal(named[1], dir, "the checkout crew pinned, never a path from the step's .git file");
 		assert.equal(named[2], nested);
 		assert.match(err ?? "", /then resume the job$/);
 		git(dir, "worktree", "remove", "--force", nested); // the command the note names works
 		assert.deepEqual(await new GitActions().uncommitted(dir), []);
 	});
 
-	test("any other repo (a clone, git init): the note says to delete the folder", () => {
+	test("any other repo (a clone, git init, a worktree of another repo): the note says to delete the folder", async () => {
 		const root = tempDir("crew-guard-");
-		const made = join(root, "made");
-		git(root, "init", "-q", made);
-		const del = process.platform === "win32" ? `Remove-Item -Recurse -Force "${made}"` : `rm -rf "${made}"`;
-		assert.equal(removeHint(made), `Delete the folder (\`${del}\`), or commit it yourself`);
+		const dir = join(root, "r");
+		git(root, "init", "-q", "-b", "main", dir);
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		git(dir, "add", ".");
+		git(dir, "commit", "-qm", "init");
+		await pinConfig(gitIn, dir);
+		const made = join(dir, "made");
+		git(dir, "init", "-q", made);
+		const del = (p: string) => (process.platform === "win32" ? `Remove-Item -Recurse -Force "${p}"` : `rm -rf "${p}"`);
+		const common = join(dir, ".git");
+		assert.equal(removeHint(made, dir, common), `Delete the folder (\`${del(made)}\`), or commit it yourself`);
+		const err = await new GitActions().uncommitted(dir).then(() => undefined, (e: Error) => e.message);
+		assert.ok(err?.includes(`Delete the folder (\`${del(made)}\`), or commit it yourself, then resume the job`), err);
+		// A .git file the step wrote that points at another repo's worktree record: crew names no command in that repo.
+		const other = join(root, "other");
+		git(root, "init", "-q", other);
+		const forged = join(dir, "forged");
+		mkdirSync(forged);
+		mkdirSync(join(other, ".git", "worktrees", "x"), { recursive: true });
+		writeFileSync(join(forged, ".git"), `gitdir: ${join(other, ".git", "worktrees", "x")}\n`);
+		assert.equal(removeHint(forged, dir, common), `Delete the folder (\`${del(forged)}\`), or commit it yourself`);
+		assert.equal(removeHint(join(dir, 'a"$b'), dir, common), "Delete that folder, or commit it yourself", "no command with a quote or $ in the path");
 	});
 });

@@ -156,13 +156,13 @@ Out of `src/cli.ts` for the file limit (#399): `runArgs`, `panelArgs` and `resum
 
 ## src/stray-copy.ts
 
-Before crew's own job commit (a worker round, the CI reproducer), a new untracked folder that looks like a copy of a repo stops the job (#388).
+Before crew's own job commit (a worker round, the CI reproducer) and before an approve commits hand edits, a new untracked folder that looks like a copy of a repo stops the job (#388).
 
 | Name | Purpose |
 | --- | --- |
 | `STRAY_FILES` | 200: more new files than this in one untracked folder is no ordinary change. |
-| `strayReason` | Why a folder's files look like a copy of a repo: its own `package.json` next to a `src/` or `tests/` folder, or more than `STRAY_FILES` files. Undefined otherwise. |
-| `strayCopyNote` | The stop note before the job commit, or undefined: each new untracked folder (`Actions.untrackedFolders`, `git ls-files -o --directory`) that `strayReason` flags and the plan's Files names no file in. The worker round stops at `needs_human` with stop row `branch`; the reproducer stops with the note. Crew commits nothing. Actions with no `untrackedFolders` check nothing. |
+| `strayReason` | Why a folder's files look like a copy of a repo: a `package.json` at any depth in it next to a `src/` or `tests/` folder of the same place, or more than `STRAY_FILES` files. Undefined otherwise. |
+| `strayCopyNote` | The stop note, or undefined: each new untracked folder (`Actions.untrackedFolders`, `git ls-files -o --directory`) that `strayReason` flags, in which the plan's Files names no file and that no folder the plan names holds. The worker round stops at `needs_human` with stop row `branch`; `fromHuman` keeps the job waiting with the note while the folder is there, so neither a person's approve nor headless mode commits it; the CI reproducer fails the job (Resume runs it again). Actions with no `untrackedFolders` check nothing. |
 
 ## src/flow-stops.ts
 
@@ -1128,7 +1128,7 @@ Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the fi
 | `Git` | Runs git in a folder. |
 | `ownConfig` | A repo's own config (local and worktree scope, include files too), without `branch.*`. Reading runs nothing. |
 | `pinConfig` | Pins the config of a checkout and of each repo inside it, when a job starts. One file per folder in `<CREW_HOME>/git-pins/`. |
-| `removeHint` | How a person removes a nested repo a step left in the job tree (#336), for the note of `assertConfig`: a linked worktree with `git -C "<owner>" worktree remove --force "<dir>"` in the repo that owns it; any other repo by deleting the folder (`rm -rf`, or `Remove-Item -Recurse -Force` on Windows); or commit it. Reads the `.git` file only. |
+| `removeHint` | How a person removes a nested repo a step left in the job tree (#336), for the note of `assertConfig`: a linked worktree whose `.git` file points at a worktree record of the job tree's own common dir with `git -C "<job tree>" worktree remove --force "<dir>"`; any other repo by deleting the folder (`rm -rf`, or `Remove-Item -Recurse -Force` on Windows); or commit it. A path with a quote, `$` or a backtick gets no command. Reads the `.git` file only. |
 | `assertConfig` | Throws when the checkout has no pin, when its config or a nested repo's changed since the pin, or when a repo inside it has no pin. |
 
 ## src/run.ts

@@ -25,6 +25,8 @@ describe("a copy of a repo left in the job tree is not committed (#388)", () => 
 		const many = Array.from({ length: STRAY_FILES + 1 }, (_, i) => `out/f${i}.txt`);
 		assert.equal(strayReason("out", many), `${STRAY_FILES + 1} files`);
 		assert.equal(strayReason("out", many.slice(1)), undefined, `${STRAY_FILES} files is still a change`);
+		assert.equal(strayReason("tmp", ["tmp/base/package.json", "tmp/base/tests/a.ts"]), "its own base/package.json and base/tests/, 2 files", "a copy one folder down in a new folder");
+		assert.equal(strayReason("tmp", ["tmp/base/package.json", "tmp/src/a.ts"]), undefined, "src/ next to another folder's package.json is no copy");
 	});
 
 	test("GitActions.untrackedFolders and the note: only new folders, not one the plan names", async () => {
@@ -50,6 +52,10 @@ describe("a copy of a repo left in the job tree is not committed (#388)", () => 
 		const plan = "| # | Step | Files | Test | Tier | Done when |\n| --- | --- | --- | --- | --- | --- |\n| 1 | Add the package | .base-check/package.json | t | 1 | done |";
 		assert.equal(await strayCopyNote(a, job(plan)), undefined, "a folder the plan names is the job's work");
 		assert.equal(await strayCopyNote({}, job()), undefined, "actions with no untrackedFolders check nothing");
+		const parent = "| # | Step | Files | Test | Tier | Done when |\n| --- | --- | --- | --- | --- | --- |\n| 1 | Add a package | packages/ | t | 1 | done |";
+		const pkg = { async untrackedFolders() { return [{ dir: "packages/new", files: ["packages/new/package.json", "packages/new/src/a.ts"] }]; } };
+		assert.equal(await strayCopyNote(pkg, job(parent)), undefined, "a folder the plan names holds it");
+		assert.match((await strayCopyNote(pkg, job(), "resume the job")) ?? "", /, then resume the job$/);
 	});
 
 	test("the job stops before crew's job commit, with the folder in the note", async () => {
@@ -60,5 +66,22 @@ describe("a copy of a repo left in the job tree is not committed (#388)", () => 
 		assert.equal(job.stopCause, "branch");
 		assert.match(job.note ?? "", /\.base-check\/ \(its own package\.json and src\/, 2 files\)\. Crew did not commit it/);
 		assert.equal(m.a.commits, 0, "nothing committed");
+		const again = await m.crew.approve(job.id);
+		assert.equal(again.status, "needs_human", "an approve with the copy still there does not commit it");
+		assert.match(again.note ?? "", /\.base-check\/ .*Crew did not commit it/);
+		assert.equal(m.a.commits, 0);
+		Object.assign(m.a, { async untrackedFolders() { return []; } }); // the person deleted it
+		const done = await m.crew.approve(job.id);
+		assert.notEqual(done.status, "needs_human");
+		assert.equal(m.a.commits, 1, "now the worker's change is committed");
+	});
+
+	test("headless: crew does not go on into a commit of the copy; the job ends for a person to look at", async () => {
+		const m = makeJob({ rounds: [{ edit: true }], settings: { headless: true }, start: { skipPlanApproval: true, skipPushApproval: true } });
+		Object.assign(m.a, { async untrackedFolders() { return [{ dir: ".base-check", files: [".base-check/package.json", ".base-check/src/a.ts"] }]; } });
+		const job = await m.run();
+		assert.equal(m.a.commits, 0, "headless go-on committed nothing");
+		assert.ok(["needs_human", "failed"].includes(job.status), job.status);
+		assert.match(job.note ?? "", /\.base-check\//);
 	});
 });
