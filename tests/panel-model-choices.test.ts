@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { PICK_ROLES as SERVER_ROLES } from "../src/config.ts";
 import { MAX_MODEL_CHOICES as SERVER_MAX } from "../src/settings-models.ts";
-import { countLine, expandRow, groupChoices, MAX_MODEL_CHOICES, modelChoicesChange, modelChoicesSection, PICK_ROLES, pickRow } from "../src/panel/ui/model-choices.js";
+import { countLine, expandRow, groupChoices, MAX_MODEL_CHOICES, modelChoicesChange, modelChoicesSection, PICK_ROLES, pickRow, scopeLists } from "../src/panel/ui/model-choices.js";
 import { sectionValues } from "../src/panel/ui/settings-sections.js";
 
 /** A stand-in for settings.js' switch row: enough to see the id, the risk line and the state. */
@@ -96,6 +96,33 @@ describe("Settings, Models: the model picker's lists (#352, ADR 0037)", () => {
 		assert.match(one.error ?? "", /reviewer list needs two models or more\. Add one, or remove it and set the model in the reviewer row/);
 		const many = modelChoicesChange([box("worker", Array.from({ length: 11 }, (_, i) => `a/m${i}`).join("\n"))], "");
 		assert.match(many.error ?? "", /worker list has 11 models: at most 10/);
+	});
+
+	test("a folder scope shows the lists that apply to that folder, read-only, and says whose each list is; all folders is unchanged (#362)", () => {
+		const settings = { modelChoices: { worker: ["g/a", "g/b"], reviewer: ["g/r", "g/s"] } };
+		const entry = { modelChoices: { worker: ["f/c", "f/d"] } };
+		const box = (html: string, role: string) => [...html.matchAll(/id="s-choices-([a-z]+)" hidden[^>]*>([^<]*)<\/textarea>/g)].find((m) => m[1] === role)?.[2];
+		const folder = modelChoicesSection(settings, "/r", row, [], "", entry);
+		assert.equal(box(folder, "worker"), "f/c\nf/d", "the folder's own worker list, not the global one");
+		assert.equal(box(folder, "reviewer"), "g/r\ng/s", "no folder list for the reviewer: the global one");
+		assert.equal(box(folder, "planner"), "", "no list at all");
+		assert.match(folder, /id="s-pick-worker"[^]*?data-choice-from>This folder's own list: it replaces the list for all folders\.<\/p>[^]*?id="s-pick-reviewer"/);
+		assert.match(folder.slice(folder.indexOf('id="s-pick-reviewer"')), /data-choice-from>The list for all folders: this folder has none of its own\.<\/p>/);
+		assert.doesNotMatch(folder.slice(folder.indexOf('id="s-pick-planner"'), folder.indexOf('id="s-pick-worker"')), /data-choice-from/, "a role with no list says nothing");
+		assert.match(folder, /aria-label="Worker model 1" data-choice-model disabled/, "read-only in a folder scope");
+		assert.match(folder, /id="s-picker" checked/, "the switch shows on: the folder has lists");
+		const onlyFolder = modelChoicesSection({}, "/r", row, [], "", entry);
+		assert.match(onlyFolder, /id="s-picker" checked/, "a folder with only its own lists: the picker is on for it");
+		const all = modelChoicesSection(settings, "", row, [], "", entry);
+		assert.equal(box(all, "worker"), "g/a\ng/b", "all folders: the global lists, whatever a folder has");
+		assert.doesNotMatch(all, /data-choice-from/);
+		assert.deepEqual(scopeLists(settings, "/r", entry), { worker: ["f/c", "f/d"], reviewer: ["g/r", "g/s"] });
+		assert.deepEqual(scopeLists(settings, "", entry), settings.modelChoices);
+		assert.deepEqual(scopeLists({}, "/r"), {});
+		const v = { skips: { plan: false, push: false }, merge: true, engineLabel: "Pi", ownModels: 0, settings: {} };
+		assert.equal(sectionValues({ ...v, folderLists: entry.modelChoices } as never).models, "Default models · AI picks from your lists", "a folder with only its own lists says so");
+		assert.equal(sectionValues({ ...v, folderLists: entry.modelChoices, settings: { modelPicker: false } } as never).models, "Default models", "the switch off: not");
+		assert.equal(sectionValues(v as never).models, "Default models");
 	});
 
 	test("the Models row says when the AI picks; the page wires the section and its save", () => {

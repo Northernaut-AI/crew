@@ -2319,7 +2319,8 @@ Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choic
 | Name | Purpose |
 | --- | --- |
 | `PICK_ROLES`, `MAX_MODEL_CHOICES` | The roles the picker picks for and the most models one list may have. A test keeps them equal to `src/config.ts` and `src/settings-models.ts`. |
-| `modelChoicesSection` | The on/off switch (`modelPicker`; off folds the lists away and keeps them), one card per role with a model menu and a reasoning menu per model and **Add model**, and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: all are for all folders. |
+| `modelChoicesSection` | The on/off switch (`modelPicker`; off folds the lists away and keeps them), one card per role with a model menu and a reasoning menu per model and **Add model**, and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: all are for all folders. A folder scope shows the lists that apply to that folder (`scopeLists`), and each card with a list says whether it is the folder's own or the one for all folders (#362). |
+| `scopeLists` | The picker lists that apply in a scope (#362): with a folder, its own list of a role (`repos.<folder>.modelChoices`) replaces the global one, as jobs use them; all folders: the global lists. |
 | `pickRow` | One model of a role's list: model menu, a checkbox for each reasoning level (**Default** is one), **Remove**. |
 | `groupChoices` | Saved entries as rows: one row for each model, with its levels. |
 | `expandRow` | A row as saved entries: one `model[:level]` for each chosen level. |
@@ -2552,7 +2553,7 @@ Settings as short sections (ui-review S6, P3). No DOM access: the tests import i
 | Name | Purpose |
 | --- | --- |
 | `SECTIONS`, `sectionOf` | The section pages in list order, each with its title, one-line intro and the handbook heading of its **Learn more**; and the section an address names, or `home` (the list) for none or an unknown name. |
-| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with the tools under **Tools**. |
+| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with the tools under **Tools**. The Models value says "AI picks from your lists" when the scope's lists (a folder's own too, `folderLists`, #362) are not empty and the picker is on. |
 | `sectionHeads` | Each section page's head: **← Settings**, the title (it gets the focus after a route change) and the intro with **Learn more**. |
 | `learnMore` | A link to a handbook heading, opened beside the panel, named for a screen reader. |
 | `sectionNav`, `TOOLS` | The side list of a wide screen (#318): every section's title with its icon and a dot while it is not saved, then the tools (Logs, Improve, System, Docs). The section or tool on screen is `aria-current`. Hidden on a phone. `TOOLS`: the tool rows, each with its screen id. |
