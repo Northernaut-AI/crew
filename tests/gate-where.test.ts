@@ -11,7 +11,8 @@ import { tempDir as temp } from "./helpers/temp.ts";
 const tempDir = () => temp("crew-where-");
 
 describe("gateWhere: which Pi and gate a step checked (#339)", () => {
-	test("onPath finds a name in PATH's folders in order, takes a path as it is, and finds nothing else", () => {
+	// The `:` list of Linux and macOS: a Windows temp folder has a drive letter with `:` in it, so this case runs off Windows only.
+	test("onPath finds a name in PATH's folders in order, takes a path as it is, and finds nothing else", { skip: process.platform === "win32" }, () => {
 		const [a, b] = [tempDir(), tempDir()];
 		writeFileSync(join(b, "pi"), "");
 		assert.equal(onPath("pi", { PATH: [a, b].join(":") }, "linux"), join(b, "pi"));
