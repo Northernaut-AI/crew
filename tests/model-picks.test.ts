@@ -222,6 +222,14 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		]);
 	});
 
+	test("#419: a job whose steps have cost 0 stays out of the mean cost, and an entry with only such jobs is cost unknown", () => {
+		const j1 = past([step("worker", 1, W1, 0.4), step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
+		const j2 = past([step("worker", 1, W1, 0), step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
+		const lines = pastResults([j1, j2], now, lists);
+		assert.equal(line(lines, W1), `- worker ${W1}: 2 jobs, 2 approved by their first review, 1 review rounds, $0.40 per job (1 with no measured cost left out)`);
+		assert.equal(line(lines, R1), `- reviewer ${R1}: 2 jobs, 2 approved by their first review, 1 review rounds, cost unknown`);
+	});
+
 	test("a planner line does not count the worker's first review (#412)", () => {
 		const P1 = "anthropic/p1:high";
 		const j1 = past([step("planner", 1, P1, 0.6), step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: APPROVE")]);
@@ -309,6 +317,15 @@ describe("costRanks: each entry's relative cost (#410)", () => {
 	test("an even count of steps: the median is the mean of the two middle values", () => {
 		const r = costRanks([job([step("worker", W[0], 0.2), step("worker", W[0], 0.4), step("worker", W[0], 5), step("worker", W[0], 0.1)])], { worker: W }).worker;
 		assert.ok(Math.abs((r?.get(W[0])?.median ?? 0) - 0.3) < 1e-9);
+	});
+
+	test("#419: a step with cost 0 is an unmeasured spend, not a cheap one: it stays out of the median", () => {
+		const jobs = [job([step("worker", W[0], 0), step("worker", W[0], 0), step("worker", W[0], 0.8)]), job([step("worker", W[1], 0.5)]), job([step("worker", W[2], 0)])];
+		const r = costRanks(jobs, { worker: W }).worker;
+		assert.deepEqual(r?.get(W[1]), { rank: 1, of: 2, median: 0.5 }, "the measured entry ranks first");
+		assert.deepEqual(r?.get(W[0]), { rank: 2, of: 2, median: 0.8 }, "two zeros and 0.8: the median is 0.8, not 0");
+		assert.equal(r?.get(W[2]), undefined, "only unmeasured steps: cost unknown");
+		assert.equal(costLines({ worker: r }).worker?.at(-1), `- ${W[2]} (cost unknown)`);
 	});
 
 	test("an entry with no steps ranks just above the same model at a lower level", () => {

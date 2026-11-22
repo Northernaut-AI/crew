@@ -23,17 +23,26 @@ const lockAs = (dir: string, id: string, ageMs = 0) => {
 	const t = new Date(Date.now() - ageMs);
 	utimesSync(file, t, t);
 };
-const until = async (ok: () => boolean, ms = 20_000) => {
+/** Waits for `ok`; with `child`, fails at once when that process has ended, so a crash is no slow time-out. */
+const until = async (ok: () => boolean, ms = 20_000, child?: ChildProcess) => {
 	const end = Date.now() + ms;
-	while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+	while (!ok() && Date.now() < end) {
+		if (child && child.exitCode !== null) assert.fail(`the other crew process ended (exit ${child.exitCode}) before the wait was over`);
+		await new Promise((r) => setTimeout(r, 50));
+	}
 	assert.ok(ok(), "timed out");
 };
+/**
+ * How long a new crew process may take to load crew from source and start its jobs (#391): on Windows under the full parallel suite it
+ * took more than 20 s once. A crash still fails at once (`until` with the child).
+ */
+const START_MS = 90_000;
 
 /**
  * Another crew process, as a board pass would be: it starts `n` jobs at once. Each planner step waits until it is
  * aborted; the process writes `aborted-<job>` then, and `ended-<job>` when crew.start returns.
  */
-function otherCrew(home: string, n: number): void {
+function otherCrew(home: string, n: number): ChildProcess {
 	const src = (f: string) => JSON.stringify(new URL(`../src/${f}`, import.meta.url).href);
 	const file = join(tempDir("crew-other-"), "other.mjs");
 	writeFileSync(file, `
@@ -55,6 +64,7 @@ setInterval(() => {}, 1000);
 `);
 	const c = spawn(process.execPath, [file], { stdio: ["ignore", "ignore", "inherit"] });
 	children.push(c);
+	return c;
 }
 
 describe("one process per job (#44, #55, #75)", () => {
@@ -241,12 +251,12 @@ console.log(JSON.stringify({ reads, half }));`], { stdio: ["ignore", "pipe", "in
 	test("reject asks the process that runs the job to stop it: only that job's step stops, and it ends cancelled", async () => {
 		const home = tempDir("crew-lock-");
 		const store = new Store(home);
-		otherCrew(home, 2); // a board pass: two jobs in one process
-		await until(() => store.list().length === 2 && store.list().every((j) => j.steps.length === 1 && lockHolder(store.dir, j.id) !== undefined));
+		const other = otherCrew(home, 2); // a board pass: two jobs in one process
+		await until(() => store.list().length === 2 && store.list().every((j) => j.steps.length === 1 && lockHolder(store.dir, j.id) !== undefined), START_MS, other);
 		const [a, b] = store.list();
 		const rejected = await new Crew(store, {} as Engine, {} as Actions).reject(a.id);
 		assert.equal(rejected.status, "cancelled");
-		await until(() => existsSync(join(home, `ended-${a.id}`)));
+		await until(() => existsSync(join(home, `ended-${a.id}`)), 20_000, other);
 		assert.equal(store.load(a.id).status, "cancelled", "the other process's last save did not undo the reject");
 		assert.equal(existsSync(join(home, `aborted-${a.id}`)), true);
 		assert.equal(existsSync(join(home, `aborted-${b.id}`)), false, "the other job of that process goes on");

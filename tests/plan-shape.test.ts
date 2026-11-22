@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { plannedTier2, planShapeErrors } from "../src/ci-checks.ts";
+import { planCells, plannedTier2, planRowReadings, planShapeErrors } from "../src/ci-checks.ts";
 import { DEFAULTS, validateConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
 import { shapedPlanStop } from "../src/flow-stops.ts";
 import { planChanges } from "../src/list-stops.ts";
 import { plannerPrompt, reviewerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
+import { planPaths } from "../src/tier2-lift.ts";
 import type { Job } from "../src/types.ts";
 import { FakeDocker } from "./fake-docker.ts";
 import { PLAN6, ScriptEngine, TinyActions, tinyCrew } from "./fake-crew.ts";
@@ -41,10 +42,31 @@ describe("planShapeErrors (#231)", () => {
 		assert.deepEqual(planShapeErrors(`${ROWS}| 1 | fix | src/a.ts | a | **2** | ok |\n\nOut of scope: none\nVerify: npm test`), ["step 1: the Tier cell is not 0, 1 or 2"], "plannedTier2 would not read this Tier");
 	});
 
-	test("a | in backticks or written \\| still splits a cell, as plannedTier2 reads it: the error says so (review M4)", () => {
-		const hint = ": a | inside backticks or written as \\| still ends a cell; write the cell without |";
-		assert.deepEqual(planShapeErrors(`${ROWS}| 1 | fix | src/a.ts | \`grep 'a|b'\` | 1 | ok |\n\nOut of scope: none\nVerify: npm test`), [`step 1 has 7 cells, not the 6 of | # | Step | Files | Test | Tier | Done when |${hint}`]);
-		assert.deepEqual(planShapeErrors(`${ROWS}| 1 | fix | src/a.ts | a \\| b | 1 | ok |\n\nOut of scope: none\nVerify: npm test`), [`step 1 has 7 cells, not the 6 of | # | Step | Files | Test | Tier | Done when |${hint}`]);
+	test("#342: a | in a code span or written \\| stays in its cell, so the row has its 6 cells and every reader agrees", () => {
+		const plan = `${ROWS}| 1 | fix | src/a.ts | \`grep 'a|b' x\` | 1 | ok |\n| 2 | more | src/b.ts | a \\| b | 2 | ok |\n\nOut of scope: none\nVerify: npm test`;
+		assert.deepEqual(planShapeErrors(plan), []);
+		assert.deepEqual(planChanges(plan).map((c) => c.path), ["src/a.ts", "src/b.ts"]);
+		assert.deepEqual(plannedTier2(plan, []), ["step 2 (tier 2)"]);
+		assert.deepEqual(planPaths(plan), ["src/a.ts", "src/b.ts"]);
+	});
+
+	test("#342: planCells keeps a | in a code span or written \\| in its cell", () => {
+		assert.deepEqual(planCells("| a | b |"), ["a", "b"]);
+		assert.deepEqual(planCells("  | 1 | `x|y` | z |"), ["1", "`x|y`", "z"]);
+		assert.deepEqual(planCells("| a \\| b | c |"), ["a | b", "c"]);
+		assert.deepEqual(planCells("| ``a`|`b`` | c |"), ["``a`|`b``", "c"], "a double-backtick span holds a single backtick and a |");
+		assert.deepEqual(planCells("| it`s | x | y`z |"), ["it`s | x | y`z"], "a closed span is a span");
+		assert.deepEqual(planCells("| it`s | x |"), ["it`s", "x"], "a backtick that nothing closes is plain text");
+		assert.deepEqual(planCells("| `a\\|b` | c |"), ["`a|b`", "c"], "\\| in a span is a |");
+	});
+
+	test("#342: never less careful: a Tier 2 path the old split read in the Files position still counts", () => {
+		// Read on every |, the Files cell is package.json; read as markdown, the path sits in the Step's code span.
+		const plan = `${ROWS}| 1 | edit \`a | package.json | b\` | src/a.ts | t | 1 | ok |\n\nOut of scope: none\nVerify: npm test`;
+		assert.ok(plannedTier2(plan, ["package.json"]).includes("package.json"));
+		assert.ok(planPaths(plan).includes("package.json"), "planPaths, which the Tier 2 stop reads, too");
+		assert.ok(planChanges(plan).some((c) => c.path === "package.json"), "planChanges, which the stop list reads, too");
+		assert.deepEqual(planRowReadings("| 1 | a | b |"), [["1", "a", "b"]], "one reading when both agree");
 	});
 });
 

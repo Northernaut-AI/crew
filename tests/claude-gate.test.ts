@@ -64,12 +64,15 @@ describe("claudeDecision: the tool map (#172)", () => {
 			"{c,}laude -p hi", "cl{a,}ude -p hi", "{claude,x} -p hi", "cl``aude -p hi", "cl`true`aude -p hi", "cl[^x]ude -p hi", "cl[[:alpha:]]ude -p hi", "cl@(a)ude -p hi",
 			"x=cla; y=ude; $x$y -p hi", "$'cl\\x61ude' -p hi", "${A:-claude} -p", "$(printf claude) -p", "cl+(a)ude -p", "cl[]a]ude -p", "cl[[x]]ude -p", "cl[x[:alpha:]]ude -p", "cl[x[.a.]]ude -p", "cl[x[=a=]]ude -p",
 			"git -c alias.x='!claude' x", "vim -c ':!claude'", "ex -c '!claude'", "less +!claude x"]) {
-			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /may not run a command that (names a nested agent \(claude or pi\)|uses .*, which crew cannot check for a nested agent): an agent would run with no crew gate/, `${c}: refused, also when granted`);
+			assert.match(bash(c, { grantedCommands: [c] }) ?? "", /may not run a command that (names a nested agent \(claude or pi\): an agent would run with no crew gate|uses .*, which crew cannot check for a nested agent: (crew could not check it for an agent|an agent would run with no crew gate))/, `${c}: refused, also when granted`);
 		}
 		// The refusal names its reason.
 		for (const [c, why] of [["claude -p hi", "names a nested agent (claude or pi)"], ["$x -p", "uses a $ expansion, which crew cannot check for a nested agent"], ["{c,}laude -p", "uses a brace group, which crew cannot check for a nested agent"], ["cl`true`aude", "uses a backtick, which crew cannot check for a nested agent"], ["cl@(a)ude", "uses an extglob, which crew cannot check for a nested agent"], ["cl[^x]ude", "uses a bracket expression, which crew cannot check for a nested agent"]]) {
 			assert.equal(startsAgent(c, rules), why, c);
-			assert.equal(bash(c, { grantedCommands: [c] }), `crew worker may not run a command that ${why}: an agent would run with no crew gate: ${c}`);
+			// #337: the tail says what crew saw: an agent word ("an agent would run"), or only syntax it cannot check.
+			const tail = c === "$x -p" ? "crew could not check it for an agent, so it refuses it" : c === "claude -p hi" ? "an agent would run with no crew gate" : undefined;
+			if (tail) assert.equal(bash(c, { grantedCommands: [c] }), `crew worker may not run a command that ${why}: ${tail}: ${c}`);
+			else assert.match(bash(c, { grantedCommands: [c] }) ?? "", new RegExp(`^crew worker may not run a command that ${why.replace(/[$()]/g, "\\$&")}: `));
 		}
 		for (const c of ["grep -rn claude src", "ls", "cat README.md"]) assert.equal(bash(c), undefined, c);
 		assert.ok(!startsAgent("npm test -- --grep pipeline", rules), "a word that only contains pi is no agent");

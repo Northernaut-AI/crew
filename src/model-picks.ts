@@ -124,7 +124,8 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
  * worktree job counts) created before `job`, or "no past jobs". A job counts for an entry when one of its done steps of that role ran
  * on exactly that entry (a fallback step counts for the model it ran on). Worker and reviewer: from that role's first round on the
  * entry, was the first review an approve (the flow's rule: a REQUEST CHANGES with no [must] item approves; a person's approve does not
- * count), how many review rounds ran, and the role's cost on the entry. Planner: the job count and the mean cost only (#412): the first
+ * count), how many review rounds ran, and the role's mean cost per job on the entry, over the jobs whose steps all have a cost (#419: 0 is not
+ * measured). Planner: the job count and the mean cost only (#412): the first
  * review depends on the worker and the reviewer, not on the plan.
  */
 export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): string[] {
@@ -139,12 +140,19 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 			let approved = 0;
 			let rounds = 0;
 			let cost = 0;
+			let measured = 0;
+			// #419: a job with a step of cost 0 has a spend the engine did not measure; it stays out of the mean, not in it as free.
+			const addCost = (own: Job["steps"]) => {
+				if (own.some((s) => !(s.cost > 0))) return;
+				measured++;
+				cost += own.reduce((sum, s) => sum + s.cost, 0);
+			};
 			for (const j of recent) {
 				const own = j.steps.filter((s) => s.role === role && s.status === "done" && s.model === entry);
 				if (!own.length) continue;
 				if (role === "planner") {
 					count++;
-					cost += own.reduce((sum, s) => sum + s.cost, 0);
+					addCost(own);
 					continue;
 				}
 				const from = Math.min(...own.map((s) => s.round));
@@ -153,12 +161,13 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 				count++;
 				if (first && approves(first.output)) approved++;
 				rounds += new Set(reviews.map((s) => s.round)).size;
-				cost += own.reduce((sum, s) => sum + s.cost, 0);
+				addCost(own);
 			}
 			if (!count) return `- ${role} ${entry}: no past jobs`;
-			if (role === "planner") return `- ${role} ${entry}: ${count} ${count === 1 ? "job" : "jobs"}, $${(cost / count).toFixed(2)} per job`;
+			const perJob = measured ? `$${(cost / measured).toFixed(2)} per job${measured < count ? ` (${count - measured} with no measured cost left out)` : ""}` : "cost unknown";
+			if (role === "planner") return `- ${role} ${entry}: ${count} ${count === 1 ? "job" : "jobs"}, ${perJob}`;
 			const counts = `${count} ${count === 1 ? "job" : "jobs"}, ${approved} approved by their first review`;
-			return `- ${role} ${entry}: ${counts}, ${round2(rounds / count)} review rounds, $${(cost / count).toFixed(2)} per job`;
+			return `- ${role} ${entry}: ${counts}, ${round2(rounds / count)} review rounds, ${perJob}`;
 		}),
 	);
 }
@@ -194,15 +203,16 @@ type Placed = { entry: string; at: number; tier: -1 | 0 | 1; level: number; medi
 
 /**
  * For each role's list, each entry's `CostRank`: ranked entries first from the cheapest, then the entries with none (`undefined`) in
- * list order. The median counts the done steps of that role on exactly that entry, in every folder and every job status. An entry with
- * no step is placed against the same model (`sameModel`) at another level that has steps: just above the dearest lower level, else
+ * list order. The median counts the done steps of that role on exactly that entry, in every folder and every job status, that have a
+ * cost: a cost of 0 is a spend the engine did not measure (#419: Claude Code with no `total_cost_usd`, a Pi model with no price), not a free
+ * step. An entry with no such step is placed against the same model (`sameModel`) at another level that has steps: just above the dearest lower level, else
  * just below the cheapest higher level. With none, or with no level on the entry, it has no rank. Equal medians share a rank.
  */
 export function costRanks(jobs: Job[], lists: Choices): Partial<Record<Role, Map<string, CostRank | undefined>>> {
 	const out: Partial<Record<Role, Map<string, CostRank | undefined>>> = {};
 	for (const [role, list] of Object.entries(lists) as [Role, string[]][]) {
 		const costs = new Map<string, number[]>();
-		for (const j of jobs) for (const s of j.steps) if (s.role === role && s.status === "done" && list.includes(s.model)) costs.set(s.model, [...(costs.get(s.model) ?? []), s.cost]);
+		for (const j of jobs) for (const s of j.steps) if (s.role === role && s.status === "done" && s.cost > 0 && list.includes(s.model)) costs.set(s.model, [...(costs.get(s.model) ?? []), s.cost]);
 		const known = [...costs].map(([entry, xs]) => ({ entry, median: median(xs), level: levelOf(entry) }));
 		const placed: Placed[] = known.map((k) => ({ entry: k.entry, at: k.median, tier: 0, level: k.level ?? 0, median: k.median }));
 		const unranked: string[] = [];

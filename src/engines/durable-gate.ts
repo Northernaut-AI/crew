@@ -74,6 +74,13 @@ export interface GateRules {
 	toolReadsCredential?(cwd: string, tool: string, input: Record<string, unknown>, fsr: unknown, crew?: boolean): string | undefined;
 	/** The gate's list for `cwd`; only `takesTier2Exclude` calls it. */
 	tier2Globs?(cwd: string, extra: Tier2Extra): string[];
+	/**
+	 * northernaut-pi ADR 0010 (crew#335, crew#389), GATE_RULES_SCHEMA 6: a command that makes a git repository in the project (`git clone`,
+	 * `init`, `worktree add`, `submodule add`), and a plain `rm` inside crew's job worktree with no `.git`, credential or Tier 2 path at or
+	 * below it. Older rules have neither: a nested repository goes on to the other rules and every `rm -r` stays dangerous, as before.
+	 */
+	nestedRepoCommand?(command: string): string | undefined;
+	worktreeDelete?(cwd: string, command: string, crewHome: string | undefined, extraGlobs: Tier2Extra, fsr: unknown, bash: boolean): boolean;
 }
 
 /**
@@ -169,7 +176,7 @@ const ask = (title: string, detail: string, rule = "unchecked") => ({ reason: `$
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * Crew's own decision on one tool call, with the rule that made it (#311): the Pi gate's ids where crew's copy has the same rule (`crew-state`, `outbound`,
+ * Crew's own decision on one tool call, with the rule that made it (#311): the Pi gate's ids where crew's copy has the same rule (`crew-state`, `outbound`, `nested-repo`, `worktree-delete`,
  * `readonly`, `outside`, `tier2`, `environment`, `grant`, `allowed`, `credential`, `unchecked`, and `jev` for a command the rules leave to Jev), `danger` for a
  * dangerous command (crew's copy does not know the row), `none` for a tool no rule names. `reason` is set for a refusal. The rule never comes from the refusal's
  * text, which ends with the worker's command.
@@ -219,6 +226,18 @@ function decide(input: GateInput, rules: GateRules, fsr: unknown): GateVerdict {
 	if (tool === "bash" || tool === "powershell") {
 		const command = input.command ?? "";
 		if (rules.isOutbound(command)) return { rule: "outbound", reason: `crew ${role} may not send work outside (the crew pushes after a human approves): ${command}` };
+		let repo: string | undefined;
+		let deletes = false;
+		try {
+			repo = typeof rules.nestedRepoCommand === "function" ? rules.nestedRepoCommand(command) : undefined;
+			deletes = !repo && rules.isDangerous(command) && typeof rules.worktreeDelete === "function" && rules.worktreeDelete(cwd, command, input.crewHome, extraTier2, fsr, tool === "bash");
+		} catch (e) {
+			return ask(`Command could not be checked (${message(e)})`, command);
+		}
+		// The Pi gate's step 2b (northernaut-pi ADR 0010): refused at the start, so a step never makes a repository it cannot remove (crew#335).
+		if (repo) return ask(`Nested repository (${repo} makes a git repository a step cannot remove again)`, command, "nested-repo");
+		// A plain rm inside the job's worktree that git and the checkpoint restore (crew#389): allowed, as the Pi gate allows it.
+		if (deletes) return { rule: "worktree-delete" };
 		if (rules.isDangerous(command)) return ask("Dangerous command", command, "danger");
 		let outside: string[];
 		let readOnly: boolean;
