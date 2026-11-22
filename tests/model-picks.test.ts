@@ -222,6 +222,14 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		]);
 	});
 
+	test("#419: a job whose steps have cost 0 stays out of the mean cost, and an entry with only such jobs is cost unknown", () => {
+		const j1 = past([step("worker", 1, W1, 0.4), step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
+		const j2 = past([step("worker", 1, W1, 0), step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
+		const lines = pastResults([j1, j2], now, lists);
+		assert.equal(line(lines, W1), `- worker ${W1}: 2 jobs, 2 approved by their first review, 1 review rounds, $0.40 per job (1 with no measured cost left out)`);
+		assert.equal(line(lines, R1), `- reviewer ${R1}: 2 jobs, 2 approved by their first review, 1 review rounds, cost unknown`);
+	});
+
 	test("a planner line does not count the worker's first review (#412)", () => {
 		const P1 = "anthropic/p1:high";
 		const j1 = past([step("planner", 1, P1, 0.6), step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: APPROVE")]);
