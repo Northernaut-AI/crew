@@ -83,11 +83,11 @@ export function readJob(file: string): Job {
 	try {
 		job = JSON.parse(readFileSync(file, "utf8"));
 	} catch (e) {
-		throw new Error(`crew cannot read the job file ${file}: ${e instanceof Error ? e.message : String(e)}. Fix it, or move it out of the jobs folder.`);
+		throw new Error(`crew cannot read a job file (${e instanceof Error ? e.message : String(e)}): ${file}. Fix it, or move it out of the jobs folder.`);
 	}
 	const j = (typeof job === "object" && job !== null ? job : {}) as Record<string, unknown>;
 	const bad = [...(["id", "status", "createdAt"] as const).filter((k) => typeof j[k] !== "string"), ...(Array.isArray(j.steps) ? [] : ["steps"])];
-	if (bad.length) throw new Error(`the job file ${file} is not a crew job: no ${bad.join(", ")}. Fix it, or move it out of the jobs folder.`);
+	if (bad.length) throw new Error(`a job file is not a crew job (no ${bad.join(", ")}): ${file}. Fix it, or move it out of the jobs folder.`);
 	return job as Job;
 }
 
