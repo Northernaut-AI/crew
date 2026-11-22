@@ -223,10 +223,11 @@ try {
 				}
 				return sent[0];
 			};
-			/** A job sheet's Pick for starts on Default (Settings), which sends no mode (#381). */
+			/** A job sheet's Pick for starts on Default (Settings), which sends no mode (#381). Its label names the mode Settings has now, when
+			 * one is set: "Default (Settings): The best" (`pickModeSelect`, src/panel/ui/pick-mode.js; #431). */
 			const startsOnDefault = async (sel, where) => {
 				const [first, value] = [await page.locator(`${sel} option`).first().textContent(), await page.locator(sel).inputValue()];
-				if (first !== "Default (Settings)" || value !== "") throw new Error(`${where}: Pick for starts on ${JSON.stringify(value)} and its first choice is ${JSON.stringify(first)}, not "Default (Settings)"`);
+				if (!/^Default \(Settings\)(: .+)?$/.test(first ?? "") || value !== "") throw new Error(`${where}: Pick for starts on ${JSON.stringify(value)} and its first choice is ${JSON.stringify(first)}, not "Default (Settings)"`);
 			};
 			/** A Pick for label stays on one line, is not narrower than its text, and its select stays inside the sheet (#397: the select took the
 			 * whole row and the label broke into one letter a line; `check()` cannot see that, its box is never narrower than a letter). */
