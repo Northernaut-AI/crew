@@ -83,8 +83,8 @@ src/
   issue-block.ts    GitHub's "blocked by" link for a filed issue (#327)
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
-  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, board-filter.js, board-labels.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, command.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, board-filter.js, board-labels.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, money.js, folders.js, board-columns.js, run-output.js, live.js, page-events.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -1844,16 +1844,26 @@ The panel's two reads for house rules (#272), called from `handle` after the tok
 | `isLoopback`, `isWildcard` | Does an address mean this machine, or every network? |
 | `hostProblem` | Why the panel must not listen on an address with these flags. |
 
-## src/panel/runner.ts
+## src/panel/command.ts
+
+The panel's request checks and the argv of each action, moved from `src/panel/runner.ts` for its file limit. `runner.ts` re-exports `JOB_ID`, `repoPath`, `buildCommand`, `ActionRequest` and `Command`.
 
 | Name | Purpose |
 | --- | --- |
 | `JOB_ID` | The job id pattern. |
+| `NO_AGENT` | The actions that start no agent, so a job's profile does not matter to them. |
 | `ActionRequest`, `Command` | Types. |
 | `buildCommand` | Turns a request into an exact argv. Throws on anything outside the list. |
+| `text`, `jobId`, `baseBranch`, `repoPath`, `flag` | Field checks. |
+
+## src/panel/runner.ts
+
+| Name | Purpose |
+| --- | --- |
 | `PanelRunner` | Starts CLI runs as separate processes. Methods: `start`, `get`, `list`, `readLog`, `busy`, `records`, `save`. |
-| `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
 | `defaultCli`, `readdirSafe` | Helpers. |
+
+`JOB_ID`, `repoPath`, `buildCommand`, `ActionRequest` and `Command` are in `command.ts`; `runner.ts` re-exports them.
 
 ## src/panel/pr-command.ts
 
@@ -1968,6 +1978,41 @@ The panel's Skills and plugins section (#346, ADR 0038): the one write path for 
 | `engineGateProven`, `gateProofs` | The same proof for a new job on one engine, and `/api/settings` `gateProofs`: the proof on each engine, so the panel shows the skips for the engine you select (fix round 1). |
 | `defaultEngine`, `proofEngine` | The engine new jobs start on (CREW_ENGINE, else `settings.engine`); `proofEngine` is `/api/settings` `proofEngine`, Pi's for an engine no job could start on, so the panel names the right proof. |
 
+## src/panel/ui/money.js
+
+The job cap helpers, moved from `render.js` for its size limit. `render.js` re-exports them.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
+| `canRaiseCap` | True if a job can continue with a higher cap. |
+| `asksNewCap` | True if the job went over its own cap and can continue: the thread asks you for a new cap. False for a job that crew's spending cap for all jobs stopped under its own cap. |
+| `costPercent` | The width of the cost bar. |
+
+## src/panel/ui/folders.js
+
+Waiting jobs and folder helpers, moved from `render.js` for its size limit. `render.js` re-exports them.
+
+| Name | Purpose |
+| --- | --- |
+| `isWaiting` | True when the job's `next` says that a person must act, and the job is not archived (a cleared failed job is out of Needs you and the count). |
+| `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
+| `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
+| `recentFolders` | Folders to offer: this device first, then past jobs. |
+| `tildePath`, `folderCrumbs` | A path as `~/p/app`, and one breadcrumb per level below the browse root. |
+| `typedPath`, `matchFolders` | The folder picker's box: a typed path, or a filter over the listed folders. |
+
+## src/panel/ui/board-columns.js
+
+The Board's columns and the CI chip, moved from `render.js` for its size limit. `render.js` re-exports them.
+
+| Name | Purpose |
+| --- | --- |
+| `issuesCutNote` | The Board's note when more than 100 issues are open. |
+| `boardColumns`, `jobIssue` | The Board's four columns, and the issue a job works on. |
+| `ciChip` | CI state in words. |
+| `jobIssue` | The issue a job works on: a board job has its number, a CI job its `owner/repo#N`. |
+
 ## src/panel/ui/render.js
 
 Pure helpers, with no DOM. The browser and the tests share them.
@@ -1977,25 +2022,14 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `nextAction` | What a human does next, for each status. |
 | `statusChip` | The text and colour of a status. |
 | `stalled` | True for a running status with no live panel run. |
-| `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
-| `canRaiseCap` | True if a job can continue with a higher cap. |
-| `asksNewCap` | True if the job went over its own cap and can continue: the thread asks you for a new cap. False for a job that crew's spending cap for all jobs stopped under its own cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
 | `stopText` | Why a job failed: its note, else the error of its last step, else "no error text" (#228). |
-| `isWaiting` | True when the job's `next` says that a person must act, and the job is not archived (a cleared failed job is out of Needs you and the count). |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
 | `STATUSES` | Every job status, for the status filter. A test keeps it equal to `JobStatus`. |
 | `improvable` | A job improve learns from: the same rule as `isFinished`. |
-| `issuesCutNote` | The Board's note when more than 100 issues are open. |
-| `boardColumns`, `jobIssue` | The Board's four columns, and the issue a job works on. |
-| `ciChip`, `httpsUrl` | CI state in words, and a link only if it is https. |
-| `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
-| `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
-| `recentFolders` | Folders to offer: this device first, then past jobs. |
-| `tildePath`, `folderCrumbs` | A path as `~/p/app`, and one breadcrumb per level below the browse root. |
-| `typedPath`, `matchFolders` | The folder picker's box: a typed path, or a filter over the listed folders. |
+| `httpsUrl` | A link only if it is https. |
 | `relTime` | A time as an age, such as `12m ago`. |
 | `parseRoute` | The screen that an address names. It accepts only a known tab or a job id. |
 | `routeFor` | The address of a screen. |
@@ -2008,7 +2042,6 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `pendingFindings` | The findings that are not filed. |
 | `findingsHtml` | The Discovered issues section, as safe HTML. |
 | `filterLog` | Filters log entries. |
-| `costPercent` | The width of the cost bar. |
 | `formatElapsed` | Formats a time span. |
 | `esc` | Escapes text for HTML. |
 | `linkify` | Makes links tappable in safe HTML. |
@@ -2406,8 +2439,32 @@ The panel page: drawing, the address, events and live updates.
 | `render`, `showWaiting` | Draws the current tab and the count of jobs that wait. `markTab` is in `core.js`. |
 | `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
 | `showRoute`, `go` | The address names the screen. |
-| `followRun` | Polls a run and shows its output. |
-| `live` | Live updates, from the event stream. |
+| `followRun` | Draws the page again when a run's output sheet (`followOutput`, in `run-output.js`) ends. |
+
+## src/panel/ui/run-output.js
+
+The sheet that follows a run, moved from `app.js` for its size limit.
+
+| Name | Purpose |
+| --- | --- |
+| `followOutput` | Polls a run until it ends and shows its output in a sheet. |
+
+## src/panel/ui/live.js
+
+Live updates and pull to refresh, moved from `app.js` for its size limit. `app.js` passes its `render`.
+
+| Name | Purpose |
+| --- | --- |
+| `live` | Live updates, from the event stream, with a slow retry. |
+| `pullToRefresh` | Draws the page again when you pull it down from the top. |
+
+## src/panel/ui/page-events.js
+
+The page's typing, keyboard, dialog-close and details-toggle listeners, moved from `app.js` for its size limit. `app.js` passes its `render`.
+
+| Name | Purpose |
+| --- | --- |
+| `pageEvents` | Adds the `input`, `keydown`, `close` and `toggle` listeners of the page. |
 
 ## src/panel/ui/metrics.js
 

@@ -24,7 +24,7 @@ import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
 const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "threads.css", "design.css", "docs.css"].map(ui).join("\n");
-const uiCode = () => ["app.js", "board.js", "board-filter.js", "board-labels.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "list-runs.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "board-filter.js", "board-labels.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "list-runs.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js", "run-output.js", "live.js", "page-events.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -967,7 +967,7 @@ describe("panel board layout", () => {
 		assert.match(ui("app.js"), /el\.scrollTo\(left, top\)/);
 	});
 	test("pulling down inside a scrolled column scrolls it, and does not reload the page", () => {
-		assert.match(ui("app.js"), /closest\?\.\("\[data-scroll\]"\)\?\.scrollTop/);
+		assert.match(ui("live.js"), /closest\?\.\("\[data-scroll\]"\)\?\.scrollTop/);
 	});
 });
 
