@@ -17,7 +17,7 @@ type Picks = NonNullable<Job["picks"]>;
  * The last round came back to the worker: its tests failed, or its review asked for changes. Read from the review step itself: a
  * person's approve, or a go-on, clears `job.verdict` before the next round (`fromHuman`).
  */
-const cameBack = (job: Job) =>
+export const cameBack = (job: Job) =>
 	testsFail(job) || job.steps.some((s) => s.role === "reviewer" && s.round === job.round - 1 && s.status === "done" && reviewVerdict(withoutFindings(s.output ?? "")) === "REQUEST CHANGES");
 
 /**
@@ -57,7 +57,7 @@ function previousFeedback(job: Job): string | null | undefined {
 }
 
 /** What a later pick knows besides the task (ADR 0037, update of 2026-11-16): the plan, and what the worker got back, as the worker gets it, with the facts of #414. */
-function factsFor(job: Job, after: "plan" | "review", home: string, ranks?: ReturnType<typeof costRanks>): PickFacts {
+export function factsFor(job: Job, after: "plan" | "review", home: string, ranks?: ReturnType<typeof costRanks>): PickFacts {
 	const plan = lastOutput(job, "planner");
 	if (after === "plan") return { plan, planSize: planSizeSentence(plan, job, home) };
 	const feedback = testsFail(job) ? `\`${job.testCommand}\` failed (exit ${job.tested!.exitCode}):\n${job.tested!.output ?? ""}` : (lastOutput(job, "reviewer") ?? "");
@@ -107,19 +107,27 @@ export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep:
 		const cut = job.steps.findLast((s) => s.role === "picker" && s.status === "running");
 		if (cut) cut.status = "failed"; // the job goes on without it: never left as a running step (the panel lists those as live)
 	}
-	const was = job.picks;
 	const problem = [answer.problem, applyPhases(job, answer.phases, !!readSettings(home).headless)].filter(Boolean).join("; "); // crew's own rules for a phase skip (ADR 0046): a dropped one is told here
-	job.picks = {
+	job.picks = nextPicks(job.picks, asked, choices, { ...answer, problem }, later?.after, job.round);
+	save();
+	return true;
+}
+
+/**
+ * The job's picks after one more picker answer (`answer`, with its whole `problem`): the roles asked so far, each role's newest pick (a
+ * role this pick missed keeps the model it had), the first pick's lists, and when this pick ran (`after`, `round`). Shared by the job
+ * flow and `crew bench --picker` (#373), so both keep the same record.
+ */
+export function nextPicks(was: Picks | undefined, asked: Role[], choices: Partial<Record<Role, string[]>>, answer: Omit<Picks, "asked">, after: "plan" | "review" | undefined, round: number): Picks {
+	return {
 		asked: [...new Set([...(was?.asked ?? []), ...asked])],
-		models: { ...was?.models, ...answer.models }, // a role this pick missed keeps the model it had
+		models: { ...was?.models, ...answer.models },
 		why: { ...was?.why, ...answer.why },
-		...(problem ? { problem } : {}),
+		...(answer.problem ? { problem: answer.problem } : {}),
 		...(answer.move ? { move: answer.move } : {}),
 		...(answer.phases ? { phases: answer.phases } : {}),
 		...(was?.lists || asked.length ? { lists: was?.lists ?? choices } : {}), // a pick of the phases alone saves no lists: "Change pick mode" is for model picks
-		...(later ? { after: later.after } : {}),
-		round: job.round,
+		...(after ? { after } : {}),
+		round,
 	};
-	save();
-	return true;
 }

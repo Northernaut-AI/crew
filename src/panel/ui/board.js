@@ -27,7 +27,7 @@ const assigneeChips = (assignees, me) => { const others = othersThan(assignees, 
 function issueCard(i, me, lists) {
 	const listed = listIssueChip(lists, i.number);
 	const others = othersThan(i.assignees, me);
-	const blocked = i.blockers.length ? `Blocked by ${i.blockers.map((n) => `#${n}`).join(", ")}` : "";
+	const blocked = [...(i.blockers.length ? [`Blocked by ${i.blockers.map((n) => `#${n}`).join(", ")}`] : []), ...(i.heldFor ? [`Waits for a PR from branch ${i.heldFor} to merge`] : [])].join(". "); // #330: crew's hold in the issue text
 	const start = i.job || blocked ? "" : `<button class="btn small" data-start-issue="${i.number}">Start job</button>`;
 	return `<article class="card plain bcard">${cardTitle("data-issue", i.number, i.title)}
 		${others.length || listed ? `<div class="row">${listed}${others.length ? `<span class="chip attention">Assigned to ${esc(others.join(", "))}</span>` : ""}</div>` : ""}

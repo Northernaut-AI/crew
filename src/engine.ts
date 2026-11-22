@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareGateLog } from "./gate-log.ts";
+import { gateWhere } from "./gate-where.ts";
 import { hostClassXBase } from "./host-class-x.ts";
 import { houseRulesBlock } from "./house-rules.ts";
 import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
@@ -211,8 +212,17 @@ export class PiEngine implements Engine {
 					const advice = collector.gateAdvice(restrictingSent(env, ADVISORY_VARS));
 					const note = collector.rulesNote(rulesSent);
 					if (note) warnOnce(note);
-					if (advice) warnOnce(advice);
-					else if (!collector.gateMarked) warnNoGateMarker(req.sessionId.split("-")[0]); // a step's session is `<job>-<role>-r<round>`
+					// #339: which Pi and which gate package this step used, and crew's pin: a terminal can find another `pi` than the panel. Built only
+					// when the warning is written; a failure there never fails a step that finished.
+					const where = () => {
+						try {
+							return gateWhere(this.command, env);
+						} catch (e) {
+							return `(crew could not check which Pi and gate this step used: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`;
+						}
+					};
+					if (advice) warnOnce(advice, advice, where);
+					else if (!collector.gateMarked) warnNoGateMarker(req.sessionId.split("-")[0], where); // a step's session is `<job>-<role>-r<round>`
 					const done = logs() || !result.gateLog ? result : { ...result, gateLog: undefined };
 					const shown = note ?? collector.liveNote(rulesSent, req.listLeft);
 					resolve(shown ? { ...done, gateNote: shown } : done);

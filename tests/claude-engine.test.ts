@@ -901,11 +901,42 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		for (const tool of ["Write", "NotebookEdit"]) stops(use("w", tool, input) + res("w", notFound), readOnly);
 		stops(use("r", "Read", input) + res("r", notFound), () => false);
 		stops(use("e7", "Edit", input) + res("e7", wrap("File has not been read yet. Read it first before writing to it.")), readOnly);
-		stops(use("e8", "Edit", input) + res("e8", wrap("Found 2 matches of the string to replace, but replace_all is false.")), readOnly);
 		stops(use("e9", "Edit", input) + res("e9", wrap("File does not exist.")), readOnly);
 		stops(use("e10", "Edit", input) + res("e10", `output: ${notFound}`), readOnly);
 		stops(use("e11", "Edit", input) + res("e11", wrap("x String to replace not found in file.")), readOnly);
 		stops(use("e12", "Edit", input) + res("e12", wrap("a <tool_use_error> String to replace not found in file.")), readOnly);
+	});
+
+	test("an Edit whose old_string matches more than one place counts as never ran when crew's gate would allow a Read of the same file; nothing else changes (#325)", () => {
+		const j = (o: object) => `${JSON.stringify(o)}\n`;
+		const use = (id: string, name: string, input: object) => j({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+		const res = (id: string, content: unknown) => j({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: true }] } });
+		const wrap = (m: string) => `<tool_use_error>${m}</tool_use_error>`;
+		// Claude Code 2.1.322's own text (its Edit input check, errorCode 9), with the model's string after it.
+		const matches = wrap("Found 3 matches of the string to replace, but replace_all is false. To replace all occurrences, set replace_all to true. To replace only one occurrence, please provide more context to uniquely identify the instance.\nString: x");
+		const input = { file_path: "/p/a.ts", old_string: "x", new_string: "y" };
+		const run = (stream: string, allows?: (tool: string, input: unknown) => boolean) => {
+			const c = new ClaudeJsonCollector({ allows });
+			const stops: string[] = [];
+			c.onStop = (why) => stops.push(why);
+			c.push(stream);
+			return { c, stops };
+		};
+		const seen: unknown[] = [];
+		const readOnly = (tool: string, i: unknown) => (seen.push([tool, i]), tool === "Read");
+		const ok = run(use("m1", "Edit", input) + res("m1", matches), readOnly);
+		assert.deepEqual(ok.stops, [], "Edit refused, Read allowed: the call never ran (a Tier 2 file)");
+		assert.equal(ok.c.toolUses.size, 0);
+		assert.deepEqual(seen, [["Edit", input], ["Read", { file_path: "/p/a.ts" }]], "the Read check gets the file path only");
+		const stops = (stream: string, allows?: (tool: string, input: unknown) => boolean) => assert.match(run(stream, allows).stops[0] ?? "", /did not answer tool call/);
+		stops(use("m2", "Edit", input) + res("m2", matches), () => false);
+		stops(use("m3", "Edit", input) + res("m3", matches));
+		stops(use("m4", "Edit", { old_string: "x" }) + res("m4", matches), readOnly);
+		for (const tool of ["Write", "NotebookEdit"]) stops(use("w", tool, input) + res("w", matches), readOnly);
+		stops(use("m5", "Edit", input) + res("m5", wrap("Found 3 matches of the string to replace.")), readOnly);
+		stops(use("m6", "Edit", input) + res("m6", wrap("Found many matches of the string to replace, but replace_all is false.")), readOnly);
+		stops(use("m7", "Edit", input) + res("m7", wrap("x Found 2 matches of the string to replace, but replace_all is false.")), readOnly);
+		stops(use("m8", "Edit", input) + res("m8", `output: ${matches}`), readOnly);
 	});
 
 	test("a hook that ran but failed is never a call that never ran, wrapper or not (#287)", () => {
@@ -978,6 +1009,24 @@ describe("Claude Code's stream and its errors (#172)", () => {
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: outside.file, FAKE_CLAUDE_SKIP: outside.id })).runStep(req({ tier2Globs: ["README.md"] })), /did not answer tool call toolu_nf-out before it ran/);
 		const dotenv = refused("nf-env", { file_path: join(s.project, ".env"), old_string: "a", new_string: "b" });
 		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: dotenv.file, FAKE_CLAUDE_SKIP: dotenv.id })).runStep(req({ tier2Globs: ["README.md"] })), /did not answer tool call toolu_nf-env before it ran/);
+	});
+
+	test("the engine: an Edit whose old_string matches more than one place in a Tier 2 project file finishes the step; in .env it stops it (#325)", async () => {
+		const lines = readFileSync(STEP_STREAM, "utf8").split("\n").filter(Boolean);
+		const refused = (name: string, input: object) => {
+			const id = `toolu_${name}`;
+			const file = join(s.dir, `${name}.jsonl`);
+			writeFileSync(file, [lines[0],
+				JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Edit", input }] } }),
+				JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "<tool_use_error>Found 2 matches of the string to replace, but replace_all is false. To replace all occurrences, set replace_all to true. To replace only one occurrence, please provide more context to uniquely identify the instance.\nString: demo</tool_use_error>", is_error: true }] } }),
+				...lines.slice(-2)].join("\n") + "\n");
+			return { id, file };
+		};
+		const tier2 = refused("mm-tier2", { file_path: join(s.project, "README.md"), old_string: "demo", new_string: "x" });
+		const result = await engine(fakeEnv({ FAKE_CLAUDE_STREAM: tier2.file, FAKE_CLAUDE_SKIP: tier2.id })).runStep(req({ tier2Globs: ["README.md"] }));
+		assert.equal(result.toolCalls, 0, "the refused call never ran");
+		const dotenv = refused("mm-env", { file_path: join(s.project, ".env"), old_string: "a", new_string: "b" });
+		await assert.rejects(engine(fakeEnv({ FAKE_CLAUDE_STREAM: dotenv.file, FAKE_CLAUDE_SKIP: dotenv.id })).runStep(req({ tier2Globs: ["README.md"] })), /did not answer tool call toolu_mm-env before it ran/);
 	});
 
 	/** The order and shapes real 2.1.319 runs printed with --include-hook-events (Windows, phase 1): ids and text made up here. */

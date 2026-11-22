@@ -12,7 +12,7 @@
  * runs, so a restart picks it up without a second driver. A run's jobs carry `listRun`, so a restart follows them instead of
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
-import { type BoardIssue, type BoardJobOptions, changedSince, type GhBoard, giveBack, holdsSlot, issueJob, runsAlone, startListIssue, type Seen } from "./board.ts";
+import { type BoardIssue, type BoardJobOptions, changedSince, type GhBoard, giveBack, heldNote, holdsSlot, issueJob, runsAlone, startListIssue, type Seen } from "./board.ts";
 import { extensionArgs } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
@@ -74,6 +74,8 @@ export async function createList(d: ListDeps, repo: string, numbers: number[], s
 		if (changed) reasons.push(changed);
 		const outside = issue.blockers.filter((b) => b.open && !numbers.slice(0, i).includes(b.number)).map((b) => `#${b.number}`);
 		if (outside.length) reasons.push(`#${n} is blocked by ${outside.join(", ")}, which ${outside.length === 1 ? "is" : "are"} not earlier in the list`);
+		const held = heldNote(issue);
+		if (held) reasons.push(held);
 		read.push(issue);
 		entries.push({ number: n, title: issue.title, body: issue.body, fixes: 0 }); // the text the person read
 	}
@@ -257,6 +259,8 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 	if (other) return skip(run, entry, `#${n} got job ${other.id} outside this run: skipped`);
 	const taken = await takenNote(d.github, run.repo, issue);
 	if (taken) return skip(run, entry, taken);
+	const held = heldNote(issue);
+	if (held) return skip(run, entry, `${held}: skipped`);
 	const open = issue.blockers.filter((b) => b.open).map((b) => b.number);
 	if (open.length) {
 		const merged = new Set(run.issues.slice(0, run.index).filter((e) => e.outcome === "merged").map((e) => e.number));

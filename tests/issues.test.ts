@@ -6,7 +6,8 @@ import { describe, test } from "node:test";
 import { GitActions } from "../src/actions.ts";
 import { DEFAULTS } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
-import { addFindings, fileFindings, findingDependency, issueBody, issuesLine, parseFindings, pendingFindings, withoutFindings } from "../src/issues.ts";
+import { heldBranch } from "../src/branch-hold.ts";
+import { addFindings, fileFindings, findingBranch, findingDependency, issueBody, issuesLine, parseFindings, pendingFindings, withoutFindings } from "../src/issues.ts";
 import { plannerPrompt, reproducerPrompt, reviewerPrompt, workerPrompt } from "../src/prompts.ts";
 import { Store } from "../src/store.ts";
 import type { Actions, Engine, Finding, Job, StepRequest, StepResult } from "../src/types.ts";
@@ -267,6 +268,32 @@ describe("filing", () => {
 			const j = finder([finding("Bug one")]);
 			await fileFindings(dup, j, () => {});
 			assert.deepEqual([dup.blocked.length, j.findings![0].dependsOn], [0, undefined]);
+		});
+
+		test("a finding from a job with no issue is held by the job's branch until a PR from it merges (#330)", async () => {
+			const a = linking();
+			const j = finder([finding("Bug one")], { issue: undefined, issueRepo: undefined });
+			assert.equal(await fileFindings(a, j, () => {}), undefined);
+			assert.deepEqual([j.findings![0].dependsOn, j.findings![0].dependsOnBranch], [undefined, "crew/j1"]);
+			assert.equal(a.blocked.length, 0, "no GitHub link: there is no issue to link to");
+			const body = a.created[0].body;
+			assert.match(body, /needs the work of crew job `j1` \(branch `crew\/j1`\), which is not merged yet\. That job has no issue/);
+			assert.equal(heldBranch(body), "crew/j1", "the board reads the hold back from the text");
+			const fixPr = linking();
+			const k = finder([finding("Bug one")], { issue: undefined, pushTo: "feature/x" });
+			await fileFindings(fixPr, k, () => {});
+			assert.equal(heldBranch(fixPr.created[0].body), "feature/x", "a fix-PR job: the PR's own branch");
+			const cases: [Parameters<typeof linking>[0], string][] = [[{ files: ["src/other.ts"] }, "a file the job did not change"], [{ existing: { "Bug one": "https://github.com/o/r/issues/3" } }, "an issue that exists"]];
+			for (const [o, why] of cases) {
+				const b = linking(o);
+				const m = finder([finding("Bug one")], { issue: undefined });
+				await fileFindings(b, m, () => {});
+				assert.equal(m.findings![0].dependsOnBranch, undefined, why);
+				assert.equal(b.created.length ? heldBranch(b.created[0].body) : undefined, undefined, why);
+			}
+			const odd = finder([finding("Bug one")], { issue: undefined, branch: "x --> y" });
+			assert.equal(await findingBranch(diff(["src/cart.ts"]), odd, finding("Bug one")), undefined, "a name crew would not write back: no hold");
+			assert.equal(await findingBranch(diff(["src/cart.ts"]), finder([]), finding("Bug one")), undefined, "a job with an issue: GitHub's link holds it (#327)");
 		});
 
 		test("an issue in another repo than the finder's issue is not marked", async () => {

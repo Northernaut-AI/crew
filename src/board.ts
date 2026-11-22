@@ -9,6 +9,7 @@ import { withJobLock } from "./job-lock.ts";
 import { leftToPeople, takeBack } from "./proposals-left.ts";
 import { givesBack, type Store } from "./store.ts";
 import { anySkip, type BoardJobOptions, claimStartOptions, handPicked, issueRepoOf } from "./board-start.ts";
+import { anyMerged, heldBranch, mergedPrArgs } from "./branch-hold.ts";
 import type { Actions, Job } from "./types.ts";
 
 export { type BoardJobOptions, issueRepoOf };
@@ -26,6 +27,8 @@ export interface BoardIssue {
 	updatedAt?: string;
 	/** Issues this one is blocked by, with their state. */
 	blockers: { number: number; open: boolean }[];
+	/** (#330) The branch whose PR must merge first, from crew's marker in the body (src/branch-hold.ts), while no PR from it is merged. */
+	heldFor?: string;
 	/** The login of the person who opened it (ADR 0034). Absent: not read. */
 	author?: string;
 	/** Logins assigned on GitHub (#275). Absent: not read. */
@@ -71,7 +74,7 @@ export function readyIssues(issues: BoardIssue[], jobs: Job[], left: Set<number>
 	// A done job's PR is open until merged, so its issue stays taken; a cancelled job, or an accepted proposal, gives it back.
 	const taken = new Set([...jobs.filter((j) => j.issue !== undefined && !givesBack(j)).map((j) => j.issue), ...proposalIssues(jobs), ...left]);
 	return issues
-		.filter((i) => !taken.has(i.number) && i.blockers.every((b) => !b.open))
+		.filter((i) => !taken.has(i.number) && i.blockers.every((b) => !b.open) && !i.heldFor)
 		.sort((a, b) => urgent(a) - urgent(b) || (a.milestone ?? Infinity) - (b.milestone ?? Infinity) || a.number - b.number);
 }
 
@@ -125,21 +128,33 @@ function gh(args: string[], cwd: string): Promise<string> {
 /** Every page: a missed issue, or a missed blocker that makes an issue look ready, would break the board. */
 const allPages = async (path: string, repo: string) => (JSON.parse(await gh(["api", "--paginate", "--slurp", path], repo)) as any[][]).flat();
 
-async function withBlockers(i: any, repo: string): Promise<BoardIssue> {
+/**
+ * `merged`: gh's merged PRs for each branch a held issue names, one call per branch for one read of the board (#330). A gh error holds
+ * that issue (undefined), as the panel's board does, and the rest of the board still reads.
+ */
+async function withBlockers(i: any, repo: string, merged = new Map<string, Promise<string | undefined>>()): Promise<BoardIssue> {
 	const deps = await allPages(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`, repo);
+	const branch = heldBranch(i.body ?? "");
+	if (branch !== undefined && !merged.has(branch)) merged.set(branch, gh(mergedPrArgs(branch), repo).catch(() => undefined));
+	const heldFor = branch !== undefined && !anyMerged(await merged.get(branch), i.created_at) ? branch : undefined;
 	return {
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
 		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
 		...(typeof i.user?.login === "string" ? { author: i.user.login } : {}),
 		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
+		...(heldFor ? { heldFor } : {}),
 	};
 }
+
+/** (#330) Why a held issue may not start yet, or undefined. */
+export const heldNote = (issue: Pick<BoardIssue, "number" | "heldFor">): string | undefined => (issue.heldFor ? `#${issue.number} waits for a PR from branch ${issue.heldFor} to merge (crew's hold in its text)` : undefined);
 
 /** GitHub side of the board: open issues with their blockers, and the Project "Status" field. */
 export class GhBoard {
 	async issues(repo: string): Promise<BoardIssue[]> {
 		const raw = await allPages("repos/{owner}/{repo}/issues?state=open&per_page=100", repo);
-		return Promise.all(raw.filter((i) => !i.pull_request).map((i) => withBlockers(i, repo)));
+		const merged = new Map<string, Promise<string | undefined>>();
+		return Promise.all(raw.filter((i) => !i.pull_request).map((i) => withBlockers(i, repo, merged)));
 	}
 
 	/**
@@ -285,6 +300,8 @@ async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: str
 	const issue = text ? { ...now, ...text } : now;
 	const blockers = issue.blockers.filter((b) => b.open).map((b) => `#${b.number}`);
 	if (blockers.length) throw new Error(`#${number} is blocked by ${blockers.join(", ")}`);
+	const held = heldNote(issue);
+	if (held) throw new Error(held);
 	const warnings: string[] = [];
 	const setStatus = (i: BoardIssue, s: string) => github.setStatus(repo, i.url, s).catch((e) => warnings.push(`#${i.number}: board status not set to ${s} (${e.message})`));
 	const neighbours = store.list().some((j) => (j.baseRepo ?? j.repo) === repo && holdsSlot(j));

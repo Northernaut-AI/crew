@@ -222,12 +222,19 @@ export function listLiveNote(d: unknown, sent: RulesSent, listLeft?: number): st
 }
 
 const warned = new Set<string>();
-/** One line on stderr, once per process for each `key` (by default the text). */
-export function warnOnce(text: string, key = text): void {
+/**
+ * One line on stderr, once per process for each `key` (by default the text). `more`: text to add at the end, built only when the line is
+ * written (#339: it runs git), never for a key said before.
+ */
+export function warnOnce(text: string, key = text, more?: () => string): void {
 	if (warned.has(key)) return;
 	warned.add(key);
-	console.error(text);
+	const end = more?.();
+	console.error(end ? `${text} ${end}` : text);
 }
 
-/** An older gate sends no gate marker: said once for each job (`job`: its id; a long-lived panel or board runs many, #309); the step runs, as no variable crew sends can loosen it. */
-export const warnNoGateMarker = (job: string): void => warnOnce("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.", `no-gate-marker ${job}`);
+/**
+ * An older gate sends no gate marker: said once for each job (`job`: its id; a long-lived panel or board runs many, #309); the step runs, as no variable crew sends can loosen it.
+ * `where`: which Pi and gate the step used (`gateWhere`, #339), built only when the line is written.
+ */
+export const warnNoGateMarker = (job: string, where?: () => string): void => warnOnce("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.", `no-gate-marker ${job}`, where);

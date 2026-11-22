@@ -275,7 +275,7 @@ describe("new job notice", () => {
 		const js = readFileSync(new URL("../src/panel/ui/settings.js", import.meta.url), "utf8");
 		assert.deepEqual(JSON.parse(/const ROLES = (\[.*?\]);/.exec(js)![1]).sort(), Object.keys(info).sort());
 		assert.match(js, /modelRows\("s", ROLE_ROWS, values, inherited, ROLE_INFO, true, modelChoices\)/, "Settings has the fallback fields (#117)");
-		assert.match(js, /modelChoicesSection\(settings, scope, switchRow, modelChoices, modelRows\("s", \["picker"\], values, inherited, ROLE_INFO, true, modelChoices\)\)/, "the picker's own row is in its section");
+		assert.match(js, /modelChoicesSection\(settings, scope, switchRow, modelChoices, modelRows\("s", \["picker"\], values, inherited, ROLE_INFO, true, modelChoices\), modelsEntry\)/, "the picker's own row is in its section, and a folder's lists come from its entry (#362)");
 		assert.match(js, /readModelRows\("s", ROLES\)/, "Save changes reads the picker's row too");
 		assert.doesNotMatch(js, /different vendor/i);
 	});

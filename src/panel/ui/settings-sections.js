@@ -60,7 +60,8 @@ const skillsLine = (settings) => {
 
 /**
  * Each section's current value, in a few words. `v`: the values the section pages show (the scope on screen).
- * @param {{ skips: { plan: boolean, push: boolean }, merge: boolean, auto: boolean, listMode?: boolean, skipTier2?: boolean, summaryMinutes: number, settings: Record<string, unknown>, engineLabel: string, ownModels: number, spendLine: string, answers: number, rulesLine: string, houseRulesLine: string }} v
+ * `folderLists`: in a folder scope, the folder's own picker lists (#362).
+ * @param {{ skips: { plan: boolean, push: boolean }, merge: boolean, auto: boolean, listMode?: boolean, skipTier2?: boolean, summaryMinutes: number, settings: Record<string, unknown>, engineLabel: string, ownModels: number, spendLine: string, answers: number, rulesLine: string, houseRulesLine: string, folderLists?: Record<string, string[]> }} v
  */
 export function sectionValues(v) {
 	const asks = v.skips.plan && v.skips.push ? "No approvals" : v.skips.plan ? "Asks before the push" : v.skips.push ? "Asks before the work" : "Asks before work and push";
@@ -69,7 +70,7 @@ export function sectionValues(v) {
 		approvals: s.headless ? `${v.engineLabel} · Headless mode: crew asks you nothing` : `${v.engineLabel} · ${asks} · Merge my PRs ${on(v.merge)}${v.listMode ? " · asks only for your list" : ""} · Tier 2 ${v.skipTier2 ? "skipped" : "asks you"}`,
 		answers: `${v.auto ? "On" : "Off"} · ${v.summaryMinutes ? `summary every ${v.summaryMinutes} min` : "no summary"}`,
 		issues: `File issues ${on(s.fileIssues !== false)} · ideas at once ${on(s.fileIssues !== false && !!s.fileEnhancements)} · duplicates check ${on(!!s.triageNewJobs)}`,
-		models: `${v.ownModels ? `${v.ownModels} role${v.ownModels === 1 ? "" : "s"} set` : "Default models"}${s.modelChoices && s.modelPicker !== false ? " · AI picks from your lists" : ""}`,
+		models: `${v.ownModels ? `${v.ownModels} role${v.ownModels === 1 ? "" : "s"} set` : "Default models"}${Object.keys({ ...s.modelChoices, ...v.folderLists }).length && s.modelPicker !== false ? " · AI picks from your lists" : ""}`,
 		spend: v.spendLine,
 		rules: v.rulesLine,
 		"house-rules": v.houseRulesLine,

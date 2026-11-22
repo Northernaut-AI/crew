@@ -1,5 +1,6 @@
 import { notOnGitHub } from "./gh-hosts.ts";
 import { redact, safeMarkdown } from "./ci-pr-body.ts";
+import { holdMarker } from "./branch-hold.ts";
 import { issueUrlParts } from "./issue-block.ts";
 import type { Actions, Finding, Job } from "./types.ts";
 import { workBase } from "./work-base.ts";
@@ -126,21 +127,39 @@ export const needsFiling = (job: Job): boolean => pendingFindings(job).length > 
 
 /**
  * (#327) The finder job's issue number when the finding names a file the job changed: that work is not merged yet, so a job for the
- * finding would start on a base without it. Never when the job has no issue (nothing to wait for) or no worker step. A diff crew
+ * finding would start on a base without it. Never when the job has no issue (`findingBranch` holds that one, #330) or no worker step. A diff crew
  * cannot read still holds: better held than started on the wrong base, and a person removes the link on GitHub.
  * The diff runs in the main checkout, as filing does: the worktree may be gone, the branch commits are not.
  */
 export async function findingDependency(actions: Partial<Pick<Actions, "changedFiles">>, job: Job, f: Finding): Promise<number | undefined> {
-	if (job.issue === undefined || !job.issueRepo || !actions.changedFiles || !job.steps.some((s) => s.role === "worker")) return undefined;
+	if (job.issue === undefined || !job.issueRepo) return undefined;
+	return (await namesJobWork(actions, job, f)) ? job.issue : undefined;
+}
+
+/**
+ * (#330) The finder job's branch when the job has no issue (a New job not triaged, a fix-PR job: `pushTo`, the PR's own branch) and the
+ * finding names a file the job changed, as `findingDependency` decides it. GitHub's link needs an issue, so the board holds the finding's
+ * issue by the branch instead (src/branch-hold.ts) until a PR from it is merged. A name crew would not write back is no hold.
+ */
+export async function findingBranch(actions: Partial<Pick<Actions, "changedFiles">>, job: Job, f: Finding): Promise<string | undefined> {
+	if (job.issue !== undefined) return undefined;
+	const branch = job.pushTo ?? job.branch;
+	if (typeof branch !== "string" || !holdMarker(branch)) return undefined; // a job file from before the field: no hold
+	return (await namesJobWork(actions, job, f)) ? branch : undefined;
+}
+
+/** Whether `f` names a file the job changed (#327); a diff crew cannot read counts as yes. No diff action or no worker step: no. */
+async function namesJobWork(actions: Partial<Pick<Actions, "changedFiles">>, job: Job, f: Finding): Promise<boolean> {
+	if (!actions.changedFiles || !job.steps.some((s) => s.role === "worker")) return false;
 	const base = workBase(job);
 	// The pushed or reviewed commit, unless a step ran after the step that made it (#333: a fix step after the push). A push-time base merge has no step.
 	const sent = job.pushedSha ?? job.reviewedSha;
 	const at = job.steps.findLastIndex((s) => s.headAfter === sent);
 	const head = (at < 0 ? undefined : job.steps.slice(at + 1).findLast((s) => s.headAfter)?.headAfter) ?? sent ?? job.steps.findLast((s) => s.headAfter)?.headAfter;
-	if (!base || !head) return undefined;
+	if (!base || !head) return false;
 	const named = places(f.where).map((p) => p.file.replace(/^(?:\.\/)+/, ""));
 	const changed = await actions.changedFiles(job.baseRepo ?? job.repo, base, head).catch(() => undefined);
-	return changed === undefined || named.some((file) => changed.includes(file)) ? job.issue : undefined;
+	return changed === undefined || named.some((file) => changed.includes(file));
 }
 
 export function issueBody(f: Finding, jobId: string, branch?: string): string {
@@ -159,6 +178,7 @@ export function issueBody(f: Finding, jobId: string, branch?: string): string {
 		"",
 		`Found by crew job \`${jobId}\`. It is outside that job's task, so the job did not fix it.`,
 		...(f.dependsOn === undefined ? [] : ["", `It needs the work of crew job \`${jobId}\`${branch ? ` (branch \`${branch}\`)` : ""}, which is not merged yet. GitHub marks it blocked by #${f.dependsOn}, so a crew job for it waits until #${f.dependsOn} is closed.`]),
+		...(f.dependsOn !== undefined || f.dependsOnBranch === undefined || !holdMarker(f.dependsOnBranch) ? [] : ["", `It needs the work of crew job \`${jobId}\` (branch \`${f.dependsOnBranch}\`), which is not merged yet. That job has no issue to mark it blocked by, so crew holds this one until a PR from that branch is merged. To start it sooner, delete the line below.`, "", holdMarker(f.dependsOnBranch)!]),
 	].join("\n");
 }
 
@@ -188,10 +208,13 @@ export async function fileFindings(actions: FilingActions, job: Job, save: () =>
 			if (offGitHub) throw new Error("origin is not a GitHub host");
 			const existing = (await actions.findIssue(repo, f.title)) ?? (samePlace && f.kind === "enhancement" ? await samePlaceIssue(actions, repo, f) : undefined);
 			delete f.dependsOn;
+			delete f.dependsOnBranch;
 			if (existing) f.duplicate = true; // an issue that exists is not ours to hold (#327)
 			else {
 				const blocker = await findingDependency(actions, job, f);
 				if (blocker !== undefined) f.dependsOn = blocker;
+				const branch = blocker === undefined ? await findingBranch(actions, job, f) : undefined; // #330: no issue to link to
+				if (branch !== undefined) f.dependsOnBranch = branch;
 			}
 			f.issueUrl = existing ?? (await actions.createIssue(repo, f.title, issueBody(f, job.id, job.branch), f.kind));
 			delete f.error;

@@ -63,7 +63,7 @@ export async function settingsScreen() {
 	const merge = (scope ? (modelsEntry.autoMerge ?? settings.autoMerge) : settings.autoMerge) !== false;
 	const auto = (scope ? (modelsEntry.autoAnswer ?? settings.autoAnswer) : settings.autoAnswer) !== false;
 	state.settingsApi = { settings, gateProven, proofEngine, gateProofs }; // the skips follow the engine you pick (`engineSwitched`)
-	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), skipTier2: !!settings.skipTier2, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), listMode: rules.approvals === "list", rulesLine: `${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"} · repo scripts ${settings.repoScriptCommands !== false ? "on" : "off"}` }), scope && folderName(scope));
+	const home = settingsHome(sectionValues({ skips, merge, auto, summaryMinutes: settings.summaryMinutes ?? DEFAULT_SUMMARY_MINUTES, settings, engineLabel: engineLabel(settings.engine ?? "pi"), ownModels: Object.keys(values).length, spendLine: spendShort(spend), skipTier2: !!settings.skipTier2, answers: precedents.length, houseRulesLine: rulesRowValue(houseRules, scope), listMode: rules.approvals === "list", rulesLine: `${rules.allowedCommands.length} allowed command${rules.allowedCommands.length === 1 ? "" : "s"} · repo scripts ${settings.repoScriptCommands !== false ? "on" : "off"}`, folderLists: scope ? modelsEntry.modelChoices : undefined }), scope && folderName(scope));
 	const html = `<div class="settings-page">${sectionNav(sectionOf(state.section))}<div class="settings">${home}${sectionHeads()}
 		${part("approvals", `${headlessSection(settings, scope, switchRow)}<div class="group">
 			<div class="setting col"><label for="s-engine">Agent engine</label>
@@ -96,7 +96,7 @@ export async function settingsScreen() {
 		<p class="muted">${scope ? "This folder only. " : ""}Choose a model and its reasoning. Default uses the model shown.</p>
 		${modelsError ? `<p class="note warn" id="s-models-error" role="status">Could not read models. Type a model name.</p>` : ""}
 		<div class="group">${modelRows("s", ROLE_ROWS, values, inherited, ROLE_INFO, true, modelChoices)}</div>
-		${modelChoicesSection(settings, scope, switchRow, modelChoices, modelRows("s", ["picker"], values, inherited, ROLE_INFO, true, modelChoices))}
+		${modelChoicesSection(settings, scope, switchRow, modelChoices, modelRows("s", ["picker"], values, inherited, ROLE_INFO, true, modelChoices), modelsEntry)}
 		<p class="muted learn-row">How crew picks a model, and fallbacks: ${learnMore("configuration/which-model-a-step-uses", "how crew picks a model")}</p>`)}
 		${part("spend", spendSection(settings, spend))}
 		${part("approvals answers issues models spend rules", `<p id="s-error" class="bad-text" role="alert"></p>

@@ -89,12 +89,14 @@ src/
   plain-shape.ts    the judge's plain shape of a command, and the interpreter forms it allows (#221)
   gate-proof.ts     proof that the permission gate loads (#188)
   rules-age.ts      whether the gate rules crew runs are older than ~/dev or crew's pin (#221)
+  gate-where.ts     which Pi and gate package a step checked, for a gate warning (#339)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
   auto-merge-checks.ts why an auto merge waits: the checks, the PR's state (#116)
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   issue-block.ts    GitHub's "blocked by" link for a filed issue (#327)
+  branch-hold.ts    the hold of a finding whose finder job had no issue, by its branch (#330)
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, command.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
@@ -405,6 +407,8 @@ Layer 2 (#208, ADR 0023): the judge, one model call with no tools before a park.
 | Name | Purpose |
 | --- | --- |
 | `pickModels` | The model picker's steps (ADR 0037), before a new planner, worker or reviewer step. The first pick, before the job's first such step, from the task. A later pick, before a new worker step only (`laterPick`): after the plan, and after each round that came back, with the plan and what came back as data. After a round that came back it also gets crew's facts (#414): the kind (the tests with the command and exit code, or the review with its `[must]` count), how many rounds in a row the last worker entry ran, the review text of the round before, the last worker step's gate lines (`envLines`) and the ladder of each tried entry (`ladderLines`); the worker's answer may name its `move`, which `parsePicks` checks against the last worker step's entry and the job keeps as `picks.move`. Every pick also gets each entry's past results in this folder and its cost rank (`readPickFacts`, from the job files the `pastJobs` reader gives; a read error becomes a "past results unknown" line, and the pick goes on). A pick after the plan also gets crew's count of the plan's files and of its Tier 2 files (#413, `planSize`; the Tier 2 count ignores `tier2Lifted`), so it needs the crew `home`. Nothing when no pick is due; else the step, and its picks merged on the job. A failed step or a bad answer records `problem`, keeps the models the roles had, and never stops the job. True when a step ran. |
+| `nextPicks` | The job's picks after one more picker answer: the roles asked so far, each role's newest pick (a role the answer missed keeps its model), the first pick's lists, and when the pick ran (`after`, `round`). `pickModels` and `crew bench --picker` both use it (#373). |
+| `cameBack`, `factsFor` | Whether the last round came back to the worker (its tests failed, or its review asked for changes), and what a later pick knows besides the task: the plan, and what came back with crew's facts (#414). Exported for `crew bench --picker` (#373). |
 
 ## src/pick-mode.ts
 
@@ -722,7 +726,7 @@ The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). 
 | `listLiveNote` | With `list: 1` sent and the marker's `listLive` true: the line for the job page that says what a part may be: read-only, the marker's `listClasses` (northernaut-pi e9a7596, schema 4 or later; each of R, T, X once, any other letter dropped) as "listed R/T programs" ("rows you turned off excluded" when the step turned list rows off; none named when `BuiltRules.listLeft` is 0, every row off), and "your exact allowed commands" when the step sent allow rows. A marker with no classes or a schema below 4 gives the line that says to update. No warning: `PiJsonCollector.liveNote`, and the Pi engine puts it in `StepResult.gateNote` when `listRunNote` has nothing to say. |
 | `NO_CLASS_X` | Added to the `listLiveNote` line when crew sent `run: 1` and a gate of schema 5 or later names no class X: the gate checks the step's environment, Pi's shell settings and sandbox-bash itself (northernaut-pi ADR 0008 decision 4.5) and does not say which check failed. |
 | `isListId` | Whether a `turnedOff` id is an allow-list row of the gate (`list:<name>`). `commandRulesFor` ignores such ids when `gateList` is off, so they alone do not make an own job load the gate's rules; `commandRulesSent` counts them as `RulesSent.listOff`. |
-| `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text). `warnNoGateMarker(job)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. |
+| `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text); `more` adds text built only when the line is written (#339). `warnNoGateMarker(job, where)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. `where` (`gateWhere`, #339) names the Pi and gate package the step checked. |
 
 ## src/engines/select.ts
 
@@ -821,7 +825,7 @@ The PreToolUse hook as a program: the call on stdin, the decision on stdout. It 
 
 | Name | Purpose |
 | --- | --- |
-| `ClaudeJsonCollector` | Takes crew's plugin folder, its skills and an optional `allows(tool, input)` (`expect`). Reads Claude Code's NDJSON stream line by line: `sessionStarted` (the `init` event), every `tool_use` id (a subagent's too), crew's hook answers (`hook_response` events of `PreToolUse` with the hook's mark, `--include-hook-events`), and the `result` event. While the step runs it calls `onStop` (ClaudeEngine kills the step) at the first `tool_result` whose call the hook did not answer before it (the message names the tool; for an `is_error` result it also carries the text on one line, cut to 200 characters, and for any other result no text, since that may be file contents), unless the call never ran (#266, #287, #320): an `is_error` result whose whole content is one `<tool_use_error>` wrapper with no inner tag, for a call the stream showed, with no hook answer. That holds for every tool, except `Edit`, `Write`, `NotebookEdit`, `Read`, `Glob` and `Grep`, whose refusals read the host file system before the hook: those are exempt only when `allows` returns true (missing, false or a throw stops the step). One more case: an `Edit` whose message starts with "String to replace not found in file" is also exempt when `allows("Read", { file_path })` returns true, since that message shows only text the step may read (a Tier 2 file that Edit may not change); a path outside the project, crew's state and credential files stay stops. An answered call, an unmarked answer and a hook that started and never answered stay stops. It also stops the step at any other block type ending in `tool_use` (`server_tool_use`, `mcp_tool_use`). It also stops the step at an `init` event that lists another plugin than crew's (at its folder) and the kept built-ins, or a skill crew did not put in its plugin (2.1.319's `doctor` is expected), at any hook event but `PreToolUse`, and at a `PreToolUse` answer with no crew mark; `result` refuses a started `PreToolUse` hook crew never answered (#195). A line over 5 MB fails the step. `result` checks the gate log: a `tool_use` with no line fails the step ("the permission gate did not see N tool calls"), and so does an allowed call whose input in the stream, through `parsedInput`, is not the one the gate logged (`inputDigest`, #195); `error_max_budget_usd` is over budget, never a fallback; "Not logged in" is the login instruction; any other error is a `StepError` with `stopReason` "error" and `modelError`; no `result` event means the spend is unknown. The refusals come from the log's denies, through `Refusals`, never from tool result text. |
+| `ClaudeJsonCollector` | Takes crew's plugin folder, its skills and an optional `allows(tool, input)` (`expect`). Reads Claude Code's NDJSON stream line by line: `sessionStarted` (the `init` event), every `tool_use` id (a subagent's too), crew's hook answers (`hook_response` events of `PreToolUse` with the hook's mark, `--include-hook-events`), and the `result` event. While the step runs it calls `onStop` (ClaudeEngine kills the step) at the first `tool_result` whose call the hook did not answer before it (the message names the tool; for an `is_error` result it also carries the text on one line, cut to 200 characters, and for any other result no text, since that may be file contents), unless the call never ran (#266, #287, #320): an `is_error` result whose whole content is one `<tool_use_error>` wrapper with no inner tag, for a call the stream showed, with no hook answer. That holds for every tool, except `Edit`, `Write`, `NotebookEdit`, `Read`, `Glob` and `Grep`, whose refusals read the host file system before the hook: those are exempt only when `allows` returns true (missing, false or a throw stops the step). One more case (#320, #325): an `Edit` whose message starts with "String to replace not found in file" or "Found <n> matches of the string to replace, but replace_all is false." is also exempt when `allows("Read", { file_path })` returns true, since that message shows only text the step may read (a Tier 2 file that Edit may not change); a path outside the project, crew's state and credential files stay stops. An answered call, an unmarked answer and a hook that started and never answered stay stops. It also stops the step at any other block type ending in `tool_use` (`server_tool_use`, `mcp_tool_use`). It also stops the step at an `init` event that lists another plugin than crew's (at its folder) and the kept built-ins, or a skill crew did not put in its plugin (2.1.319's `doctor` is expected), at any hook event but `PreToolUse`, and at a `PreToolUse` answer with no crew mark; `result` refuses a started `PreToolUse` hook crew never answered (#195). A line over 5 MB fails the step. `result` checks the gate log: a `tool_use` with no line fails the step ("the permission gate did not see N tool calls"), and so does an allowed call whose input in the stream, through `parsedInput`, is not the one the gate logged (`inputDigest`, #195); `error_max_budget_usd` is over budget, never a fallback; "Not logged in" is the login instruction; any other error is a `StepError` with `stopReason` "error" and `modelError`; no `result` event means the spend is unknown. The refusals come from the log's denies, through `Refusals`, never from tool result text. |
 | `parsedInput` | The model's input as 2.1.319 parses it before its hooks: its boolean fields (`"true"`/`"false"`) and number fields (numeric strings) for Edit, Bash, Read and Grep, and Edit's `replace_all: false` default. |
 | `parseGateLog` | The gate log's lines; one that does not parse counts for nothing. A `rule` that is no rule id is dropped. |
 | `copyGateLines` | After a Claude Code step (also a failed one), the step's `Bash` lines go from the hook's log into the job's gate log (`appendGateLine`): `judge-allow` or `judge-ask` with Jev's rating, else `allow` or `refuse`, each with the hook's own rule. True when every line is there: `ClaudeEngine` then marks the step with the gate log evidence (`gateLog`), so the job's counts are known (#311). |
@@ -1103,7 +1107,7 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `BENCH_LAST` | How many finished jobs it replays when you name none: 5. |
 | `BenchEnv` | The trial work it needs: `TrialEnv`'s, and `removeWorktree`. |
 | `BenchTrial` | A job's trial as its run records it before the worktree exists: repo, name, branch and the tip the run last saw. Only these are ever removed. |
-| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun` | The record, saved in `<CREW_HOME>/bench/<id>.json`. A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
+| `BenchSide`, `BenchJob`, `BenchTotals`, `BenchRun`, `BenchPick` | The record, saved in `<CREW_HOME>/bench/<id>.json`. With `--picker`, `BenchJob.pickLog` holds each pick as it came (`BenchPick`: when it ran, its models, why, problem and cost, #373). A job that ran in the sandbox and cannot replay in one now has `notComparable` ("not comparable: no sandbox (why)"), no replay and no part in the totals (#186 review I5). |
 | `startCommit` | The commit a job started from (its first worker step's `headBefore`). |
 | `pickBenchJobs` | The jobs you named, each a finished local job (not a fix job) with a plan and a start commit, or the newest of them. |
 | `benchTotals` | The totals of one side; the touches only over the jobs known on both sides; `pickerCost`, the model picker's share of the cost (#354). |
@@ -1117,7 +1121,7 @@ Out of `src/bench.ts` for the file limit (#385); `src/bench.ts` re-exports `form
 
 | Name | Purpose |
 | --- | --- |
-| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost. |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, a line for each pick of each job (the first, after the plan, after a round that came back, #373; the merged picks for a run saved before) and the picker's cost. |
 
 ## src/git-guard.ts
 
@@ -1480,7 +1484,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
 | `AutoMergeState` | A job's auto merge and revert net (#116, #189), in `src/layers-types.ts`: the phase (`checks`, `watch`, `end`), when it began, the looks so far, the PR and its base, the merge commit with its parent and the checks that passed there, the revert PR, and the result. |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason, Jev's rating (`jev`) and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
-| `Finding` | One issue that a step reported. `dependsOn` (#327) is the finder job's issue that the finding waits for; `blockedBy` is set once GitHub holds the link. |
+| `Finding` | One issue that a step reported. `dependsOn` (#327) is the finder job's issue that the finding waits for; `blockedBy` is set once GitHub holds the link. `dependsOnBranch` (#330): the finder job had no issue, so the finding waits for a PR from this branch to merge (the issue text holds the marker). |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
@@ -1498,7 +1502,8 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `endedAsProposal` | `proposed`, or a job at `proposal` (also one saved before `proposed`). |
 | `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
-| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |
+| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed, and not held for a branch (`heldFor`, #330). |
+| `heldNote` | #330: why an issue that `GhBoard` read as held (`heldFor`: its text's marker names a branch with no merged PR) may not start: Start job and a list run refuse with it. |
 | `pickIssues` | Chooses what to start now. |
 | `issueTask` | Turns an issue into a task. With `copiedText` (a list run's job, or one issue started with a skip, #123), the task has no link to the issue, and says that its text is the whole task. |
 | `Seen`, `changedSince` | When the person last looked at each issue, and why an issue is newer than that. Shared by list runs and a Start job with a skip (#123). |
@@ -1648,6 +1653,14 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `PI_PIN` | The northernaut-pi commit crew is pinned to; a test keeps it equal to the `ref` in `.github/workflows/ci.yml`. |
 | `rulesAgeProblem` | Whether the gate rules crew's steps run (`gateRulesSource`) are older than `~/dev/northernaut-pi` or than `PI_PIN` (#221 final review I2), decided by git: older when the source's commit is an ancestor of the other (`git merge-base --is-ancestor`, in the repo that has both). A pin in neither repo is said too. No git checkout, or an answer that is no commit: nothing (crew cannot tell). `crew status` prints it as a warning first; the Permission gate and Claude Code gate rules checks of the System tab warn with it. |
 
+## src/gate-where.ts
+
+| Name | Purpose |
+| --- | --- |
+| `onPath` | The file a command name runs as (#339): the name itself when it holds a path, else the first `PATH` folder that has it (on Windows `;` between folders, `Path` when `PATH` is not set, and each `PATHEXT` ending for a bare name). Undefined when there is none. |
+| `shortCommit` | A folder's short git commit (`git rev-parse --short HEAD`, 5 s at most, `core.fsmonitor` off), or undefined. Git does not look above the folder (`GIT_CEILING_DIRECTORIES`): a folder inside another checkout has no commit. |
+| `gateWhere` | The line the gate warnings end with (#339): the Pi command and its file (`onPath`), the gate package Pi's personal settings name (`installedGateRoots`) with its commit or "commit unknown", and crew's pin (`PI_PIN`). A terminal and the panel can find another `pi` on their own `PATH`; this names the one the step used. |
+
 ## src/skills-age.ts
 
 | Name | Purpose |
@@ -1744,7 +1757,8 @@ CI config outside the known CI paths: the files that the CI config at a PR's hea
 | `withoutFindings` | The text without its blocks. |
 | `addFindings` | Saves what a step reported, one for each title. |
 | `pendingFindings` | The findings that are not filed. |
-| `issueBody` | The text of a filed issue. With `dependsOn` set it adds the line that says the issue needs the finder job's work and is blocked by its issue (#327). |
+| `issueBody` | The text of a filed issue. With `dependsOn` set it adds the line that says the issue needs the finder job's work and is blocked by its issue (#327). With `dependsOnBranch` set instead, the line names the branch, and the marker line (`holdMarker`) follows (#330). |
+| `findingBranch` | #330: the finder job's branch (`pushTo`, else `branch`) when the job has no issue and the finding names a file the job changed, as `findingDependency` decides it. Undefined for a job with an issue (GitHub's link holds it) and for a branch name `holdMarker` refuses. |
 | `findingDependency` | #327: the finder job's issue number when the finding's `where` names a file the job changed (`changedFiles` in the main checkout, from `workBase` to the pushed or reviewed commit, or to the newest step head when a step ran after the step that made that commit, as a fix step after the push does (#333)). Undefined for a job with no issue or no worker step, and for a file the job did not change. A diff crew cannot read still gives the number: better held than started on a base without the work. |
 | `unlinkedFindings`, `needsFiling` | #327: the filed findings, in the finder issue's own repo, that have `dependsOn` and no `blockedBy` yet; and whether filing has work left (a finding to file or a link to make). A stop files again when `needsFiling`. |
 | `NOT_BLOCKED` | The start of the note when a filed issue could not be marked as blocked. `withFilingNote` replaces it like `NOT_FILED`. |
@@ -2310,7 +2324,8 @@ Let the AI pick models, on Settings, Models (#352, ADR 0037). Pure: `model-choic
 | Name | Purpose |
 | --- | --- |
 | `PICK_ROLES`, `MAX_MODEL_CHOICES` | The roles the picker picks for and the most models one list may have. A test keeps them equal to `src/config.ts` and `src/settings-models.ts`. |
-| `modelChoicesSection` | The on/off switch (`modelPicker`; off folds the lists away and keeps them), one card per role with a model menu and a reasoning menu per model and **Add model**, and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: all are for all folders. |
+| `modelChoicesSection` | The on/off switch (`modelPicker`; off folds the lists away and keeps them), one card per role with a model menu and a reasoning menu per model and **Add model**, and **Let a review use the writer's model**, with its risk on the on line. Disabled in a folder scope: all are for all folders. A folder scope shows the lists that apply to that folder (`scopeLists`), and each card with a list says whether it is the folder's own or the one for all folders (#362). |
+| `scopeLists` | The picker lists that apply in a scope (#362): with a folder, its own list of a role (`repos.<folder>.modelChoices`) replaces the global one, as jobs use them; all folders: the global lists. |
 | `pickRow` | One model of a role's list: model menu, a checkbox for each reasoning level (**Default** is one), **Remove**. |
 | `groupChoices` | Saved entries as rows: one row for each model, with its levels. |
 | `expandRow` | A row as saved entries: one `model[:level]` for each chosen level. |
@@ -2543,7 +2558,7 @@ Settings as short sections (ui-review S6, P3). No DOM access: the tests import i
 | Name | Purpose |
 | --- | --- |
 | `SECTIONS`, `sectionOf` | The section pages in list order, each with its title, one-line intro and the handbook heading of its **Learn more**; and the section an address names, or `home` (the list) for none or an unknown name. |
-| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with the tools under **Tools**. |
+| `sectionValues`, `settingsHome` | Each section's current value in a few words, and the list of rows (title and value) with the tools under **Tools**. The Models value says "AI picks from your lists" when the scope's lists (a folder's own too, `folderLists`, #362) are not empty and the picker is on. |
 | `sectionHeads` | Each section page's head: **← Settings**, the title (it gets the focus after a route change) and the intro with **Learn more**. |
 | `learnMore` | A link to a handbook heading, opened beside the panel, named for a screen reader. |
 | `sectionNav`, `TOOLS` | The side list of a wide screen (#318): every section's title with its icon and a dot while it is not saved, then the tools (Logs, Improve, System, Docs). The section or tool on screen is `aria-current`. Hidden on a phone. `TOOLS`: the tool rows, each with its screen id. |
@@ -2744,6 +2759,16 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 |---|---|
 | `blockIssue` | #327: `GitActions.blockIssue`. Reads the blocker's numeric id (`gh api repos/<o>/<n>/issues/<blocker> --jq .id`), then `POST .../issues/<issue>/dependencies/blocked_by` with `-F issue_id=<id>`. `--hostname` for a host other than `github.com`. All text goes as gh arguments, no shell. A URL that is no issue, or a gh failure, rejects. |
 | `issueUrlParts` | An issue URL as `host`, `owner`, `name`, `repo` (`host/owner/name`, as `issueRepoOf`) and `number`; undefined when it is no issue URL. |
+
+## src/branch-hold.ts
+
+#330: a finding whose finder job had no issue is held by the job's branch, through a marker line in its issue text that every board reader reads.
+
+| Name | Purpose |
+| --- | --- |
+| `safeBranch` | A branch name crew writes and reads back: letters, digits and `._/-`, at most 200, no `..`, `--` or leading `-` (it ends no HTML comment and is no gh option). |
+| `holdMarker`, `heldBranch` | The marker line for a branch (undefined for a name `safeBranch` refuses), and the branch an issue text's marker names (undefined: no hold). |
+| `mergedPrArgs`, `anyMerged` | gh's arguments for the newest 20 merged PRs from a branch with their merge times (`-R <slug>` when gh does not run in the repo), and whether the answer names one merged after the held issue was created (no creation time: any). An empty list, a gh error or text crew cannot read holds. `GhBoard` (one call for each branch per read) and the panel's `readBoard` use them. |
 
 ## `src/work-base.ts`
 

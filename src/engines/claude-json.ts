@@ -44,8 +44,12 @@ function refusalText(content: unknown): string | undefined {
 /** The tools whose `validateInput` reads the host file system before crew's hook (2.1.319): their refusals are a probe outside the project unless crew's gate allows the same input. */
 const FILE_SYSTEM_TOOLS = ["Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep"];
 
-/** The fixed start of Edit's "old_string not found" refusal (2.1.322); a line with the model's string may follow it. */
-const EDIT_NOT_FOUND = "String to replace not found in file";
+/**
+ * The fixed starts of Edit's input-check refusals that show only text a Read of the same file shows (2.1.322): "old_string not found"
+ * (#320) and "old_string matches more than one place" (#325, `Found <n> matches ... replace_all is false.`). A line with the model's
+ * string follows each.
+ */
+const EDIT_READ_ONLY_REFUSALS = [/^<tool_use_error>String to replace not found in file/, /^<tool_use_error>Found \d+ matches of the string to replace, but replace_all is false\./];
 
 /** Asks crew's gate, after the fact, whether it would have allowed this call from the project folder (`stepAllows`). */
 type AllowsCall = (tool: string, input: unknown) => boolean;
@@ -54,7 +58,7 @@ type AllowsCall = (tool: string, input: unknown) => boolean;
  * Whether a tool_result is Claude Code's refusal before any hook, so the call never ran (#266, #287): `is_error` and the whole content one
  * `<tool_use_error>` wrapper with no inner tag. Any tool qualifies on that alone, except the file-system tools (`FILE_SYSTEM_TOOLS`): their
  * refusals read the host before crew's hook, so they qualify only when `allows` says crew's gate would have allowed the same input (no
- * `allows`, false or a throw: no). One narrow exception (#320): an Edit whose message starts with `EDIT_NOT_FOUND` also qualifies when `allows`
+ * `allows`, false or a throw: no). One narrow exception (#320, #325): an Edit whose message starts as one of `EDIT_READ_ONLY_REFUSALS` also qualifies when `allows`
  * says the gate would allow a Read of the same `file_path`, since that message shows only text the step may already read (a Tier 2 file
  * that Edit may not change, but Read may open). Otherwise the text is not matched, since Write's message starts with the model's own
  * `file_path`. A call whose hook ran is never asked about here (the caller skips answered ids). This reads Claude Code's own wording
@@ -67,7 +71,7 @@ function neverRan(call: { tool: unknown; input: unknown } | undefined, content: 
 	try {
 		if (allows?.(call.tool, call.input) === true) return true;
 		const file = (call.input as { file_path?: unknown } | null | undefined)?.file_path;
-		return call.tool === "Edit" && text.startsWith(`<tool_use_error>${EDIT_NOT_FOUND}`) && typeof file === "string" && allows?.("Read", { file_path: file }) === true;
+		return call.tool === "Edit" && EDIT_READ_ONLY_REFUSALS.some((start) => start.test(text)) && typeof file === "string" && allows?.("Read", { file_path: file }) === true;
 	} catch {
 		return false; // fails closed
 	}
@@ -167,7 +171,7 @@ export class ClaudeJsonCollector {
 			// The strictest order Claude Code's stream allows: crew's hook answered this call before its result.
 			for (const b of blocks) {
 				if (b?.type !== "tool_result" || typeof b.tool_use_id !== "string" || this.answered.has(b.tool_use_id)) continue;
-				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266, #287, #320).
+				// Claude Code's own input check (an unknown skill, a bad input) refuses the call before any hook: the tool never ran (#266, #287, #320, #325).
 				const call = this.inputs.get(b.tool_use_id);
 				if (b.is_error === true && neverRan(call, b.content, this.expect.allows)) {
 					this.toolUses.delete(b.tool_use_id);
