@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { type ClaudeGateContext, claudeVerdict } from "../src/engines/claude-gate.ts";
@@ -20,6 +20,12 @@ writeFileSync(join(wt, "cfg", ".env"), "KEY=1\n");
 writeFileSync(join(wt, "main", "x.py"), "x\n");
 writeFileSync(join(wt, ".env.example"), "");
 const plain = tempDir("crew-adr10-plain-");
+let links = true;
+try {
+	symlinkSync(plain, join(wt, "lnk"), "junction");
+} catch {
+	links = false;
+}
 mkdirSync(join(plain, "build"));
 
 const bash = (command: string, cwd = wt, r: GateRules = rules, tool = "bash") => gateVerdict({ tool, command, cwd, role: "worker", crewHome }, r);
@@ -33,6 +39,10 @@ describe("#389: a plain rm inside the job's worktree runs on crew's own gate", (
 		assert.equal(bash("rm -r build", plain).rule, "danger", "not under <CREW_HOME>/worktrees");
 		assert.equal(bash("rm -r build", wt, rules, "powershell").rule, "danger");
 		assert.equal(bash("rm -r build", wt, older as unknown as GateRules).rule, "danger", "rules without worktreeDelete");
+	});
+	test("crew's own Tier 2 globs reach the check, and a link folder out of the worktree stays dangerous", () => {
+		assert.equal(gateVerdict({ tool: "bash", command: "rm -r build", cwd: wt, role: "worker", crewHome, tier2Globs: ["build/**"] }, rules).rule, "danger");
+		if (links) assert.equal(bash("rm -rf lnk/build").rule, "danger");
 	});
 	test("the Claude Code engine's gate agrees", () => {
 		const ctx: ClaudeGateContext = { role: "worker", root: wt, pluginDir: join(crewHome, "plugin"), skills: [], crewHome, allowedCommands: [], grantedCommands: [], tier2Globs: [], tier2Exclude: [] };
