@@ -1053,14 +1053,17 @@ describe("the revert on git 2.38 and 2.39 (fix round 1)", { skip: process.platfo
 		const git = async (args: string[], env?: NodeJS.ProcessEnv) => execFileSync("git", args, { cwd: g.repo, encoding: "utf8", env: env ?? process.env }).trim();
 		return { g, out: revertTree(git, g.merge, g.parent, tip, modern, join(g.repo, ".git", "scratch-index")) };
 	};
+	// #380: `git merge-tree --merge-base` exists from git 2.40; on 2.38 and 2.39 only the read-tree way runs, as revert-net.ts picks it.
+	const noMergeBase = gitTooOld(execFileSync("git", ["version"], { encoding: "utf8" }), 40) ? "git merge-tree --merge-base needs git 2.40" : false;
 	for (const modern of [true, false]) {
-		test(`${modern ? "merge-tree --merge-base" : "read-tree (no --merge-base)"}: the tree before the merge, with a later change elsewhere kept`, async () => {
+		const skip = modern && noMergeBase;
+		test(`${modern ? "merge-tree --merge-base" : "read-tree (no --merge-base)"}: the tree before the merge, with a later change elsewhere kept`, { skip }, async () => {
 			const { g, out } = await tree(modern, ["c.txt", "later\n"]);
 			const t = await out;
 			assert.match(execFileSync("git", ["ls-tree", "--name-only", t], { cwd: g.repo, encoding: "utf8" }), /^a\.txt\nc\.txt\n$/, "b.txt, which the merge added, is gone; c.txt stays");
 			assert.equal(execFileSync("git", ["cat-file", "-p", `${t}:a.txt`], { cwd: g.repo, encoding: "utf8" }), "one\n");
 		});
-		test(`${modern ? "merge-tree" : "read-tree"}: a later change to the same file is a conflict, for a person`, async () => {
+		test(`${modern ? "merge-tree" : "read-tree"}: a later change to the same file is a conflict, for a person`, { skip }, async () => {
 			const { out } = await tree(modern, ["a.txt", "three\n"]);
 			await assert.rejects(out);
 		});
