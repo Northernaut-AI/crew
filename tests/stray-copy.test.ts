@@ -48,14 +48,14 @@ describe("a copy of a repo left in the job tree is not committed (#388)", () => 
 		assert.equal(folders.find((f) => f.dir === ".base-check")?.files.length, 3);
 		const job = (plan = ""): Pick<Job, "repo" | "steps"> => ({ repo: dir, steps: plan ? [{ role: "planner", round: 1, sessionId: "s", model: "m", status: "done", startedAt: "", cost: 0, output: plan } as Step] : [] });
 		const note = await strayCopyNote(a, job());
-		assert.equal(note, "a step left what looks like a copy of a repo in the job tree, not named by the plan: .base-check/ (its own package.json and src/, 3 files). Crew did not commit it. Delete it (or commit it yourself if the job needs it), then approve");
+		assert.equal(note, "a step left what looks like a copy of a repo in the job tree, not named by the plan: .base-check/ (its own package.json and src/, 3 files). Crew did not commit it. Delete it, list it in .git/info/exclude if it is yours, or commit it yourself if the job needs it; then approve");
 		const plan = "| # | Step | Files | Test | Tier | Done when |\n| --- | --- | --- | --- | --- | --- |\n| 1 | Add the package | .base-check/package.json | t | 1 | done |";
 		assert.equal(await strayCopyNote(a, job(plan)), undefined, "a folder the plan names is the job's work");
 		assert.equal(await strayCopyNote({}, job()), undefined, "actions with no untrackedFolders check nothing");
 		const parent = "| # | Step | Files | Test | Tier | Done when |\n| --- | --- | --- | --- | --- | --- |\n| 1 | Add a package | packages/ | t | 1 | done |";
 		const pkg = { async untrackedFolders() { return [{ dir: "packages/new", files: ["packages/new/package.json", "packages/new/src/a.ts"] }]; } };
 		assert.equal(await strayCopyNote(pkg, job(parent)), undefined, "a folder the plan names holds it");
-		assert.match((await strayCopyNote(pkg, job(), "resume the job")) ?? "", /, then resume the job$/);
+		assert.match((await strayCopyNote(pkg, job(), "resume the job")) ?? "", /; then resume the job$/);
 	});
 
 	test("the job stops before crew's job commit, with the folder in the note", async () => {

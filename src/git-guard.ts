@@ -132,7 +132,7 @@ export async function assertConfig(git: Git, repo: string): Promise<void> {
 	}).catch(async (e: unknown) => {
 		if (unpinned === undefined) throw e;
 		// `rev-parse` in the pinned checkout reads no filter and enters no nested repo.
-		const common = resolve(repo, await git(repo, ["rev-parse", "--git-common-dir"]));
+		const common = resolve(repo, await git(repo, ["rev-parse", "--git-common-dir"]).catch(() => ".git")); // a failed read: no worktree command, the delete hint
 		throw new Error(`${unpinned} is a git repository that was not there when the job started; its config could run commands, so crew runs no git status, add or commit in this checkout. ${removeHint(unpinned, repo, common)}, then resume the job`);
 	});
 }

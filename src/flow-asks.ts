@@ -161,7 +161,7 @@ export async function fromHuman(actions: Actions, job: Job, save: () => void, re
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
 	const stray = await strayCopyNote(actions, job); // #388: an approve, a person's or headless go-on's, must not commit it either
 	if (stray) {
-		job.note = stray;
+		Object.assign(job, { note: stray, stopCause: "branch" }); // the note's own row in the list of stops
 		save();
 		return undefined;
 	}

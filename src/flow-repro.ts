@@ -7,7 +7,7 @@ import type { Actions, CiState, Job, Step, TestRunner } from "./types.ts";
 export async function afterReproducer(actions: Actions, job: Job, ci: CiState, step: Step, runTests: TestRunner, save: () => void): Promise<string | undefined> {
 	let head = await actions.head(job.repo);
 	if (head.branch !== job.branch) return `reproducer left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`;
-	// #388: an approve would not commit the reproducer's test (a CI job commits no hand edits), so the job fails with its place kept: Resume runs the reproducer again.
+	// #388: an approve would not commit the reproducer's test (a CI job commits no hand edits), so the job fails with its place kept: Resume runs a new reproducer step, which finds this step's test still in the tree.
 	const stray = await strayCopyNote(actions, job, "resume the job");
 	if (stray) throw new Error(stray);
 	if (await commitStep(actions, job, "test: reproduce the reported bug (crew)")) head = await actions.head(job.repo);

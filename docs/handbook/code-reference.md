@@ -162,7 +162,7 @@ Before crew's own job commit (a worker round, the CI reproducer) and before an a
 | --- | --- |
 | `STRAY_FILES` | 200: more new files than this in one untracked folder is no ordinary change. |
 | `strayReason` | Why a folder's files look like a copy of a repo: a `package.json` at any depth in it next to a `src/` or `tests/` folder of the same place, or more than `STRAY_FILES` files. Undefined otherwise. |
-| `strayCopyNote` | The stop note, or undefined: each new untracked folder (`Actions.untrackedFolders`, `git ls-files -o --directory`) that `strayReason` flags, in which the plan's Files names no file and that no folder the plan names holds. The worker round stops at `needs_human` with stop row `branch`; `fromHuman` keeps the job waiting with the note while the folder is there, so neither a person's approve nor headless mode commits it; the CI reproducer fails the job (Resume runs it again). Actions with no `untrackedFolders` check nothing. |
+| `strayCopyNote` | The stop note, or undefined: each new untracked folder (`Actions.untrackedFolders`, `git ls-files -o --directory`) that `strayReason` flags, in which the plan's Files names no file and that no folder the plan names holds (a broad plan folder such as `tests/` holds every copy under it). The worker round stops at `needs_human` with stop row `branch`; `fromHuman` keeps the job waiting with the note while the folder is there, so neither a person's approve nor headless mode commits it; the CI reproducer fails the job (Resume runs it again). Actions with no `untrackedFolders` check nothing. |
 
 ## src/flow-stops.ts
 

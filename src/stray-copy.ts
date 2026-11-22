@@ -43,5 +43,5 @@ export async function strayCopyNote(actions: Pick<Actions, "untrackedFolders">, 
 		return why ? [`${d}/ (${why})`] : [];
 	});
 	if (!stray.length) return undefined;
-	return `a step left what looks like a copy of a repo in the job tree, not named by the plan: ${stray.slice(0, 3).join(", ")}${stray.length > 3 ? ` and ${stray.length - 3} more` : ""}. Crew did not commit it. Delete it (or commit it yourself if the job needs it), then ${then}`;
+	return `a step left what looks like a copy of a repo in the job tree, not named by the plan: ${stray.slice(0, 3).join(", ")}${stray.length > 3 ? ` and ${stray.length - 3} more` : ""}. Crew did not commit it. Delete it, list it in .git/info/exclude if it is yours, or commit it yourself if the job needs it; then ${then}`;
 }
