@@ -1,5 +1,7 @@
 // Pure helpers shared by the browser UI and the tests. No DOM access here.
 
+import { asksNewCap, canRaiseCap } from "./money.js";
+
 /** What the human should do next with a job in this status (same meaning as the CLI's NEXT table). */
 export function nextAction(status) {
 	switch (status) {
@@ -57,13 +59,6 @@ export function statusChip(status) {
 /** A running status with no live panel run: the process died, or a terminal runs it (the panel cannot see terminals). */
 export const stalled = (job) => nextAction(job.status) === "watch" && !job.liveRun && !job.runner;
 
-/** Same limit as config.ts, which the browser cannot import; a test keeps them equal. */
-export const MAX_COST_CAP_USD = 50;
-
-/** Crew refuses a new cap for a CI job, and for an older job that never saved where to continue. */
-export const canRaiseCap = (job) => job.status === "over_budget" && !job.ci && !!job.resumeFrom;
-/** The job went over its own cap and a person can raise it: the panel asks. Not a job that crew's spending cap for all jobs stopped under its own cap. */
-export const asksNewCap = (job) => canRaiseCap(job) && (job.costTotal > job.costCap || /^over budget/.test(job.note ?? ""));
 
 /** Why a job failed in crew's words: its note, else the error of its last step: an older round may have recovered (#228: a card said "no error text" while the step had it). */
 export const stopText = (job) => job.note ?? job.steps?.at(-1)?.error ?? "no error text";
@@ -235,107 +230,11 @@ export function filterLog(entries, f = {}) {
 	return entries.filter((e) => (!f.role || e.role === f.role) && (!f.jobId || e.jobId === f.jobId) && (!f.repo || e.repo === f.repo) && (!q || e.text.toLowerCase().includes(q)));
 }
 
-/** Cost as a 0-100 bar width, never over 100. */
-export function costPercent(job) {
-	return typeof job.costCap === "number" && job.costCap > 0 ? Math.min(100, Math.round((job.costTotal / job.costCap) * 100)) : 0;
-}
-
 export function formatElapsed(ms) {
 	const s = Math.max(0, Math.round(ms / 1000));
 	if (s < 60) return `${s}s`;
 	if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
 	return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-}
-
-/** The server's `next` says a person must act. An archived job (a failed one you cleared, fix round 1 of #228) never does: it stays out of Needs you and the count. */
-export const isWaiting = (j) => !j.archived && (j.next === "approve" || j.next === "resume" || j.next === "reject");
-
-/** The folder a job works for: a Board job runs in a worktree, but it belongs to the checkout it came from. */
-export const jobFolder = (job) => job.baseRepo ?? job.repo;
-
-export const folderName = (path) => String(path ?? "").split(/[\\/]/).filter(Boolean).at(-1) ?? "";
-
-/** One group per folder, jobs that wait for you first. Grouped by the full path: two folders can share a name. */
-export function groupByFolder(jobs) {
-	const groups = new Map();
-	for (const j of jobs) {
-		const path = jobFolder(j);
-		if (!groups.has(path)) groups.set(path, { title: folderName(path), path, jobs: [] });
-		groups.get(path).jobs.push(j);
-	}
-	return [...groups.values()].map((g) => ({ ...g, jobs: [...g.jobs.filter(isWaiting), ...g.jobs.filter((j) => !isWaiting(j))] }));
-}
-
-/** Folders to offer: those chosen on this device, then those of past jobs. */
-export const recentFolders = (device, past) => [...new Set([...device, ...past])];
-
-/** A path as you would say it: `~/p/app`. A path outside the root stays whole. */
-export const tildePath = (path, root) => (path === root ? "~" : path.startsWith(root) && /[\\/]/.test(path[root.length]) ? `~${path.slice(root.length)}` : path);
-
-/** One link per level from the root down to `path`. Each keeps the slashes the server sent. */
-export function folderCrumbs(path, root) {
-	const crumbs = [{ name: "~", path: root }];
-	let end = root.length;
-	for (const name of path.slice(root.length).split(/[\\/]/).filter(Boolean)) {
-		end = path.indexOf(name, end) + name.length;
-		crumbs.push({ name, path: path.slice(0, end) });
-	}
-	return crumbs;
-}
-
-/** The box in the picker takes a path as well as a filter. Returns the absolute path, or null for a filter. */
-export function typedPath(text, root) {
-	if (/^~([\\/]|$)/.test(text)) return root + text.slice(1);
-	return /^([\\/]|[A-Za-z]:[\\/])/.test(text) ? text : null;
-}
-
-/** Case does not matter. `of` picks the text to search in. */
-export const matchFolders = (items, text, of = (x) => x) => items.filter((x) => of(x).toLowerCase().includes(text.toLowerCase()));
-
-/** The issue a job works on: a board job has its number, a CI job its `owner/repo#N`. */
-export const jobIssue = (job) => job.issue ?? (/#(\d+)$/.exec(job.ci?.issue ?? "") ? Number(/#(\d+)$/.exec(job.ci.issue)[1]) : undefined);
-
-/**
- * The Board's four columns. A job holds its issue, a `done` job only while its PR is open: with no open PR it is
- * shown with `job` in Assigned to me or To do, so you see why it cannot start again. `me` is the gh login; an issue
- * assigned to it (case does not matter) goes to `mine`, and an empty `me` matches nothing.
- */
-/** The Board reads the newest 100 open issues; this says how many it left out (#85). */
-export function issuesCutNote(notShown) {
-	return notShown > 0 ? `Showing the newest 100 open issues. ${notShown} older ${notShown === 1 ? "issue is" : "issues are"} not shown: start ${notShown === 1 ? "it" : "them"} from GitHub or with crew board --issue <n>.` : "";
-}
-
-export function boardColumns(jobs, issues, prs, me = "") {
-	const you = me.toLowerCase();
-	const isMine = (i) => you !== "" && i.assignees?.some((a) => a.toLowerCase() === you);
-	const prFor = new Set(prs.map((p) => p.head));
-	// The issue card is hidden while its job runs, so the job card says whether GitHub has the issue assigned to you.
-	const progress = jobs
-		.filter((j) => j.status !== "done" && j.status !== "cancelled")
-		.map((j) => ({ ...j, assignedToMe: !!isMine(issues.find((i) => i.number === jobIssue(j)) ?? {}) }));
-	const hidden = new Set([...progress, ...jobs.filter((j) => j.status === "done" && prFor.has(j.branch))].map(jobIssue));
-	const open = issues.filter((i) => !hidden.has(i.number)).map((i) => {
-		const job = jobs.find((j) => j.status === "done" && !j.proposalUrl && jobIssue(j) === i.number); // an accepted proposal gave its issue back (#137)
-		return job ? { ...i, job } : i;
-	});
-	return {
-		mine: open.filter(isMine),
-		todo: open.filter((i) => !isMine(i)),
-		progress,
-		prs: prs.map((p) => {
-			const job = jobs.find((j) => j.branch === p.head);
-			// A fix job pushes to the PR's branch, so it is a live job for the PR even though its own branch differs.
-			const fixing = progress.some((j) => j.pushTo === p.head);
-			return { ...p, ...(job ? { job } : {}), fixing };
-		}),
-	};
-}
-
-/** CI in words: colour is never the only signal. */
-export function ciChip(ci) {
-	if (ci.state === "failing") return { text: `${ci.checks.filter((c) => c.state === "failed").length} failing`, tone: "bad" };
-	if (ci.state === "running") return { text: "Checks running", tone: "active" };
-	return ci.state === "passing" ? { text: "Checks pass", tone: "good" } : { text: "No checks", tone: "muted" };
 }
 
 /** A link from GitHub's text is used only if it is https. */
@@ -397,3 +296,8 @@ export function linkify(text) {
 	// split() with a capture group: odd parts are the links. A link never ends in sentence punctuation.
 	return String(text ?? "").split(/(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/).map((part, i) => (i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener noreferrer">${esc(part)}</a>` : esc(part))).join("");
 }
+
+// Moved out for the size limit; the old names still come from here.
+export { MAX_COST_CAP_USD, asksNewCap, canRaiseCap, costPercent } from "./money.js";
+export { boardColumns, ciChip, issuesCutNote, jobIssue } from "./board-columns.js";
+export { folderCrumbs, folderName, groupByFolder, isWaiting, jobFolder, matchFolders, recentFolders, tildePath, typedPath } from "./folders.js";

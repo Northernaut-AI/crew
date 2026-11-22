@@ -1,13 +1,16 @@
 import { splitModel } from "/models.js";
-import { esc, linkify, parseRoute, routeFor } from "/render.js";
-import { $, api, closeSheet, markTab, notify, perform, setPref, sheet, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
+import { esc, parseRoute, routeFor } from "/render.js";
+import { $, api, closeSheet, markTab, notify, perform, setPref, showBanner, showWaiting, SPLIT, state, token, view, viewHeading } from "/core.js";
 import { cardStale, RAIL } from "/inbox.js";
 import { SECTIONS, sectionOf } from "/settings-sections.js";
 import { acceptSheet, autoPickSheet, fixConflictsSheet, fixReviewSheet, fixSheet, issueSheet, prSheet, startIssueSheet, takeStartIssue } from "/board.js";
 import { toggled } from "/board-filter.js";
-import { browseFolders, closePicker, openPicker, paintPicker, pickerKey, usePickedFolder } from "/picker.js";
+import { browseFolders, closePicker, openPicker, usePickedFolder } from "/picker.js";
 import { confirm, SCREENS } from "/screens.js";
 import { updateJobNotice } from "/composer.js";
+import { pageEvents } from "/page-events.js";
+import { followOutput } from "/run-output.js";
+import { live, pullToRefresh } from "/live.js";
 import { enhance, openTip, reopenTip } from "/info.js";
 import { askBeforeLeaving, engineSwitched, leaveChoice, recaptureUnsaved, removePrecedent, restoreUnsaved, routeFocus, saveSettingsForm } from "/settings.js";
 
@@ -145,33 +148,9 @@ function go(hash) {
 	}
 }
 
-// ---- run output follow: poll a run until it ends, show its output in a sheet ----
+// ---- run output follow: the sheet is in run-output.js; the page is drawn again when it ends ----
 async function followRun(id) {
-	sheet(`<h2 id="sheet-title">Output</h2><pre id="run-out" aria-live="polite">starting…</pre><div class="row"><button class="btn" data-close>Close</button></div>`);
-	let shown = "";
-	let ended = false;
-	for (let i = 0; i < 600 && $("#run-out"); i++) {
-		try {
-			const { run, log } = await api(`/api/runs/${id}`);
-			const out = $("#run-out");
-			if (!out) break;
-			ended = Boolean(run.endedAt);
-			const html = linkify(log || "(no output yet)") + (ended ? `\n\n[finished, exit ${esc(run.exitCode)}]` : "");
-			// Only on a change: replacing a link while a finger is on it loses the tap.
-			if (html !== shown) {
-				out.innerHTML = html;
-				out.scrollTop = out.scrollHeight;
-				shown = html;
-			}
-			if (ended) break;
-		} catch (e) {
-			// The phone pauses this page while another app is in front: keep trying, unless the token is bad.
-			if (e.auth) break;
-		}
-		await new Promise((r) => setTimeout(r, 1500));
-	}
-	const out = $("#run-out");
-	if (out && !ended) out.append("\n\n[stopped following; it may still be running. Open it again from the job or Logs.]");
+	await followOutput(id);
 	render();
 }
 
@@ -307,7 +286,7 @@ document.addEventListener("click", async (ev) => {
 	}
 	if ("saveToken" in d) {
 		localStorage.setItem("crew.token", $("#tok").value.trim());
-		live();
+		live(render);
 		return render();
 	}
 });
@@ -329,66 +308,18 @@ document.addEventListener("change", (ev) => {
 	else return;
 	render();
 });
-let typing;
-document.addEventListener("input", (ev) => {
-	if (ev.target.id === "nj-task") Object.assign(state, { draftTask: ev.target.value, composing: true }); // a thread that comes to need you does not take the pane you type in
-	if (ev.target.id === "picker-q") return paintPicker();
-	const m = { "f-q": ["filters", "q"], "b-q": ["boardFilter", "q"], "l-q": ["logFilters", "q"], "l-job": ["logFilters", "jobId"], "l-repo": ["logFilters", "repo"] }[ev.target.id];
-	if (!m) return;
-	state[m[0]][m[1]] = ev.target.value.trim();
-	clearTimeout(typing);
-	typing = setTimeout(render, 350);
-});
-
-document.addEventListener("keydown", pickerKey);
-
-// Esc, and the phone's back gesture, close a sheet with no click.
-document.addEventListener("close", (ev) => {
-	if (ev.target.matches?.("dialog.picker")) return closePicker();
-	if (!ev.target.matches?.("dialog.sheet")) return;
-	closeSheet();
-	render();
-}, true);
-document.addEventListener("toggle", (ev) => {
-	const key = ev.target.dataset?.step;
-	if (key) state.openSteps[key] = ev.target.open;
-}, true);
+pageEvents(render);
 addEventListener("hashchange", showRoute);
 matchMedia(SPLIT).addEventListener("change", () => render());
 
-// ---- live updates (Server-Sent Events), with a slow poll as the fallback ----
-function live() {
-	if (!token()) return;
-	const es = new EventSource(`/api/events?token=${encodeURIComponent(token())}`);
-	let t;
-	es.addEventListener("change", () => {
-		clearTimeout(t);
-		t = setTimeout(() => !$("#sheet-root").innerHTML && render(), 300);
-	});
-	// Nothing announces what changed while the phone slept or the connection was down.
-	es.onopen = () => !$("#sheet-root").innerHTML && render();
-	es.onerror = () => {
-		es.close();
-		setTimeout(live, 5000);
-	};
-}
-
-// ---- pull to refresh ----
-let y0 = null;
-addEventListener("touchstart", (e) => { y0 = scrollY === 0 && !e.target.closest?.("[data-scroll]")?.scrollTop ? e.touches[0].clientY : null; }, { passive: true });
-addEventListener("touchmove", (e) => { if (y0 !== null) $("#ptr").hidden = e.touches[0].clientY - y0 < 80; }, { passive: true });
-addEventListener("touchend", (e) => {
-	if (y0 !== null && e.changedTouches[0].clientY - y0 >= 80) render();
-	$("#ptr").hidden = true;
-	y0 = null;
-});
+pullToRefresh(render);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 markTab(state.tab);
 api("/api/config").then((c) => (state.config = c)).catch(() => {}).finally(() => {
 	showBanner();
 	render();
-	live();
+	live(render);
 });
 // The composer started a job: its output, as for every other action.
 window.addEventListener("crew:follow", (ev) => followRun(ev.detail));

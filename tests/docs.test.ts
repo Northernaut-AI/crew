@@ -61,7 +61,7 @@ describe("handbook", () => {
 		const server = read("src/panel/server.ts");
 		const routes = [...server.matchAll(/"(\/api\/[a-z]+)"/g)].map((m) => m[1]);
 		assert.ok(routes.length >= 9, "the route scan found too little");
-		const actions = JSON.parse(/const ACTIONS = (\[.*?\]);/.exec(read("src/panel/runner.ts"))![1]) as string[];
+		const actions = JSON.parse(/const ACTIONS = (\[.*?\]);/.exec(read("src/panel/command.ts"))![1]) as string[];
 		assert.deepEqual(missing([...routes, ...actions.map((a) => `\`${a}\``)], chapter("panel-api")), []);
 		// Routes with an id are regexes such as /^\/api\/jobs\/([^/]+)\/branches$/; the chapter writes them /api/jobs/<job>/branches (#36).
 		const withId = [...server.matchAll(/\/\^((?:\\\/(?:[a-z]+|\(\[\^\/\]\+\)))+)\$\//g)].map((m) => m[1].replaceAll("\\/", "/").replaceAll("([^/]+)", "<id>"));
@@ -96,7 +96,7 @@ describe("handbook", () => {
 		assert.match(runner, /KEEP_RUNS = 200;/);
 		assert.match(runner, /KEEP_DAYS = 30;/);
 		for (const c of ["panel", "configuration"]) assert.match(chapter(c), /beyond the newest 200, or older than 30 days/, c);
-		assert.match(read("src/cli.ts"), /portText === undefined \? 4317 :/);
+		assert.match(read("src/cli-options.ts"), /portText === undefined \? 4317 :/);
 		assert.match(chapter("cli"), /\| `--port <n>` \| 4317 \|/);
 		assert.match(read("src/config.ts"), /TEST_TIMEOUT_MS = 30 \* 60_000;/);
 		assert.match(chapter("how-it-works"), /\| One CI test command \| 30 minutes \|/);

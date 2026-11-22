@@ -1,17 +1,17 @@
-import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GitActions, gitIn, run, SAFE_BRANCH, scrubbedEnv, withBodyFile } from "./actions.ts";
-import { pinConfig } from "./git-guard.ts";
+import { run, scrubbedEnv } from "./actions.ts";
 import { type BoardIssue, GhBoard, issueTask } from "./board.ts";
 import { refuseNewJob } from "./budget.ts";
+import { CiGitActions, ISSUE_REF, publishHandoff } from "./ci-handoff.ts";
 import { redact } from "./ci-pr-body.ts";
-import { checkCostCapValue, type CostCap, parseModelArgs, type RoleModels, TEST_TIMEOUT_MS, UNLIMITED } from "./config.ts";
-import { killOrphans, killTree, withoutGitLogin } from "./engine.ts";
+import { checkCostCapValue, type CostCap, parseModelArgs, type RoleModels, UNLIMITED } from "./config.ts";
 import type { Crew } from "./flow.ts";
-import type { Handoff, Job, TestRunner } from "./types.ts";
+import type { Job } from "./types.ts";
 
 // Moved out to keep this file short; re-exported so every import from "./ci.ts" keeps working.
+export * from "./ci-handoff.ts";
+export * from "./ci-test-runner.ts";
 export * from "./ci-checks.ts";
 export * from "./ci-pack.ts";
 export * from "./ci-pr-body.ts";
@@ -45,8 +45,6 @@ export interface CiArgs {
 	models?: RoleModels;
 }
 
-export const ISSUE_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
-const SHA = /^[0-9a-f]{40}$/;
 
 export function optionValue(args: string[], opt: string): string | undefined {
 	const i = args.indexOf(opt);
@@ -166,53 +164,6 @@ export const CI_DROP_ENV = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "
 
 export { scrubbedEnv };
 
-const TEST_OUTPUT_CHARS = 4000;
-
-/**
- * Runs the repo's test command as its own CI would: through the platform shell (sh; cmd.exe on Windows).
- * Output goes to crew's stderr (the job log), never into the result. A timeout is an error, not a failing test.
- */
-export const shellTestRunner: TestRunner = (repo, command) =>
-	new Promise((resolve, reject) => {
-		const started = Date.now() - 1000;
-		const child = spawn(command, {
-			cwd: repo, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
-			// CI=1: runners that watch for changes outside CI (react-scripts, jest/vitest --watch) exit after one run.
-			detached: process.platform !== "win32", env: { ...withoutGitLogin(scrubbedEnv()), CI: "1" }, // worker code on the host: no git login of yours (review I5)
-		});
-		// Shown as it runs. The end is kept: a local job hands it to the worker.
-		let output = "";
-		const keep = (d: Buffer) => {
-			process.stderr.write(d);
-			output = (output + d).slice(-TEST_OUTPUT_CHARS);
-		};
-		child.stdout.on("data", keep);
-		child.stderr.on("data", keep);
-		const timer = setTimeout(() => {
-			killTree(child.pid);
-			reject(new Error(`test command timed out after ${TEST_TIMEOUT_MS / 60_000} min: ${command}`));
-		}, TEST_TIMEOUT_MS);
-		child.on("error", (e) => {
-			clearTimeout(timer);
-			reject(e);
-		});
-		const finish = (code: number | null) => {
-			clearTimeout(timer);
-			resolve({ exitCode: code ?? 1, output });
-		};
-		let closed = false;
-		child.on("close", (code) => {
-			closed = true;
-			finish(code);
-		});
-		// A server the tests left running holds the pipes open, so "close" may never come. It holds its port too: stop the whole process tree.
-		// Only when "close" never came: after it, the pid may already belong to another process (Windows reuses them).
-		child.on("exit", (code) => setTimeout(() => {
-			if (!closed) killOrphans(child.pid, started);
-			finish(code);
-		}, 2000));
-	});
-
 /** The issue as a crew task. Uses GH_TOKEN from the environment (gh reads it itself). */
 export async function fetchIssue(ref: string, gh = (args: string[]) => run("gh", args, process.cwd())): Promise<string> {
 	const m = ref.match(ISSUE_REF);
@@ -235,60 +186,6 @@ function ciIssueTask(repo: string, raw: { number: number; title: string; body?: 
 		url: raw.url ?? `https://github.com/${repo}/issues/${raw.number}`, labels: [], blockers: [],
 	};
 	return issueTask(issue, false);
-}
-
-/**
- * A hand-off as `crew publish` may use it. In the publish job it comes from the agent job, which ran untrusted
- * code, so everything is checked; the branch must be `crew/<job>`, never the base or any other branch.
- */
-export function checkHandoff(h: Partial<Handoff> | undefined): Handoff {
-	if (!h || !SHA.test(h.baseSha ?? "") || !SHA.test(h.headSha ?? "") || h.baseSha === h.headSha) throw new Error("refusing hand-off: baseSha and headSha must be two different 40-hex commits");
-	if (!/^crew\/[\w-]+$/.test(h.branch ?? "")) throw new Error(`refusing hand-off: branch must be crew/<job>, got ${h.branch}`);
-	if (!/^[\w./-]+$/.test(h.base ?? "") || h.base!.startsWith("-") || h.base!.includes("..")) throw new Error(`refusing hand-off: bad base branch ${h.base}`);
-	if (h.closes !== undefined && !ISSUE_REF.test(h.closes)) throw new Error(`refusing hand-off: closes must look like owner/repo#123, got ${h.closes}`);
-	if (typeof h.jobId !== "string" || typeof h.title !== "string" || !h.title.trim() || typeof h.body !== "string") throw new Error("refusing hand-off: jobId, title and body must be strings");
-	return { jobId: h.jobId, branch: h.branch!, base: h.base!, baseSha: h.baseSha!, headSha: h.headSha!, title: h.title, body: h.body, ...(h.closes ? { closes: h.closes } : {}) };
-}
-
-/** `ref -> sha` of the heads in a bundle file. */
-async function bundleHeads(repo: string, bundle: string): Promise<Map<string, string>> {
-	const lines = (await run("git", ["bundle", "list-heads", bundle], repo)).split("\n").filter(Boolean);
-	return new Map(lines.map((l) => l.trim().split(/\s+/).reverse() as [string, string]));
-}
-
-/** The PR base in CI: the checked-out branch, else (detached checkout) the remote's default branch. */
-async function ciBase(repo: string): Promise<string> {
-	return (await run("git", ["branch", "--show-current"], repo)) || (await run("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repo)).replace(/^origin\//, "");
-}
-
-/** Git and GitHub in CI: branch from the checked-out commit, plain `git push`, draft PRs to the checkout's branch. */
-export class CiGitActions extends GitActions {
-	base = "";
-
-	async prepareBranch(repo: string, branch: string): Promise<void> {
-		if (await run("git", ["status", "--porcelain", "--ignore-submodules=dirty"], repo)) throw new Error(`Working tree in ${repo} has uncommitted changes`);
-		await pinConfig(gitIn, repo); // #80
-		this.base = await ciBase(repo);
-		await run("git", ["switch", "-c", branch], repo);
-	}
-
-	/** `--handoff`: the branch as `<dir>/fix.bundle` (base..branch, applies on baseSha) plus `<dir>/handoff.json`. Needs no token or network. */
-	async handoff(repo: string, dir: string, h: Omit<Handoff, "base">): Promise<void> {
-		// An empty base means a resumed job from before crew saved it (job.prBase): refused here rather than a PR to nowhere.
-		const full = checkHandoff({ ...h, base: this.base });
-		mkdirSync(dir, { recursive: true });
-		const bundle = join(dir, "fix.bundle");
-		await run("git", ["bundle", "create", bundle, `refs/heads/${full.branch}`, `^${full.baseSha}`], repo);
-		const heads = await bundleHeads(repo, bundle);
-		if (heads.size !== 1 || heads.get(`refs/heads/${full.branch}`) !== full.headSha) throw new Error(`bundle does not hold ${full.branch} at ${full.headSha.slice(0, 7)}`);
-		writeFileSync(join(dir, "handoff.json"), JSON.stringify(full, null, 2));
-	}
-
-	async createPr(repo: string, branch: string, title: string, body: string, base = this.base): Promise<string> {
-		if (!SAFE_BRANCH.test(base)) throw new Error(`refusing to open a PR into "${base}"`);
-		// `=`: a title starting with "-" stays a value.
-		return withBodyFile(body, (bodyFile) => run("gh", ["pr", "create", "--draft", "--base", base, "--head", branch, `--title=${title}`, "--body-file", bodyFile], repo));
-	}
 }
 
 /**
@@ -346,29 +243,6 @@ export function parsePublishArgs(args: string[], cwd = process.cwd()): { handoff
 	const repo = optionValue(args, "--repo");
 	if (!handoff || !repo) throw new Error("usage: crew publish --handoff <dir> --repo <path> [--result <file>]");
 	return { handoff: resolve(cwd, handoff), repo: resolve(cwd, repo) };
-}
-
-/**
- * The publish job: checks the agent job's hand-off against this checkout (base branch and commit, bundle,
- * head), then pushes exactly headSha to the crew branch and opens the draft PR. Runs no repo or agent code.
- */
-export async function publishHandoff(repo: string, dir: string, actions = new CiGitActions()): Promise<{ branch: string; prUrl: string }> {
-	const h = checkHandoff(JSON.parse(readFileSync(join(dir, "handoff.json"), "utf8")));
-	const bundle = join(dir, "fix.bundle");
-	const [base, head] = [await ciBase(repo), await actions.head(repo)];
-	if (base !== h.base || head.sha !== h.baseSha) throw new Error(`refusing: the fix is based on ${h.base} at ${h.baseSha.slice(0, 7)}, this checkout is ${base} at ${head.sha.slice(0, 7)}`);
-	await run("git", ["bundle", "verify", bundle], repo);
-	const heads = await bundleHeads(repo, bundle);
-	if (heads.size !== 1 || heads.get(`refs/heads/${h.branch}`) !== h.headSha) throw new Error(`refusing: the bundle does not hold just ${h.branch} at ${h.headSha.slice(0, 7)}`);
-	await run("git", ["fetch", "--no-tags", bundle, `refs/heads/${h.branch}`], repo);
-	if ((await run("git", ["rev-parse", "FETCH_HEAD"], repo)) !== h.headSha) throw new Error(`refusing: fetched ${h.branch} is not ${h.headSha.slice(0, 7)}`);
-	if (!(await actions.isAncestor(repo, h.baseSha, h.headSha))) throw new Error(`refusing: ${h.headSha.slice(0, 7)} is not based on ${h.baseSha.slice(0, 7)}`);
-	// Before the push: an open PR into another base would already hold the commits after it (#40).
-	const open = await actions.findPr(repo, h.branch, h.base);
-	await actions.push(repo, h.branch, h.headSha);
-	actions.base = h.base;
-	const prUrl = open ?? (await actions.createPr(repo, h.branch, h.title, h.body));
-	return { branch: h.branch, prUrl };
 }
 
 /** Cost, tests and steps from the agent job's result file (if any), so the final result tells the whole story. */

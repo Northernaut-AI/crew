@@ -7,6 +7,8 @@ This chapter lists every module and every function. `npm test` fails if an expor
 ```
 src/
   cli.ts            command line
+  cli-status.ts     crew status text: a job's summary and its next step
+  cli-options.ts    the flags of crew run, crew panel and crew resume
   cli-args.ts       crew approve and crew reject arguments
   flow.ts           the dispatcher (class Crew)
   flow-steps.ts     helpers of the dispatcher
@@ -24,6 +26,8 @@ src/
   layers-types.ts   the data of the layers before a person
   run-options.ts    the approvals and filing of a new local job (resolveRunOptions)
   flow-role-step.ts one role step (moved from Crew.step)
+  flow-resume.ts    Crew.approve and Crew.resume (moved, #394)
+  flow-rounds.ts    the working and reviewing cases of the loop (moved, #394)
   precedents-cli.ts crew precedents
   proposals-left.ts <CREW_HOME>/proposals.json: issues a board pass leaves after a proposal
   base-sync.ts      keeps a local job on the latest base branch
@@ -47,6 +51,7 @@ src/
   metrics.ts        the outcome metrics: person touches by cause, rounds, park rate, PRs (#177)
   job-events.ts     each stop for a person and each person's answer, on the job (#177)
   bench.ts          crew bench: past jobs again in scratch worktrees (#178)
+  bench-format.ts   what `crew bench` prints, out of bench.ts for the file limit (#385)
   budget.ts         the spending cap for all jobs
   actions.ts        git and GitHub
   run.ts            runs a command with no shell
@@ -54,8 +59,11 @@ src/
   git-push.ts       where crew pushes, and the push itself (#80)
   gh-hosts.ts       whether origin is a GitHub host: no PR, no auto merge, no issue filing when it is not (#223)
   prompts.ts        role prompts
+  prompts-picker.ts the model picker's prompt (#386)
+  prompts-review.ts the reviewer prompt's notes: plan scope, tests, earlier reviews, merges
   config.ts         defaults and .crew.json
   settings.ts       your settings: settings.json
+  settings-update.ts the settings after a save from the panel (#399)
   house-rules.ts    your house rules: the size limit, the folder override, the block every step gets (#272)
   tier2-lists.ts    the built-in Tier 2 lists, what tier2Exclude may remove, the Tier 2 glob checks
   types.ts          shared types
@@ -64,11 +72,15 @@ src/
   ci.ts             headless mode
   ci-checks.ts      CI: test and Tier 2 checks
   ci-pack.ts        CI: product-pack.yml
+  ci-handoff.ts     CI: the hand-off bundle and publish (moved, #394)
+  ci-test-runner.ts CI: the shell test runner (moved, #394)
   repo-scripts.ts   a repo's own build, lint and test scripts as exact grants (#176)
   ci-pr-body.ts     CI: safe text for a PR
   board.ts          GitHub board
+  board-start.ts    the options a board job starts with (moved, #394)
   board-cli.ts      crew board: a pass, one issue, a list run
   list-run.ts       list runs (#96): the driver, the PR loop
+  list-follow.ts    list runs: follow the PR, fix jobs, merge (moved, #394)
   list-claims.ts    list runs: assign each picked issue to the user, skip one another person took, release (#275)
   list-state.ts     list runs: the saved state
   list-pr.ts        list runs: what crew reads about the PR
@@ -77,14 +89,15 @@ src/
   gate-proof.ts     proof that the permission gate loads (#188)
   rules-age.ts      whether the gate rules crew runs are older than ~/dev or crew's pin (#221)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
+  auto-merge-checks.ts why an auto merge waits: the checks, the PR's state (#116)
   merge-gh.ts       what auto merge and the revert net read on GitHub
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   issue-block.ts    GitHub's "blocked by" link for a filed issue (#327)
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
-  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, board-filter.js, board-labels.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
+  panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, command.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, board-filter.js, board-labels.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, money.js, folders.js, board-columns.js, run-output.js, live.js, page-events.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -131,6 +144,14 @@ scripts/setup.sh    hooks, dev dependencies and tests
 | `printable` | GitHub's text (a file name in an auto merge result) as a terminal may show it: ESC sequences (CSI, OSC) and control characters removed, tab and newline kept (#279). `crew status` and `crew run` print the result through it. |
 | `exitCodeFor` | 1 when one of the jobs ended `failed`, so `run`, `approve` and `resume` exit 1. |
 | `HELP`, `NEXT`, `UNFINISHED` | Help text, next-step text for each status, statuses that a plain `crew resume` continues. |
+
+## src/cli-status.ts
+
+Out of `src/cli.ts` for the file limit (#399): `summary` and `shownAnswers` are described in the `src/cli.ts` section, which exports them too.
+
+## src/cli-options.ts
+
+Out of `src/cli.ts` for the file limit (#399): `runArgs`, `panelArgs` and `resumeArgs` are described in the `src/cli.ts` section, which exports them too.
 
 ## src/flow-stops.ts
 
@@ -455,6 +476,24 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 | `branchTips` | Every local branch and its tip, at a worker or reviewer step's start: a left branch is put back only when the step moved nothing. |
 | `dropRefs` | Deletes checkpoint refs; any other ref is refused. |
 | `diffSummary` | The judge's diff: `git diff --stat` and the diff, cut. |
+
+## src/flow-resume.ts
+
+Moved from `Crew.approve` and `Crew.resume` (#394): `src/flow.ts` keeps the methods and their signatures.
+
+| Name | Purpose |
+| --- | --- |
+| `ResumeDeps` | What the two functions need from the dispatcher: the store, the actions, the triage approve and `advance`. |
+| `approveJob`, `resumeJob` | The bodies of `Crew.approve` and `Crew.resume`. |
+
+## src/flow-rounds.ts
+
+Moved from `Crew`'s loop (#394): the working and reviewing cases.
+
+| Name | Purpose |
+| --- | --- |
+| `RoundDeps` | What a round needs from the dispatcher: the actions, the store, the test runner and Docker client, a role step, a stop, a proposal and the judge's context. |
+| `workingRound`, `reviewingRound` | One pass of the working or reviewing case: the job to stop the loop with, or undefined to go round again. |
 
 ## src/flow-role-step.ts
 
@@ -1061,6 +1100,14 @@ Outcome metrics (#177, ADR 0025), from the job files and `decisions.jsonl` only;
 | `Bench` | The run. Each job replays with its own sandbox decision: in a container with its saved `sandboxCfg` (checked first by `noSandbox`: the engine, `sandboxBashProven`, `probeDocker`), else on the host, whatever today's config says (#186 review I5). Each step's allowed list, repo scripts and sandbox grants are built with `allowedFor` and `inSandboxNoNetwork` on the replay's own state (#245), so a host replay gets no allowed list (a host job that opted in to crew's test run keeps it), and `scriptShell` goes with the repo's script commands, as in the job flow (#260). Methods: `run`, `replay`, `noSandbox`, `sweep` (before a run: the trials that a run whose process is gone recorded in its file, never a branch found by name), `removeTrial`, `load`, `save`. Each job: a worktree at its start commit, planner, worker, crew's commit, its tests when it ran them, reviewer, up to `maxReviewRounds`; the checkout is checked after each step; the worktree and branch are removed in `finally`. |
 | `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost (#354). |
 
+## src/bench-format.ts
+
+Out of `src/bench.ts` for the file limit (#385); `src/bench.ts` re-exports `formatBench`.
+
+| Name | Purpose |
+| --- | --- |
+| `formatBench` | What `crew bench` prints: each job now and before, and the totals; with `--picker`, each job's picks and the picker's cost. |
+
 ## src/git-guard.ts
 
 Crew's own `git status`, `add`, `commit` and `checkout` in a job tree run the filter drivers in the tree's git config. A step could write one, so crew pins them when a job starts (#80).
@@ -1156,6 +1203,21 @@ The base branch (#131), for `src/actions.ts`.
 | `REVIEW_RULES`, `testsNote`, `laterReviewNote` | What crew adds to the reviewer skill's rules on what may block (#183), what crew measured, and what earlier reviews said. Every reviewer gets these. |
 | `ISSUES_NOTE` | Tells each step how to report an issue. |
 
+## src/prompts-picker.ts
+
+The model picker's prompt, out of `src/prompts.ts` for the file limit (#386); `src/prompts.ts` re-exports `MAX_PICK_TASK`, `MAX_PICK_FACTS`, `PickFacts` and `pickerPrompt`, which stay described in the `src/prompts.ts` section.
+
+## src/prompts-review.ts
+
+The notes the reviewer's prompt adds, out of `src/prompts.ts` for the file limit (#386).
+
+| Name | Purpose |
+| --- | --- |
+| `planScopeNote` | The approved plan's `Out of scope:` and `Verify:` lines, as data for the reviewer. |
+| `testsNote` | What crew measured on this commit when the job runs its tests locally. |
+| `laterReviewNote` | Everything before this review: the findings already filed and the last review. |
+| `mergedNote`, `conflictFixNote` | A base merged in since the last review (#131); and a conflict fix job's merge and its resolutions (#94). |
+
 ## src/host-class-x.ts
 
 A scrubbed host step for class X (ADR 0040, #273).
@@ -1226,6 +1288,15 @@ The money keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
 | `autoMergeFor` | `autoMerge` for a folder: its own value, else the global one, else on (#116; auto merge also needs proof of the gate). |
+
+## src/settings-update.ts
+
+Out of `src/settings.ts` for the file limit (#399): `updateSettings` is described in the `src/settings.ts` section, which re-exports it. It reads `BOOLEANS`, `checkTier2`, `checkSettings` and `repoKey` from there.
+
+| Name | Purpose |
+| --- | --- |
+| `BOOLEANS` | The settings keys that hold a true or false. |
+| `checkTier2` | Refuses a `tier2` that is not one of `ask`, `proposal` and `skip`. |
 
 ## src/owner-rules.ts
 
@@ -1409,11 +1480,9 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 
 | Name | Purpose |
 | --- | --- |
-| `BoardJobOptions` | What a board job follows: issue filing and the Tier 2 mode from the settings, and for `startIssue` alone the two skips the person turned on for that one issue (#123). The global skips never reach it. |
 | `BoardIssue`, `BoardResult` | Types. |
 | `runsAlone` | True for `risk:tier2`. Every other issue may share slots. |
 | `holdsSlot` | True if a job holds a slot. |
-| `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
 | `endedAsProposal` | `proposed`, or a job at `proposal` (also one saved before `proposed`). |
 | `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
@@ -1444,6 +1513,28 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `listArgs`, `seenArg` | Reads `--issues 12,15,18`, or `--list <run>` with `--skip`, `--cancel` or `--dismiss`, and `--seen <n>=<time>,...`. Refuses a mix with `--issue`, `--max`, `--dry-run`, and `--repo` with `--list`. |
 | `listSummary` | A list run for the terminal: each issue's outcome, the current one, the PR, the note. |
 
+## src/board-start.ts
+
+Moved from `src/board.ts` (#394), and still exported from it where noted: the options a board job starts with.
+
+| Name | Purpose |
+| --- | --- |
+| `BoardJobOptions` | What a board job follows: issue filing and the Tier 2 mode from the settings, and for `startIssue` alone the two skips the person turned on for that one issue (#123). The global skips never reach it. |
+| `issueRepoOf` | `host/owner/name` of the repo an issue lives in, from its URL; saved on the job (`issueRepo`), because in a fork clone it is upstream, not origin (#137). |
+| `anySkip`, `handPicked` | Whether any phase skip is on, and the skips saved with `handPickedSkips` for the one issue a person started. |
+| `claimStartOptions` | The `StartOptions` that `claimIssue` hands to `crew.start` for a claimed issue. |
+
+## src/list-follow.ts
+
+Moved from `src/list-run.ts` (#394): the PR half of a list run, with the limits it uses. `src/list-run.ts` exports the two limits too.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
+| `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
+| `now`, `pause`, `waited` | The run's clock, a pause with a note, and a wait with a note that pauses past `LIST_MAX_WAIT_MS`. |
+| `PrNow`, `openPr`, `checkPr` | The PR as read this tick, the entry's PR while it is open, and the checks, fix jobs and merge conditions for it. |
+
 ## src/list-run.ts
 
 A list run (#96, ADR 0012): issues you picked, in your order, one at a time. State in `<CREW_HOME>/lists/<id>.json`.
@@ -1453,8 +1544,6 @@ A list run (#96, ADR 0012): issues you picked, in your order, one at a time. Sta
 | `ListDeps` | What a run needs: a `Crew`, the store, GitHub, gh for PR reads, and the local diff of the PR (`diff`). |
 | `localDiff` | The PR's change in the main checkout: the base fetched from origin, to the head crew pushed. |
 | `LIST_POLL_MS` | How often a run looks at its PR while it waits: 2 minutes. |
-| `MAX_LIST_FIXES` | Fix checks and review fix jobs a run starts on one PR, together: 2. Then it pauses. |
-| `LIST_MAX_WAIT_MS` | How long a run waits on one PR, or for its issue to start: 24 hours. Then it pauses. |
 | `createList` | Checks and saves a new run. Refuses with every reason at once: no permission gate, a list that is empty, longer than 20 or repeats an issue, another running or paused list in the folder, an issue that is closed, already has a job, or is blocked by an issue not earlier in the list. |
 | `currentJob` | The run's newest job for an issue: its issue job, or a fix job on its PR. A cancelled job a person resumed past does not count. |
 | `driveList` | Drives a run until it ends or pauses, holding the run's lock. Refuses while another run in the folder is running or paused. `skip` leaves the current issue. A paused run resumes with fresh caps. |
@@ -1592,6 +1681,16 @@ Opt-in auto merge (#116) and the revert net (#189), ADR 0024. Only crew's own pr
 | `mergeDeps` | The real gh, git and push, run from crew's home. |
 | `closeOnStop` | A rejected or cancelled job's open phase ends: crew leaves its PR as it is. |
 
+## src/auto-merge-checks.ts
+
+Out of `src/auto-merge.ts` for the file limit (#399).
+
+| Name | Purpose |
+| --- | --- |
+| `few` | The first five names, then "and n more". |
+| `notYet` | Why crew does not merge now, re-validated from GitHub: a reason to wait, `{ leave }` for good, `{ noCi }`, or undefined. |
+| `PrNow` | The PR as `readListPr` reads it. |
+
 ## src/merge-gh.ts
 
 What auto merge and the revert net read on GitHub, through gh from crew's home. A gh failure throws: crew looks again later.
@@ -1654,19 +1753,33 @@ It also exports everything from `ci-checks.ts`, `ci-pack.ts` and `ci-pr-body.ts`
 | `CiArgs`, `CiStatus`, `CiResult` | Types. |
 | `parseCiArgs`, `parsePublishArgs` | Parse the flags. |
 | `parseCostCap` | Checks a `--cost-cap` value. |
-| `ISSUE_REF` | The `owner/repo#N` pattern. |
 | `optionValue`, `positionalCi`, `resultPath` | Argument helpers. |
 | `ciStatus`, `ciExitCode` | Map a job to a result status and an exit code. |
 | `ciResult`, `failedResult` | Build the result. |
 | `ciStepSummary` | One line for each step, for the run log. |
 | `CI_DROP_ENV`, `scrubbedEnv` | Variables that steps and tests do not get. |
-| `shellTestRunner` | Runs the test command, with `scrubbedEnv` and `withoutGitLogin` (review I5): it runs code a worker wrote, outside the gate, so it gets a step's git credential clearing. |
 | `fetchIssue`, `readTaskFile`, `ciIssueTask` | Read the task. |
-| `checkHandoff`, `bundleHeads`, `publishHandoff` | Verify and publish a hand-off. |
 | `ciBase` | Finds the PR base. |
-| `CiGitActions` | Git for CI: branches from the checkout, plain `git push` (the base class's, with no saved push URL), draft PRs, `handoff`. |
 | `ciMain`, `publishMain` | The entry points. They always write a result and return an exit code. |
 | `agentResult` | Keeps the agent job's cost, tests and steps. |
+
+## src/ci-handoff.ts
+
+Moved from `src/ci.ts` (#394), and still exported from it: the hand-off bundle that `crew run --ci --handoff` writes and `crew publish` pushes.
+
+| Name | Purpose |
+| --- | --- |
+| `ISSUE_REF` | The `owner/repo#N` pattern. |
+| `checkHandoff`, `publishHandoff` | Verify and publish a hand-off. |
+| `CiGitActions` | Git for CI: branches from the checkout, plain `git push` (the base class's, with no saved push URL), draft PRs, `handoff`. |
+
+## src/ci-test-runner.ts
+
+Moved from `src/ci.ts` (#394), and still exported from it.
+
+| Name | Purpose |
+| --- | --- |
+| `shellTestRunner` | Runs the test command, with `scrubbedEnv` and `withoutGitLogin` (review I5): it runs code a worker wrote, outside the gate, so it gets a step's git credential clearing. |
 
 ## src/ci-checks.ts
 
@@ -1844,16 +1957,26 @@ The panel's two reads for house rules (#272), called from `handle` after the tok
 | `isLoopback`, `isWildcard` | Does an address mean this machine, or every network? |
 | `hostProblem` | Why the panel must not listen on an address with these flags. |
 
-## src/panel/runner.ts
+## src/panel/command.ts
+
+The panel's request checks and the argv of each action, moved from `src/panel/runner.ts` for its file limit. `runner.ts` re-exports `JOB_ID`, `repoPath`, `buildCommand`, `ActionRequest` and `Command`.
 
 | Name | Purpose |
 | --- | --- |
 | `JOB_ID` | The job id pattern. |
+| `NO_AGENT` | The actions that start no agent, so a job's profile does not matter to them. |
 | `ActionRequest`, `Command` | Types. |
 | `buildCommand` | Turns a request into an exact argv. Throws on anything outside the list. |
+| `text`, `jobId`, `baseBranch`, `repoPath`, `flag` | Field checks. |
+
+## src/panel/runner.ts
+
+| Name | Purpose |
+| --- | --- |
 | `PanelRunner` | Starts CLI runs as separate processes. Methods: `start`, `get`, `list`, `readLog`, `busy`, `records`, `save`. |
-| `text`, `jobId`, `baseBranch`, `repoPath`, `flag`, `costCapArgs` | Field checks. |
 | `defaultCli`, `readdirSafe` | Helpers. |
+
+`JOB_ID`, `repoPath`, `buildCommand`, `ActionRequest` and `Command` are in `command.ts`; `runner.ts` re-exports them.
 
 ## src/panel/pr-command.ts
 
@@ -1968,6 +2091,41 @@ The panel's Skills and plugins section (#346, ADR 0038): the one write path for 
 | `engineGateProven`, `gateProofs` | The same proof for a new job on one engine, and `/api/settings` `gateProofs`: the proof on each engine, so the panel shows the skips for the engine you select (fix round 1). |
 | `defaultEngine`, `proofEngine` | The engine new jobs start on (CREW_ENGINE, else `settings.engine`); `proofEngine` is `/api/settings` `proofEngine`, Pi's for an engine no job could start on, so the panel names the right proof. |
 
+## src/panel/ui/money.js
+
+The job cap helpers, moved from `render.js` for its size limit. `render.js` re-exports them.
+
+| Name | Purpose |
+| --- | --- |
+| `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
+| `canRaiseCap` | True if a job can continue with a higher cap. |
+| `asksNewCap` | True if the job went over its own cap and can continue: the thread asks you for a new cap. False for a job that crew's spending cap for all jobs stopped under its own cap. |
+| `costPercent` | The width of the cost bar. |
+
+## src/panel/ui/folders.js
+
+Waiting jobs and folder helpers, moved from `render.js` for its size limit. `render.js` re-exports them.
+
+| Name | Purpose |
+| --- | --- |
+| `isWaiting` | True when the job's `next` says that a person must act, and the job is not archived (a cleared failed job is out of Needs you and the count). |
+| `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
+| `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
+| `recentFolders` | Folders to offer: this device first, then past jobs. |
+| `tildePath`, `folderCrumbs` | A path as `~/p/app`, and one breadcrumb per level below the browse root. |
+| `typedPath`, `matchFolders` | The folder picker's box: a typed path, or a filter over the listed folders. |
+
+## src/panel/ui/board-columns.js
+
+The Board's columns and the CI chip, moved from `render.js` for its size limit. `render.js` re-exports them.
+
+| Name | Purpose |
+| --- | --- |
+| `issuesCutNote` | The Board's note when more than 100 issues are open. |
+| `boardColumns`, `jobIssue` | The Board's four columns, and the issue a job works on. |
+| `ciChip` | CI state in words. |
+| `jobIssue` | The issue a job works on: a board job has its number, a CI job its `owner/repo#N`. |
+
 ## src/panel/ui/render.js
 
 Pure helpers, with no DOM. The browser and the tests share them.
@@ -1977,25 +2135,14 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `nextAction` | What a human does next, for each status. |
 | `statusChip` | The text and colour of a status. |
 | `stalled` | True for a running status with no live panel run. |
-| `MAX_COST_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
-| `canRaiseCap` | True if a job can continue with a higher cap. |
-| `asksNewCap` | True if the job went over its own cap and can continue: the thread asks you for a new cap. False for a job that crew's spending cap for all jobs stopped under its own cap. |
 | `nextHint` | The next-step sentence. |
 | `explainStop` | Why a failed or needs-you job stopped, and what to do: provider error, commands the gate blocked, failing tests. |
 | `stopText` | Why a job failed: its note, else the error of its last step, else "no error text" (#228). |
-| `isWaiting` | True when the job's `next` says that a person must act, and the job is not archived (a cleared failed job is out of Needs you and the count). |
 | `repoPath` | Checks a repo path from a request: absolute, local, no `..`. |
 | `pathArg` | A path from a job file, ready to paste into a shell, or nothing if it holds shell characters. |
 | `STATUSES` | Every job status, for the status filter. A test keeps it equal to `JobStatus`. |
 | `improvable` | A job improve learns from: the same rule as `isFinished`. |
-| `issuesCutNote` | The Board's note when more than 100 issues are open. |
-| `boardColumns`, `jobIssue` | The Board's four columns, and the issue a job works on. |
-| `ciChip`, `httpsUrl` | CI state in words, and a link only if it is https. |
-| `groupByFolder` | Sorts the job list by folder, with jobs that wait for you first. |
-| `jobFolder`, `folderName` | The checkout a job belongs to, and its last path part. |
-| `recentFolders` | Folders to offer: this device first, then past jobs. |
-| `tildePath`, `folderCrumbs` | A path as `~/p/app`, and one breadcrumb per level below the browse root. |
-| `typedPath`, `matchFolders` | The folder picker's box: a typed path, or a filter over the listed folders. |
+| `httpsUrl` | A link only if it is https. |
 | `relTime` | A time as an age, such as `12m ago`. |
 | `parseRoute` | The screen that an address names. It accepts only a known tab or a job id. |
 | `routeFor` | The address of a screen. |
@@ -2008,7 +2155,6 @@ Pure helpers, with no DOM. The browser and the tests share them.
 | `pendingFindings` | The findings that are not filed. |
 | `findingsHtml` | The Discovered issues section, as safe HTML. |
 | `filterLog` | Filters log entries. |
-| `costPercent` | The width of the cost bar. |
 | `formatElapsed` | Formats a time span. |
 | `esc` | Escapes text for HTML. |
 | `linkify` | Makes links tappable in safe HTML. |
@@ -2406,8 +2552,32 @@ The panel page: drawing, the address, events and live updates.
 | `render`, `showWaiting` | Draws the current tab and the count of jobs that wait. `markTab` is in `core.js`. |
 | `paint`, `focusKey` | Puts a screen on the page, and keeps your focus and typing through a refresh. |
 | `showRoute`, `go` | The address names the screen. |
-| `followRun` | Polls a run and shows its output. |
-| `live` | Live updates, from the event stream. |
+| `followRun` | Draws the page again when a run's output sheet (`followOutput`, in `run-output.js`) ends. |
+
+## src/panel/ui/run-output.js
+
+The sheet that follows a run, moved from `app.js` for its size limit.
+
+| Name | Purpose |
+| --- | --- |
+| `followOutput` | Polls a run until it ends and shows its output in a sheet. |
+
+## src/panel/ui/live.js
+
+Live updates and pull to refresh, moved from `app.js` for its size limit. `app.js` passes its `render`.
+
+| Name | Purpose |
+| --- | --- |
+| `live` | Live updates, from the event stream, with a slow retry. |
+| `pullToRefresh` | Draws the page again when you pull it down from the top. |
+
+## src/panel/ui/page-events.js
+
+The page's typing, keyboard, dialog-close and details-toggle listeners, moved from `app.js` for its size limit. `app.js` passes its `render`.
+
+| Name | Purpose |
+| --- | --- |
+| `pageEvents` | Adds the `input`, `keydown`, `close` and `toggle` listeners of the page. |
 
 ## src/panel/ui/metrics.js
 
