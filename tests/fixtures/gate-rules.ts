@@ -1,4 +1,4 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 39d22db (crew#338: sed -n <N[,M]>p and a backslash before a regex operator in double quotes are read-only, list:sed gone; crew#335 and crew#389, ADR 0010:
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 766fc32 (crew#338: sed -n <N[,M]>p and a backslash before a regex operator in double quotes are read-only, list:sed gone; crew#335 and crew#389, ADR 0010:
 // nestedRepoCommand and worktreeDelete, rules nested-repo and worktree-delete, GATE_RULES_SCHEMA 6; on top of #108 CREW_TIER2_OFF, #107 class X, #106 the allow list, #100 rule ids, GATE_ROWS, CREW_GATE_LOG, #102 CREW_COMMAND_RULES v1),
 // CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
 // Verbatim apart from these four header lines.

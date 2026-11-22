@@ -17,7 +17,7 @@ import type { Job, Step } from "../src/types.ts";
 import * as gate from "./fixtures/gate-rules.ts";
 import { tempDir } from "./helpers/temp.ts";
 
-/** The allow list since northernaut-pi e9a7596 (ADR 0008 phase 3b), at CI's pin 5914414 (3c adds class X): its rows in the Rules view, in `turnedOff`, and the marker's `listClasses`. */
+/** The allow list since northernaut-pi e9a7596 (ADR 0008 phase 3b), at CI's pin 766fc32 (3c adds class X, ADR 0010 drops list:sed): its rows in the Rules view, in `turnedOff`, and the marker's `listClasses`. */
 const api = gate as unknown as RowsApi;
 const view = { schema: gate.GATE_RULES_SCHEMA, rows: gate.GATE_ROWS, readOnly: () => false };
 const home = (settings: object) => {
