@@ -2278,7 +2278,7 @@ Pure helpers for money on the page: the spending cap for all jobs on the Setting
 | --- | --- |
 | `MAX_SPEND_CAP_USD` | The same limit as `config.ts`. A test keeps them equal. |
 | `capLabel` | A job cost cap as text: `$5` or `unlimited` (#396). The same as `capText` in `config.ts`; a test keeps them equal. |
-| `unlimitedBox` | The **No job cap (unlimited)** box next to a cost cap field. Checked, it turns the number field off. |
+| `unlimitedBox` | The **No job cap (unlimited)** switch row under a cost cap field (#436: a switch, so its target is 44 px). On, it turns the number field off. |
 | `capFieldValue` | What a job's cost cap field sends: `"unlimited"` when its box is checked, else the number, else nothing. |
 | `SPEND_WINDOWS` | The window choices and their labels. |
 | `spendNow`, `spendShort` | One sentence: the cap and the spend in its window; and the same in a few words for the row on the Settings list. |
