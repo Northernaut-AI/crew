@@ -247,6 +247,12 @@ describe("#311: the gate log and rule ids on crew's own gate", () => {
 		assert.equal(of("Bash", { command: "make all" }).rule, "grant");
 		assert.equal(of("Bash", { command: "git push origin main" }).rule, "outbound");
 		assert.equal(of("Bash", { command: "claude -p hi" }).rule, "nested-agent");
+		// #337: a command crew only could not read (a $ expansion) is no agent launch, and its log line says so.
+		const unread = of("Bash", { command: "cat AGENTS.md | head -50; echo DB_ENGINE=${DB_ENGINE-unset}" });
+		assert.equal(unread.rule, "unchecked-expansion");
+		assert.match(unread.reason ?? "", /uses a \$ expansion, which crew cannot check for a nested agent: crew did not read it/);
+		assert.doesNotMatch(unread.reason ?? "", /an agent would run/);
+		assert.equal(of("Bash", { command: "$(printf claude) -p" }).rule, "unchecked-expansion", "syntax crew cannot read wins, as before: still refused");
 		assert.equal(of("Skill", { skill: "x" }).rule, "skill");
 		assert.equal(of("WebFetch", { url: "x" }).rule, "tool");
 		assert.equal(of("Bash", {}).rule, "unchecked");

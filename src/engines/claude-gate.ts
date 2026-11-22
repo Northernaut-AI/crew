@@ -212,15 +212,25 @@ const NAMES_AGENT = "names a nested agent (claude or pi)";
  * A plainly read-only command (`grep -rn claude src`) is not refused: it cannot start anything; with `root`, also a read-only compound
  * one (`cd "<root>" && cat pi`), as the gate reads it for the Bash tool.
  */
-export function startsAgent(raw: string, rules: Pick<GateRules, "isReadOnly" | "shellWords" | "RealPaths" | "FS_BUDGET">, root?: string): string | undefined {
+export function startsAgent(raw: string, rules: AgentRules, root?: string): string | undefined {
+	return agentCheck(raw, rules, root)?.why;
+}
+
+type AgentRules = Pick<GateRules, "isReadOnly" | "shellWords" | "RealPaths" | "FS_BUDGET">;
+
+/**
+ * `startsAgent` with the gate log's rule (#337): `nested-agent` when the command names an agent, `unchecked-expansion` when crew did not
+ * read it for one (`uncheckable` syntax), so the log does not blame an agent launch for a command it only could not read.
+ */
+function agentCheck(raw: string, rules: AgentRules, root?: string): { why: string; rule: "nested-agent" | "unchecked-expansion" } | undefined {
 	const command = raw.replace(/\\\r?\n/g, "");
 	if (root === undefined ? rules.isReadOnly(command) : readOnlyCommand(rules, command, root, true)) return undefined;
-	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return NAMES_AGENT;
+	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return { why: NAMES_AGENT, rule: "nested-agent" };
 	const words = rules.shellWords(command);
 	const syntax = uncheckable(command, words);
-	if (syntax) return `uses ${syntax}, which crew cannot check for a nested agent`;
+	if (syntax) return { why: `uses ${syntax}, which crew cannot check for a nested agent`, rule: "unchecked-expansion" };
 	const tokens = words.flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/)).flatMap((t) => [t, ...t.split(/[!:+,@=]+/)]);
-	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/"))) ? NAMES_AGENT : undefined;
+	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/"))) ? { why: NAMES_AGENT, rule: "nested-agent" } : undefined;
 }
 
 /**
@@ -246,7 +256,7 @@ function uncheckable(command: string, words: string[]): string | undefined {
  */
 export const claudeDecision = (call: { tool: string; input: unknown; cwd: unknown }, ctx: ClaudeGateContext, rules: GateRules): string | undefined => claudeVerdict(call, ctx, rules).reason;
 
-/** `claudeDecision` with the rule that decided (#311): `gateVerdict`'s for a command, a file change or a read; `nested-agent`, `skill` and `tool` for this gate's own refusals; `unchecked` for a call it cannot check. */
+/** `claudeDecision` with the rule that decided (#311): `gateVerdict`'s for a command, a file change or a read; `nested-agent` (a command that names an agent), `unchecked-expansion` (one with shell syntax crew does not read, #337), `skill` and `tool` for this gate's own refusals; `unchecked` for a call it cannot check. */
 export function claudeVerdict(call: { tool: string; input: unknown; cwd: unknown }, ctx: ClaudeGateContext, rules: GateRules): GateVerdict {
 	const { tool } = call;
 	const refuse = (reason: string, rule = "unchecked"): GateVerdict => ({ reason, rule });
@@ -259,8 +269,9 @@ export function claudeVerdict(call: { tool: string; input: unknown; cwd: unknown
 	};
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return refuse("Bash call with no command");
-		const agent = startsAgent(input.command, rules, ctx.root);
-		if (agent) return refuse(`crew ${ctx.role} may not run a command that ${agent}: an agent would run with no crew gate: ${input.command}`, "nested-agent");
+		const agent = agentCheck(input.command, rules, ctx.root);
+		if (agent?.rule === "unchecked-expansion") return refuse(`crew ${ctx.role} may not run a command that ${agent.why}: crew did not read it, so it refuses it (no agent was found in it): ${input.command}`, agent.rule);
+		if (agent) return refuse(`crew ${ctx.role} may not run a command that ${agent.why}: an agent would run with no crew gate: ${input.command}`, agent.rule);
 		return gateVerdict({ ...base, tool: "bash", command: input.command }, rules);
 	}
 	const file = FILE_TOOLS[tool];
