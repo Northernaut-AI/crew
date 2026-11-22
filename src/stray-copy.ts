@@ -1,0 +1,38 @@
+/**
+ * A step can leave a copy of a repo in the job tree (#388: `.base-check/`, 344 files, in job j202611182218hrgd), and crew's own job
+ * commit then adds it to the branch and the PR. Before that commit, crew looks at each new untracked folder: one that holds its own
+ * `package.json` next to a `src/` or `tests/` folder, or more than `STRAY_FILES` files, is not committed unless the plan names a file
+ * in it. The job stops and the note names the folder.
+ */
+import { planPaths } from "./tier2-lift.ts";
+import type { Actions, Job } from "./types.ts";
+
+/** More new files than this in one untracked folder is no ordinary change. */
+export const STRAY_FILES = 200;
+
+const rel = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
+
+/** Why `files` (repo-relative, under `dir`) look like a copy of a repo, or undefined. */
+export function strayReason(dir: string, files: string[]): string | undefined {
+	const inside = files.map((f) => rel(f).slice(dir.length + 1));
+	const own = inside.includes("package.json") && inside.some((f) => f.startsWith("src/") || f.startsWith("tests/"));
+	if (own) return `its own package.json and ${inside.some((f) => f.startsWith("src/")) ? "src/" : "tests/"}, ${files.length} ${files.length === 1 ? "file" : "files"}`;
+	return files.length > STRAY_FILES ? `${files.length} files` : undefined;
+}
+
+/**
+ * The stop note for the job's tree before crew's job commit, or undefined: each new untracked folder `strayReason` flags whose files
+ * the plan does not name. Actions with no `untrackedFolders` (test fakes) check nothing.
+ */
+export async function strayCopyNote(actions: Pick<Actions, "untrackedFolders">, job: Pick<Job, "repo" | "steps">): Promise<string | undefined> {
+	if (!actions.untrackedFolders) return undefined;
+	const planned = planPaths(job.steps.findLast((s) => s.role === "planner" && s.status === "done")?.output ?? "").map(rel);
+	const stray = (await actions.untrackedFolders(job.repo)).flatMap(({ dir, files }) => {
+		const d = rel(dir).replace(/\/$/, "");
+		if (planned.some((p) => p === d || p.startsWith(`${d}/`))) return [];
+		const why = strayReason(d, files);
+		return why ? [`${d}/ (${why})`] : [];
+	});
+	if (!stray.length) return undefined;
+	return `a step left what looks like a copy of a repo in the job tree, not named by the plan: ${stray.slice(0, 3).join(", ")}${stray.length > 3 ? ` and ${stray.length - 3} more` : ""}. Crew did not commit it. Delete it (or commit it yourself if the job needs it), then approve`;
+}

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
-import { assertConfig, ownConfig, pinConfig } from "../src/git-guard.ts";
+import { assertConfig, ownConfig, pinConfig, removeHint } from "../src/git-guard.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -142,5 +142,36 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 		assert.equal(await a.commitAll(dir, "by hand", false, true), true);
 		assert.deepEqual(git(dir, "show", "--name-only", "--format=", "HEAD").split("\n").sort(), ["a.txt", "staged.md"]);
 		assert.equal(git(dir, "status", "--porcelain"), "?? notes.md");
+	});
+});
+
+describe("the note for a repo a step left in the job tree (#336)", () => {
+	test("a linked worktree: the note names git worktree remove, run in the repo that owns it", async () => {
+		const root = tempDir("crew-guard-");
+		const dir = join(root, "r");
+		git(root, "init", "-q", "-b", "main", dir);
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		git(dir, "add", ".");
+		git(dir, "commit", "-qm", "init");
+		await pinConfig(gitIn, dir);
+		const nested = join(dir, "wt");
+		git(dir, "worktree", "add", "-q", "-b", "side", nested);
+		const err = await new GitActions().uncommitted(dir).then(() => undefined, (e: Error) => e.message);
+		assert.match(err ?? "", /wt is a git repository that was not there when the job started/);
+		const named = /`git -C "(.+?)" worktree remove --force "(.+?)"`/.exec(err ?? "");
+		assert.ok(named, err);
+		assert.equal(realpathSync(named[1]), realpathSync(dir), "the repo that owns it (macOS: /var is /private/var)");
+		assert.equal(named[2], nested);
+		assert.match(err ?? "", /then resume the job$/);
+		git(dir, "worktree", "remove", "--force", nested); // the command the note names works
+		assert.deepEqual(await new GitActions().uncommitted(dir), []);
+	});
+
+	test("any other repo (a clone, git init): the note says to delete the folder", () => {
+		const root = tempDir("crew-guard-");
+		const made = join(root, "made");
+		git(root, "init", "-q", made);
+		const del = process.platform === "win32" ? `Remove-Item -Recurse -Force "${made}"` : `rm -rf "${made}"`;
+		assert.equal(removeHint(made), `Delete the folder (\`${del}\`), or commit it yourself`);
 	});
 });

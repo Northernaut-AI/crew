@@ -68,12 +68,40 @@ function shellParts(command: string): Part[] | string {
 }
 
 /**
+ * The redirects the gate reads as harmless (`HARMLESS_REDIRECT` in northernaut-pi extensions/lib/gate-rules.ts, #341): `2>&1`,
+ * `2>/dev/null` and `>/dev/null`, each a word of its own after a space. They write to no file, so the judge reads the command without them.
+ */
+const HARMLESS_REDIRECT = /(?<= )(2>&1|2?> *\/dev\/null)(?=[ ;&|]|$)/g;
+/**
+ * `command` with each harmless redirect outside double quotes blanked (#341). Text in double quotes stays, with the quote rules of
+ * `shellParts` (`\"` and `\\` are literal there): a file may be named `k 2>&1 x`.
+ */
+export function withoutHarmlessRedirects(command: string): string {
+	let masked = "";
+	let quoted = false;
+	for (let i = 0; i < command.length; i++) {
+		const c = command[i];
+		if (quoted && c === "\\" && (command[i + 1] === '"' || command[i + 1] === "\\")) {
+			masked += "__";
+			i++;
+		} else {
+			if (c === '"') quoted = !quoted;
+			masked += quoted || c === '"' ? "_" : c;
+		}
+	}
+	let out = command;
+	for (const m of masked.matchAll(HARMLESS_REDIRECT)) out = out.slice(0, m.index) + " ".repeat(m[0].length) + out.slice(m.index + m[0].length);
+	return out;
+}
+
+/**
  * The parts of a command in both readings: the shell's (`shellParts`), and the words with every quote and backslash taken out, split on
  * the separators anywhere. A word must pass in both, so a quote that another shell reads otherwise (PowerShell keeps `\` literal) hides
  * no word. Or why the command is not of a plain shape.
  */
-function readings(command: string): Part[] | string {
-	if (/[^\x20-\x7e]/.test(command)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
+function readings(original: string): Part[] | string {
+	if (/[^\x20-\x7e]/.test(original)) return "it has a character outside printable ASCII (a newline, a tab, another script)";
+	const command = withoutHarmlessRedirects(original);
 	const shell = shellParts(command);
 	if (typeof shell === "string") return shell;
 	if (shell.some((p) => !p.words.length)) return "it has an empty part";
@@ -198,7 +226,7 @@ function quotedCommandWhy(word: string, scripts: ScriptNames): string | undefine
 
 /**
  * Why a command is not of a plain shape, or undefined: printable ASCII only; no single quote, backslash, `$`, backtick, bracket, brace,
- * redirect, glob, `!`, `#` or `~` outside double quotes, and a double-quoted argument of literal text only (`shellParts`, #221); no shell
+ * redirect (but the harmless ones, `withoutHarmlessRedirects`, #341), glob, `!`, `#` or `~` outside double quotes, and a double-quoted argument of literal text only (`shellParts`, #221); no shell
  * or wrapper (SHELL_WORDS) as any word; and each part, in both readings, a program crew knows in a plain form (`partWhy`, fix round 5).
  * Anything else parks.
  */

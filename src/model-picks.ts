@@ -121,11 +121,35 @@ const approves = (output: string | undefined) => reviewVerdict(withoutFindings(o
 const round2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
+ * Each reviewer model's approve rate as the first review of a worker (#423): over `jobs`, for every worker model in a job, the review
+ * that ends that worker's first round (as `pastResults` reads it), each review step once, on every worker. A worker line compares its
+ * approvals with the sum of these rates over its own first reviews, so a worker run under strict reviewers does not look weaker than
+ * the same worker under lenient ones.
+ */
+function reviewerRates(jobs: Job[]): Map<string, number> {
+	const tally = new Map<string, { approved: number; count: number }>();
+	for (const j of jobs) {
+		const reviews = j.steps.filter((s) => s.role === "reviewer" && s.status === "done");
+		const firsts = new Set<Job["steps"][number]>();
+		for (const model of new Set(j.steps.filter((s) => s.role === "worker" && s.status === "done").map((s) => s.model))) {
+			const from = Math.min(...j.steps.filter((s) => s.role === "worker" && s.status === "done" && s.model === model).map((s) => s.round));
+			const first = reviews.findLast((s) => s.round === from);
+			if (first) firsts.add(first);
+		}
+		for (const r of firsts) {
+			const t = tally.get(r.model) ?? { approved: 0, count: 0 };
+			tally.set(r.model, { approved: t.approved + (approves(r.output) ? 1 : 0), count: t.count + 1 });
+		}
+	}
+	return new Map([...tally].map(([model, t]) => [model, t.approved / t.count]));
+}
+
+/**
  * One line per list entry (#374): how the entry did in the last `PAST_PICK_JOBS` done jobs of `job`'s folder (its main checkout, so a
  * worktree job counts) created before `job`, or "no past jobs". A job counts for an entry when one of its done steps of that role ran
  * on exactly that entry (a fallback step counts for the model it ran on). Worker and reviewer: from that role's first round on the
  * entry, was the first review an approve (the flow's rule: a REQUEST CHANGES with no [must] item approves; a person's approve does not
- * count), how many review rounds ran, and the role's mean cost per job on the entry, over the jobs whose steps all have a cost (#419: 0 is not
+ * count; a worker line also gives how many its reviewers would approve at their usual rate here, `reviewerRates`, #423), how many review rounds ran, and the role's mean cost per job on the entry, over the jobs whose steps all have a cost (#419: 0 is not
  * measured). Planner: the job count and the mean cost only (#412): the first
  * review depends on the worker and the reviewer, not on the plan.
  */
@@ -135,10 +159,13 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 		.filter((j) => j.status === "done" && j.id !== job.id && j.createdAt < job.createdAt && folderKey(jobRepo(j)) === folder)
 		.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
 		.slice(0, PAST_PICK_JOBS);
+	const rate = reviewerRates(recent);
 	return (Object.entries(lists) as [Role, string[]][]).flatMap(([role, list]) =>
 		list.map((entry) => {
 			let count = 0;
 			let approved = 0;
+			let expected = 0;
+			let reviewed = 0;
 			let rounds = 0;
 			let cost = 0;
 			let measured = 0;
@@ -161,13 +188,19 @@ export function pastResults(jobs: Job[], job: Pick<Job, "id" | "repo" | "baseRep
 				const first = role === "reviewer" ? own.find((s) => s.round === from) : reviews.findLast((s) => s.round === from);
 				count++;
 				if (first && approves(first.output)) approved++;
+				if (first && role === "worker") {
+					reviewed++;
+					expected += rate.get(first.model) ?? 0;
+				}
 				rounds += new Set(reviews.map((s) => s.round)).size;
 				addCost(own);
 			}
 			if (!count) return `- ${role} ${entry}: no past jobs`;
 			const perJob = measured ? `$${(cost / measured).toFixed(2)} per job${measured < count ? ` (${count - measured} with no measured cost left out)` : ""}` : "cost unknown";
 			if (role === "planner") return `- ${role} ${entry}: ${count} ${count === 1 ? "job" : "jobs"}, ${perJob}`;
-			const counts = `${count} ${count === 1 ? "job" : "jobs"}, ${approved} approved by their first review`;
+			// #423: the reviewers that ran the worker's first reviews, at their usual approve rate here, would approve `expected` of them.
+			const against = role === "worker" && reviewed ? ` (${round2(expected)} expected from those reviewers)` : "";
+			const counts = `${count} ${count === 1 ? "job" : "jobs"}, ${approved} approved by their first review${against}`;
 			return `- ${role} ${entry}: ${counts}, ${round2(rounds / count)} review rounds, ${perJob}`;
 		}),
 	);

@@ -215,8 +215,8 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		const j1 = past([step("worker", 1, W1, 0.2), step("reviewer", 1, R1, 0.1, "Verdict: APPROVE")]);
 		const j2 = past([step("worker", 1, W1, 0.3), step("reviewer", 1, R1, 0.1, "Verdict: REQUEST CHANGES\n- [must] x"), step("worker", 2, W2, 0.5), step("reviewer", 2, R1, 0.1, "Verdict: APPROVE")]);
 		assert.deepEqual(pastResults([j1, j2], now, lists), [
-			`- worker ${W1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.25 per job`,
-			`- worker ${W2}: 1 job, 1 approved by their first review, 1 review rounds, $0.50 per job`,
+			`- worker ${W1}: 2 jobs, 1 approved by their first review (1.33 expected from those reviewers), 1.5 review rounds, $0.25 per job`,
+			`- worker ${W2}: 1 job, 1 approved by their first review (0.67 expected from those reviewers), 1 review rounds, $0.50 per job`,
 			`- reviewer ${R1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.15 per job`,
 			"- reviewer zai/r2: no past jobs",
 		]);
@@ -226,7 +226,7 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		const j1 = past([step("worker", 1, W1, 0.4), step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
 		const j2 = past([step("worker", 1, W1, 0), step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
 		const lines = pastResults([j1, j2], now, lists);
-		assert.equal(line(lines, W1), `- worker ${W1}: 2 jobs, 2 approved by their first review, 1 review rounds, $0.40 per job (1 with no measured cost left out)`);
+		assert.equal(line(lines, W1), `- worker ${W1}: 2 jobs, 2 approved by their first review (2 expected from those reviewers), 1 review rounds, $0.40 per job (1 with no measured cost left out)`);
 		assert.equal(line(lines, R1), `- reviewer ${R1}: 2 jobs, 2 approved by their first review, 1 review rounds, cost unknown`);
 	});
 
@@ -246,8 +246,8 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		const j2 = past([step("planner", 1, P1, 0.3), step("worker", 1, W1, 0.3), step("reviewer", 1, R1, 0.1, "Verdict: REQUEST CHANGES\n- [must] x"), step("worker", 2, W2, 0.5), step("reviewer", 2, R1, 0.1, "Verdict: APPROVE")]);
 		assert.deepEqual(pastResults([j1, j2], now, { planner: [P1], worker: [W1, W2], reviewer: [R1, "zai/r2"] }), [
 			`- planner ${P1}: 2 jobs, $0.30 per job`,
-			`- worker ${W1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.25 per job`,
-			`- worker ${W2}: 1 job, 1 approved by their first review, 1 review rounds, $0.50 per job`,
+			`- worker ${W1}: 2 jobs, 1 approved by their first review (1.33 expected from those reviewers), 1.5 review rounds, $0.25 per job`,
+			`- worker ${W2}: 1 job, 1 approved by their first review (0.67 expected from those reviewers), 1 review rounds, $0.50 per job`,
 			`- reviewer ${R1}: 2 jobs, 1 approved by their first review, 1.5 review rounds, $0.15 per job`,
 			"- reviewer zai/r2: no past jobs",
 		]);
@@ -279,7 +279,34 @@ describe("pastResults: each entry's past results in this folder (#374)", () => {
 		const j = past([{ ...step("worker", 1, W2, 0.4), fallbackFrom: { model: W1, reason: "down" } }, step("reviewer", 1, R1, 0, "Verdict: APPROVE")]);
 		const lines = pastResults([j], now, lists);
 		assert.equal(line(lines, W1), `- worker ${W1}: no past jobs`);
-		assert.equal(line(lines, W2), `- worker ${W2}: 1 job, 1 approved by their first review, 1 review rounds, $0.40 per job`);
+		assert.equal(line(lines, W2), `- worker ${W2}: 1 job, 1 approved by their first review (1 expected from those reviewers), 1 review rounds, $0.40 per job`);
+	});
+
+	test("#423: a worker's approvals are set against its reviewers' usual approve rate, so a strict reviewer does not make it look weak", () => {
+		const R2 = "zai/r2";
+		const W3 = "anthropic/w3:high";
+		const ok = "Verdict: APPROVE";
+		const no = "Verdict: REQUEST CHANGES\n- [must] x";
+		// R1 is lenient (approves 3 of 4 first reviews here), R2 strict (1 of 4). W1 ran under R2 only, W2 under R1 only.
+		const jobs = [
+			past([step("worker", 1, W1), step("reviewer", 1, R2, 0, ok)]),
+			past([step("worker", 1, W1), step("reviewer", 1, R2, 0, no)]),
+			past([step("worker", 1, W2), step("reviewer", 1, R1, 0, ok)]),
+			past([step("worker", 1, W2), step("reviewer", 1, R1, 0, ok)]),
+			past([step("worker", 1, W3), step("reviewer", 1, R1, 0, ok)]),
+			past([step("worker", 1, W3), step("reviewer", 1, R1, 0, no)]),
+			past([step("worker", 1, W3), step("reviewer", 1, R2, 0, no)]),
+			past([step("worker", 1, W3), step("reviewer", 1, R2, 0, no)]),
+		];
+		const lines = pastResults(jobs, now, { worker: [W1, W2, W3] });
+		assert.equal(line(lines, W1), `- worker ${W1}: 2 jobs, 1 approved by their first review (0.5 expected from those reviewers), 1 review rounds, cost unknown`, "1 of 2 under a strict reviewer: above what it expects");
+		assert.equal(line(lines, W2), `- worker ${W2}: 2 jobs, 2 approved by their first review (1.5 expected from those reviewers), 1 review rounds, cost unknown`);
+		assert.equal(line(lines, W3), `- worker ${W3}: 4 jobs, 1 approved by their first review (2 expected from those reviewers), 1 review rounds, cost unknown`);
+		const reviewer = pastResults(jobs, now, { reviewer: [R1, R2] });
+		assert.doesNotMatch(reviewer.join("\n"), /expected/, "the reviewer lines do not change");
+		// Two worker models in one round (a fallback) share one review: it counts once in the rate.
+		const shared = past([step("worker", 1, W1), { ...step("worker", 1, W2), fallbackFrom: { model: W1, reason: "down" } }, step("reviewer", 1, R2, 0, ok)]);
+		assert.match(line(pastResults([shared, jobs[1]], now, { worker: [W1] }), W1) ?? "", /\(1 expected from those reviewers\)/, "R2: 1 of 2, not 2 of 3");
 	});
 
 	test("a REQUEST CHANGES with no [must] item counts as approved", () => {

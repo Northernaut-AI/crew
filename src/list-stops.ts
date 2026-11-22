@@ -13,7 +13,7 @@ import { asks, type StopId } from "./stops.ts";
 
 /** The stop-list rows that have a row of their own in the list of stops (ADR 0036). The `tier2` row follows the job's Tier 2 globs. */
 const STOP_ROW: Record<string, StopId> = { "crew-always": "crewFiles", deleted: "deletes", secrets: "secrets" };
-import { bare, CREDENTIAL_SUB, notPlain, plainWords, type ScriptNames } from "./plain-shape.ts";
+import { bare, CREDENTIAL_SUB, notPlain, plainWords, type ScriptNames, withoutHarmlessRedirects } from "./plain-shape.ts";
 import type { Actions, Job } from "./types.ts";
 import { overCap } from "./config.ts";
 export { notPlain } from "./plain-shape.ts";
@@ -260,10 +260,11 @@ export function commandStop(command: string, tier2: Tier2Glob[], scripts: Script
 		const stop = partStop(words);
 		if (stop) return stop;
 	}
-	if (MIGRATES.test(bare(command))) return "it can run a migration";
+	const plain = bare(withoutHarmlessRedirects(command)); // #341: `2>&1` and `>/dev/null` name no file
+	if (MIGRATES.test(plain)) return "it can run a migration";
 	if (shape) return shape;
 	// The words split further, and also whole as the shell reads them: a quoted path with a space is one path.
-	const words = [...bare(command).split(/[\s;&|=,]+/), ...parts.flat()].filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
+	const words = [...plain.split(/[\s;&|=,]+/), ...parts.flat()].filter((w) => /[./]/.test(w) && !w.startsWith("-") && !w.includes("://")).map((w) => w.replace(/^\.\//, ""));
 	const note = listStopNote(words.map((path) => ({ path, status: "modified" as const, removed: 0 })), tier2);
 	return note ? `it names a file on the stop list (${note.replace(/^list run stop: /, "").replace(/: a person decides$/, "")})` : undefined;
 }

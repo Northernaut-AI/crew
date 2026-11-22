@@ -307,7 +307,7 @@ describe("the picker reads each entry's past results in this folder (#374)", () 
 		const picks = c.engine.calls.filter((r) => r.role === "picker");
 		assert.equal(picks.length, 2, "the first pick and the pick after the plan");
 		for (const p of picks) {
-			assert.ok(p.prompt.includes(`- worker ${W1}: 1 job, 1 approved by their first review, 1 review rounds, $0.10 per job`), p.prompt);
+			assert.ok(p.prompt.includes(`- worker ${W1}: 1 job, 1 approved by their first review (1 expected from those reviewers), 1 review rounds, $0.10 per job`), p.prompt);
 			assert.ok(p.prompt.includes(`- worker ${W2}: no past jobs`), "an entry used only in another folder");
 		}
 	});

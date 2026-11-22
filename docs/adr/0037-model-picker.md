@@ -136,5 +136,15 @@ After a round that came back, the prompt always said "Pick a stronger worker ent
 - Rollback: revert the commit. `picks.move` is optional and an older crew ignores it. The prompt change needs no data migration.
 
 Options considered: crew decides the move in code from the facts. It was refused: the picker sees the task, and crew cannot tell a reasoning gap from a capability gap. A repeat count stored on the job: it needs a new field and a migration, and the picker already gets both feedback texts.
+## Update (2026-11-22, #423: a worker's approvals against its reviewers)
+A worker line counted how many of its jobs its first review approved. That review ran on the reviewer model of that round. So a worker that ran under lenient reviewers looked better than the same worker under strict ones, and the picker could choose a worker for the wrong reason. #412 removed the same bias from the planner line.
+
+- `reviewerRates` gives each reviewer model's approve rate as the first review of a worker, over the same recent done jobs of the folder: for each worker model in a job, the review that ends its first round, each review step once.
+- A worker line now adds the sum of those rates over its own first reviews: `- worker <entry>: 2 jobs, 1 approved by their first review (0.5 expected from those reviewers), ...`. More approvals than expected is better than its reviewers' usual. A worker with no first review gets no such note. The reviewer and planner lines do not change.
+- The prompt says what "expected from those reviewers" means, in the sentence that brings in the past results.
+- Not done: counting only the `[must]` items that the worker caused. Crew cannot tell which items those are.
+- Risk: the rate includes the worker's own jobs. When one worker is the only one a reviewer ran, its expected count equals its count and tells the picker nothing. The "weak evidence" note in the prompt covers a small count.
+- Rollback: revert the commit. It changes no data or setting.
+
 ## Update (2026-11-21, ADR 0046: the plan and review skips)
 With `pickSkips` on, the first pick also decides whether the job skips the planner step and the reviewer step (ADR 0045). See ADR 0046. The picker then runs even when no model list has two entries.
