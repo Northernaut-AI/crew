@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { planCells, plannedTier2, planShapeErrors } from "../src/ci-checks.ts";
+import { planCells, plannedTier2, planRowReadings, planShapeErrors } from "../src/ci-checks.ts";
 import { DEFAULTS, validateConfig } from "../src/config.ts";
 import { Crew } from "../src/flow.ts";
 import { shapedPlanStop } from "../src/flow-stops.ts";
@@ -50,12 +50,12 @@ describe("planShapeErrors (#231)", () => {
 		assert.deepEqual(planPaths(plan), ["src/a.ts", "src/b.ts"]);
 	});
 
-	test("#342: planCells splits a row as markdown does", () => {
+	test("#342: planCells keeps a | in a code span or written \\| in its cell", () => {
 		assert.deepEqual(planCells("| a | b |"), ["a", "b"]);
 		assert.deepEqual(planCells("  | 1 | `x|y` | z |"), ["1", "`x|y`", "z"]);
 		assert.deepEqual(planCells("| a \\| b | c |"), ["a | b", "c"]);
 		assert.deepEqual(planCells("| ``a`|`b`` | c |"), ["``a`|`b``", "c"], "a double-backtick span holds a single backtick and a |");
-		assert.deepEqual(planCells("| it`s | x | y`z |"), ["it`s | x | y`z"], "a closed span is a span, as markdown reads it");
+		assert.deepEqual(planCells("| it`s | x | y`z |"), ["it`s | x | y`z"], "a closed span is a span");
 		assert.deepEqual(planCells("| it`s | x |"), ["it`s", "x"], "a backtick that nothing closes is plain text");
 		assert.deepEqual(planCells("| `a\\|b` | c |"), ["`a|b`", "c"], "\\| in a span is a |");
 	});
@@ -64,6 +64,9 @@ describe("planShapeErrors (#231)", () => {
 		// Read on every |, the Files cell is package.json; read as markdown, the path sits in the Step's code span.
 		const plan = `${ROWS}| 1 | edit \`a | package.json | b\` | src/a.ts | t | 1 | ok |\n\nOut of scope: none\nVerify: npm test`;
 		assert.ok(plannedTier2(plan, ["package.json"]).includes("package.json"));
+		assert.ok(planPaths(plan).includes("package.json"), "planPaths, which the Tier 2 stop reads, too");
+		assert.ok(planChanges(plan).some((c) => c.path === "package.json"), "planChanges, which the stop list reads, too");
+		assert.deepEqual(planRowReadings("| 1 | a | b |"), [["1", "a", "b"]], "one reading when both agree");
 	});
 });
 

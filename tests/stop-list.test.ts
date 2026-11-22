@@ -119,6 +119,15 @@ describe("the stop list: each entry stops an unattended push, with its reason (#
 		assert.match(localPlanStop(job({ skipPlanApproval: true }), plan, home())?.note ?? "", /stop list: a file that looks like a secret .* \(certs\/ca\.pem\)/);
 	});
 
+	test("#342: a code span in a plan row hides no Tier 2 file and no deletion from a job that skips its plan", () => {
+		const head = "| # | Step | Files | Test | Tier | Done when |\n|---|---|---|---|---|---|\n";
+		const tier2 = `${head}| 1 | edit \` | package.json \` | src/a.ts | t | 1 | done |`;
+		assert.match(localPlanStop(job({ skipPlanApproval: true }), tier2, home())?.note ?? "", /plan touches .*package\.json/);
+		const gone = `${head}| 1 | edit \` | src/gone.ts (deleted) \` | src/a.ts | t | 1 | done |`;
+		assert.match(localPlanStop(job({ skipPlanApproval: true }), gone, home())?.note ?? "", /stop list: a tracked file deleted that the plan does not name \(src\/gone\.ts\)/);
+		assert.equal(localPlanStop(job({ skipPlanApproval: true }), `${head}| 1 | fix \`a|b\` | src/a.ts | t | 1 | done |`, home()), undefined, "an ordinary | in a code span stops nothing");
+	});
+
 	test("a list run's job keeps its own name for the stop", () => {
 		assert.match(needsPerson(job({ listRun: "l202611080000abcd" }), [f(".env")], home()) ?? "", /^list run stop: /);
 	});

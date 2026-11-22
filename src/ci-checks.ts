@@ -46,9 +46,10 @@ export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[
 export const TEST_SETUP = /(^|\/)(package\.json|(jest|vitest|playwright|karma|cypress|ava|wdio)\.config\.[a-z]+|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|bunfig\.toml|deno\.jsonc?|Makefile)$/;
 
 /**
- * The cells of a markdown table row (#342), trimmed, without the outer pipes: a `|` ends a cell only when it is not written `\|` and not
+ * The cells of a plan table row (#342), trimmed, without the outer pipes: a `|` ends a cell only when it is not written `\|` and not
  * inside a code span (a backtick run that a run of the same length closes later on the line). `\|` is a `|` in the cell. A backtick run
- * that nothing closes is plain text, so a lone backtick does not join the rest of the row.
+ * that nothing closes is plain text, so a lone backtick does not join the rest of the row. GitHub markdown still splits on a `|` in a
+ * code span; crew reads the cell the planner meant for the plan's shape, and both ways for its checks (`planRowReadings`).
  */
 export function planCells(line: string): string[] {
 	const cells: string[] = [];
@@ -71,6 +72,17 @@ export function planCells(line: string): string[] {
 	}
 	cells.push(cell.trim());
 	return cells.slice(1, -1);
+}
+
+/**
+ * Both readings of a plan row (#342): `planCells`, and the row split on every `|` as crew read it before (and as the panel shows a row
+ * whose `|` is in a code span, since GitHub markdown splits there too). Every plan check takes what either reading finds, so a code span
+ * can never hide a Tier 2 path or a deletion: the plan can only make a job more cautious. One reading when both agree.
+ */
+export function planRowReadings(line: string): string[][] {
+	const cells = planCells(line);
+	const split = line.split("|").slice(1, -1).map((c) => c.trim());
+	return cells.length === split.length && cells.every((c, i) => c === split[i]) ? [cells] : [cells, split];
 }
 
 /** Where a backtick run of exactly `n` starts at or after `from`, or -1. */
@@ -309,8 +321,7 @@ export function plannedTier2(plan: string, globs: string[]): string[] {
 	if (/TIER 2\s*-\s*needs human/i.test(plan)) hits.add("a step marked TIER 2");
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
-		// Both readings (#342): the plan can only make a job more cautious, so a row whose code span holds a `|` is read as markdown does and on every `|`, as before.
-		for (const cells of [planCells(line), line.split("|").slice(1, -1).map((c) => c.trim())]) {
+		for (const cells of planRowReadings(line)) {
 			if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
 			if (/^2\b/.test(cells[4])) hits.add(`step ${cells[0]} (tier 2)`);
 			for (const f of tier2Hits(planFiles(cells[2]).map((p) => p.path), globs)) hits.add(f);
@@ -333,7 +344,7 @@ export function planShapeErrors(plan: string): string[] {
 	let rows = 0;
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
-		const cells = planCells(line); // as planChanges reads a row: a | in a code span or written \| stays in its cell (#342)
+		const cells = planCells(line); // a | in a code span or written \| stays in its cell (#342); the checks read both ways (planRowReadings)
 		if (!/^\d+$/.test(cells[0] ?? "")) continue;
 		rows++;
 		const step = `step ${cells[0]}`;
