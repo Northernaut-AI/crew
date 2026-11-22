@@ -3,7 +3,7 @@
  * own checks and in the gate's list (`tier2Lifted`, read by `jobTier2Sources` and `jobTier2Exclude`). Only the built-in list and your
  * own paths can be freed; an Always entry or a repo's risk-map.yml entry stays with a person, and the stop note says which is which.
  */
-import { globToRegex, jobTier2Sources, liftable, planFiles, type Tier2Source, tier2Hits } from "./ci-checks.ts";
+import { globToRegex, jobTier2Sources, liftable, planCells, planFiles, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import type { Job, Step } from "./types.ts";
 
 const rel = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -11,7 +11,7 @@ const rel = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
 /** The files in the Files cell of each numbered plan row (`| # | Step | Files | Test | Tier | Done when |`, read by position). */
 export function planPaths(plan: string): string[] {
 	return plan.split(/\r?\n/).flatMap((line) => {
-		const cells = line.trim().startsWith("|") ? line.split("|").slice(1, -1).map((c) => c.trim()) : [];
+		const cells = line.trim().startsWith("|") ? planCells(line) : [];
 		return cells.length >= 5 && /^\d+$/.test(cells[0]) ? planFiles(cells[2]).map((f) => f.path) : [];
 	});
 }

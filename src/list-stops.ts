@@ -6,7 +6,7 @@
  * (`stopListPush`, from `unattendedPushStop`), and a list run on the PR's files and local diff before each merge (src/list-run.ts).
  * The #77 checks (`pushNeedsPerson`) keep their gate, URL, verdict and cost checks, and leave the files to the tables.
  */
-import { jobTier2Sources, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
+import { jobTier2Sources, planCells, planFiles, type Tier2Origin, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import { asked } from "./owner-rules.ts";
 import { readSettings } from "./settings.ts";
 import { asks, type StopId } from "./stops.ts";
@@ -166,7 +166,7 @@ export function planChanges(plan: string): FileChange[] {
 	const out: FileChange[] = [];
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
-		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+		const cells = planCells(line);
 		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
 		for (const { path, deleted } of planFiles(cells[2])) out.push({ path, status: deleted ? "deleted" : "modified", removed: 0 });
 	}

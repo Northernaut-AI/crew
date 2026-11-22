@@ -46,6 +46,42 @@ export const TEST_FILE = /(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.[
 export const TEST_SETUP = /(^|\/)(package\.json|(jest|vitest|playwright|karma|cypress|ava|wdio)\.config\.[a-z]+|\.mocharc[^/]*|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|bunfig\.toml|deno\.jsonc?|Makefile)$/;
 
 /**
+ * The cells of a markdown table row (#342), trimmed, without the outer pipes: a `|` ends a cell only when it is not written `\|` and not
+ * inside a code span (a backtick run that a run of the same length closes later on the line). `\|` is a `|` in the cell. A backtick run
+ * that nothing closes is plain text, so a lone backtick does not join the rest of the row.
+ */
+export function planCells(line: string): string[] {
+	const cells: string[] = [];
+	let cell = "";
+	for (let i = 0; i < line.length; ) {
+		if (line.startsWith("\\|", i)) {
+			cell += "|";
+			i += 2;
+		} else if (line[i] === "`") {
+			const run = /^`+/.exec(line.slice(i))?.[0].length ?? 1;
+			const close = closingRun(line, i + run, run);
+			const end = close < 0 ? i + run : close + run;
+			cell += line.slice(i, end).replace(/\\\|/g, "|");
+			i = end;
+		} else if (line[i] === "|") {
+			cells.push(cell.trim());
+			cell = "";
+			i++;
+		} else cell += line[i++];
+	}
+	cells.push(cell.trim());
+	return cells.slice(1, -1);
+}
+
+/** Where a backtick run of exactly `n` starts at or after `from`, or -1. */
+function closingRun(line: string, from: number, n: number): number {
+	const re = /`+/g;
+	re.lastIndex = from;
+	for (let m = re.exec(line); m; m = re.exec(line)) if (m[0].length === n) return m.index;
+	return -1;
+}
+
+/**
  * The plan's scenarios: rows of `| S<n> | Scenario | Steps in the app | Data | Expected |`, wherever they are.
  * `S<n>`, not a plain number, so plannedTier2 (numbered plan steps) never reads them, and they never hide a step. At most 12.
  */
@@ -53,7 +89,7 @@ export function planScenarios(plan: string): Scenario[] {
 	const out = new Map<number, Scenario>();
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
-		const cells = line.trim().split("|").slice(1, -1).map((c) => c.trim());
+		const cells = planCells(line);
 		const n = Number(cells[0]?.match(/^\**S(\d{1,2})\**$/i)?.[1]);
 		if (!n || cells.length < 5 || out.has(n)) continue;
 		out.set(n, { n, name: cells[1], steps: cells[2], data: cells[3], expected: cells[4] });
@@ -273,10 +309,12 @@ export function plannedTier2(plan: string, globs: string[]): string[] {
 	if (/TIER 2\s*-\s*needs human/i.test(plan)) hits.add("a step marked TIER 2");
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
-		const cells = line.split("|").slice(1, -1).map((c) => c.trim());
-		if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
-		if (/^2\b/.test(cells[4])) hits.add(`step ${cells[0]} (tier 2)`);
-		for (const f of tier2Hits(planFiles(cells[2]).map((p) => p.path), globs)) hits.add(f);
+		// Both readings (#342): the plan can only make a job more cautious, so a row whose code span holds a `|` is read as markdown does and on every `|`, as before.
+		for (const cells of [planCells(line), line.split("|").slice(1, -1).map((c) => c.trim())]) {
+			if (cells.length < 5 || !/^\d+$/.test(cells[0])) continue;
+			if (/^2\b/.test(cells[4])) hits.add(`step ${cells[0]} (tier 2)`);
+			for (const f of tier2Hits(planFiles(cells[2]).map((p) => p.path), globs)) hits.add(f);
+		}
 	}
 	return [...hits];
 }
@@ -288,21 +326,19 @@ export const PLAN_LINES: [name: string, line: RegExp][] = [["Out of scope:", /^\
  * Why crew cannot read a local job's plan as the planner skill's template (#231), or none: at least one numbered row of PLAN_COLUMNS,
  * 6 cells in each, a Tier of 0, 1 or 2 (the skill's tiers: #231 says 1 or 2, but a docs-only step is Tier 0), Files, Test and Done
  * when filled in, and the `Out of scope:` and `Verify:` lines.
- * `plannedTier2` and `planChanges` read the Files and Tier cells by position: a plan of another shape gives them nothing to read.
+ * `plannedTier2` and `planChanges` read the Files and Tier cells by position (`planCells`): a plan of another shape gives them nothing to read.
  */
 export function planShapeErrors(plan: string): string[] {
 	const errors: string[] = [];
 	let rows = 0;
 	for (const line of plan.split(/\r?\n/)) {
 		if (!line.trim().startsWith("|")) continue;
-		const cells = line.split("|").slice(1, -1).map((c) => c.trim()); // as plannedTier2 reads a row
+		const cells = planCells(line); // as planChanges reads a row: a | in a code span or written \| stays in its cell (#342)
 		if (!/^\d+$/.test(cells[0] ?? "")) continue;
 		rows++;
 		const step = `step ${cells[0]}`;
 		if (cells.length !== 6) {
-			// Crew reads cells by position on every | (plannedTier2, planChanges): one in backticks or written \| still splits (review M4).
-			const hidden = /\\\||`[^`]*\|[^`]*`/.test(line) ? ": a | inside backticks or written as \\| still ends a cell; write the cell without |" : "";
-			errors.push(`${step} has ${cells.length} cells, not the 6 of ${PLAN_COLUMNS}${hidden}`);
+			errors.push(`${step} has ${cells.length} cells, not the 6 of ${PLAN_COLUMNS}`);
 			continue;
 		}
 		if (!/^[012]\b/.test(cells[4])) errors.push(`${step}: the Tier cell is not 0, 1 or 2`); // not its text: "Tier 2" in a note is a Tier 2 stop's cause (review M7)
