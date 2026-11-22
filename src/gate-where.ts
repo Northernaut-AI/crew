@@ -5,14 +5,15 @@ import { installedGateRoots } from "./gate-proof.ts";
 import { PI_PIN } from "./rules-age.ts";
 
 /**
- * The file a command name runs as (#339): the name itself when it holds a path, else the first `PATH` folder that has it (on Windows with
- * each `PATHEXT` ending when the name has none), as spawn finds it. Undefined when no such file exists.
+ * The file a command name runs as (#339): the name itself when it holds a path, else the first `PATH` folder that has it, as spawn finds
+ * it. On Windows the variable's name has any letter case (as in `defaultClaudeCommand`), and a name with no ending is also tried with
+ * `.exe`, as spawn tries it. Undefined when no such file exists.
  */
 export function onPath(command: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
 	if (/[\\/]/.test(command)) return existsSync(command) ? command : undefined;
 	const win = platform === "win32";
-	const ends = win && !/\.[^.\\/]+$/.test(command) ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
-	const path = (win ? (env.PATH ?? env.Path) : env.PATH) ?? "";
+	const ends = win && !/\.[^.\\/]+$/.test(command) ? ["", ".exe"] : [""];
+	const path = (win ? Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] : env.PATH) ?? "";
 	for (const dir of path.split(win ? ";" : ":").filter(Boolean)) {
 		for (const end of ends) {
 			const file = join(dir, `${command}${end}`);

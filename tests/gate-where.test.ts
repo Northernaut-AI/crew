@@ -1,18 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import { gateWhere, onPath } from "../src/gate-where.ts";
 import { PI_PIN } from "../src/rules-age.ts";
+import { tempDir as temp } from "./helpers/temp.ts";
 
-const dirs: string[] = [];
-const tempDir = () => {
-	const d = mkdtempSync(join(tmpdir(), "crew-where-"));
-	dirs.push(d);
-	return d;
-};
-after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+const tempDir = () => temp("crew-where-");
 
 describe("gateWhere: which Pi and gate a step checked (#339)", () => {
 	test("onPath finds a name in PATH's folders in order, takes a path as it is, and finds nothing else", () => {
@@ -27,12 +21,13 @@ describe("gateWhere: which Pi and gate a step checked (#339)", () => {
 		assert.equal(onPath("pi", {}, "linux"), undefined, "no PATH");
 	});
 
-	test("onPath on Windows: `;` between folders, PATHEXT endings for a bare name, Path when PATH is not set", () => {
+	test("onPath on Windows: `;` between folders, the variable in any letter case, `.exe` tried for a bare name as spawn does", () => {
 		const d = tempDir();
-		writeFileSync(join(d, "pi.CMD"), "");
-		assert.equal(onPath("pi", { Path: `x;${d}`, PATHEXT: ".EXE;.CMD" }, "win32"), join(d, "pi.CMD"));
-		assert.equal(onPath("pi.CMD", { PATH: d }, "win32"), join(d, "pi.CMD"), "a name with an ending is looked up as it is");
-		assert.equal(onPath("pi", { PATH: d, PATHEXT: ".EXE" }, "win32"), undefined);
+		writeFileSync(join(d, "pi.cmd"), "");
+		assert.equal(onPath("pi.cmd", { Path: `x;${d}` }, "win32"), join(d, "pi.cmd"), "Path, as Windows names it");
+		assert.equal(onPath("pi", { PATH: d }, "win32"), undefined, "spawn does not run pi.cmd for `pi`");
+		writeFileSync(join(d, "pi.exe"), "");
+		assert.equal(onPath("pi", { PATH: d }, "win32"), join(d, "pi.exe"));
 	});
 
 	test("names the Pi command and its file, the gate package Pi's settings name with its commit, and crew's pin", () => {
