@@ -147,6 +147,15 @@ describe("a host test run (#76, #81)", () => {
 		const plain = local(clone, { tested: { sha, exitCode: 0 } });
 		assert.match(reviewerPrompt(plain), /You need not run it again/);
 	});
+
+	test("the setup check reads the diff from workBase: the merged base over the first worker's start (#332)", async () => {
+		const bases: string[] = [];
+		const actions = { changedFiles: async (_repo: string, base: string) => (bases.push(base), []) };
+		const worker = [{ role: "worker", round: 1, status: "done", headBefore: "w0" }] as Job["steps"];
+		await testOnce(local("/r", { steps: worker }), "s1", async () => ({ exitCode: 0, output: "" }), () => {}, actions);
+		await testOnce(local("/r", { steps: worker, syncedSha: "merged" }), "s1", async () => ({ exitCode: 0, output: "" }), () => {}, actions);
+		assert.deepEqual(bases, ["w0", "merged"]);
+	});
 });
 
 // A shell-script gh: not on Windows.

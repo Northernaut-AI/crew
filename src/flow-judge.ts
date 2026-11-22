@@ -18,6 +18,7 @@ import { higherLevel } from "./review-model.ts";
 import { inSandboxNoNetwork } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { Actions, CommandAsk, Engine, Job, JudgeCall, Step, TestRunner } from "./types.ts";
+import { workBase } from "./work-base.ts";
 
 /**
  * Layer 2 of the layers before a person (#208, ADR 0023): the judge. A step parked on commands the gate could not check (no Jev, Jev
@@ -139,7 +140,7 @@ export async function judgeGrant(ctx: LayerCtx, job: Job, step: Step): Promise<b
 	const { model, why } = judgeModel(ctx.cfg, job);
 	const call: JudgeCall = { model, modelWhy: why, commands: pending.map((p) => p.command), reason: "", cost: 0 };
 	step.judge = call;
-	const from = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+	const from = workBase(job);
 	const diff = from && ctx.actions.diffSummary ? await ctx.actions.diffSummary(job.repo, from, MAX_DIFF_CHARS).catch(() => "(crew could not read the diff)") : "(no diff yet)";
 	let answer: ReturnType<typeof judgeAnswer>;
 	const n = (job.judgeCalls = (job.judgeCalls ?? 0) + 1); // model calls, whatever they answer

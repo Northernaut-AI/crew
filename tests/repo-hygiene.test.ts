@@ -67,6 +67,13 @@ describe("repo hygiene", () => {
 		assert.deepEqual(big, []);
 	});
 
+	test("one copy of each shared limit and list in src/ (#347, #416)", () => {
+		const ts = (readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => f.replaceAll("\\", "/"));
+		const where = (re: RegExp) => ts.filter((f) => re.test(read(`src/${f}`)));
+		assert.deepEqual(where(/\bMAX_TEST_FIXES\s*=/), ["flow-steps.ts"], "the dispatcher and crew bench import one MAX_TEST_FIXES");
+		assert.deepEqual(where(/off\W{1,4}minimal\W{1,4}low/), ["reasoning.ts"], "the reasoning levels are listed only in src/reasoning.ts (the panel's copy is checked in tests/reasoning.test.ts)");
+	});
+
 	test("no test makes its own temp folder: tempDir in tests/helpers/temp.ts removes it (#234)", () => {
 		const own = (readdirSync(new URL("../tests", import.meta.url), { recursive: true }) as string[])
 			.map((f) => f.replaceAll("\\", "/"))

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { splitModel } from "./reasoning.ts";
 import type { Job, Role } from "./types.ts";
 
 /**
@@ -186,7 +187,7 @@ export function repoConfig(repo: string): (Partial<Omit<CrewConfig, "models">> &
 }
 
 /** The same model, whatever its reasoning level: a fallback that only changes the level cannot help when the model cannot run. */
-export const sameModel = (a: string, b: string): boolean => a.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "") === b.replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "");
+export const sameModel = (a: string, b: string): boolean => splitModel(a).id === splitModel(b).id;
 
 /** One role's model setting as written (#117): a name, or exactly `{ model, fallback }`, two names crew can pass to Pi, not the same model. */
 export function checkModelSetting(role: string, setting: unknown, where: string): void {

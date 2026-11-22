@@ -8,6 +8,7 @@ import { backData, backLines, type SentBack } from "./pick-back.ts";
 import { pickRule } from "./pick-mode.ts";
 import { type Phase, phaseExample, phasePromptLines } from "./pick-phases.ts";
 import type { IssueRef, Job, Role } from "./types.ts";
+import { workBase } from "./work-base.ts";
 
 /**
  * The house rules say to file discovered issues with gh issue create. The permission gate blocks that in a crew
@@ -251,7 +252,7 @@ function mergeRoundNote(job: Job): string[] {
  * Where the change starts: a PR fix job's branch holds other people's commits, and `main` may be stale (#90). A local job's
  * merged base (#131): `git diff <base>...<branch>` then leaves out what came from main.
  */
-export const reviewBase = (job: Job): string => job.ci?.baseSha ?? job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore ?? "main";
+export const reviewBase = (job: Job): string => job.ci?.baseSha ?? workBase(job) ?? "main";
 
 export function reviewerPrompt(job: Job, plan = ""): string {
 	return [

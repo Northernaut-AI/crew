@@ -100,7 +100,7 @@ describe("handbook", () => {
 		assert.match(chapter("cli"), /\| `--port <n>` \| 4317 \|/);
 		assert.match(read("src/config.ts"), /TEST_TIMEOUT_MS = 30 \* 60_000;/);
 		assert.match(chapter("how-it-works"), /\| One CI test command \| 30 minutes \|/);
-		assert.match(read("src/flow.ts"), /MAX_TEST_FIXES = 2;/);
+		assert.match(read("src/flow-steps.ts"), /export const MAX_TEST_FIXES = 2;/);
 		assert.match(chapter("troubleshooting"), /still fails after 2 fix rounds/);
 		assert.match(read("src/config.ts"), /maxReviewRounds: 3,/);
 		assert.match(chapter("configuration"), /\| `maxReviewRounds` \| 3 \|/);

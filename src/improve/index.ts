@@ -8,6 +8,7 @@ import { testsLocally } from "../flow-steps.ts";
 import { dockerCli, nestedGitDirs, sandboxCfgOf, whyNoSandbox, type DockerCli } from "../sandbox.ts";
 import { newJobId, type Store } from "../store.ts";
 import type { Engine, Job } from "../types.ts";
+import { firstWorker, workBase } from "../work-base.ts";
 import { TEST_CHECK } from "./checks.ts";
 import { coachPrompt, combineEdits, compactPrompt, editKind, parseCoach, parseCompact } from "./coach.ts";
 import { commitMessage, isFinished, judgePrompt, knownBad, knownGood, listSkillFiles, pickLessons, replayable, totalCost } from "./jobs.ts";
@@ -85,7 +86,7 @@ export class Improver {
 		const cfg = job.pushTo ? { ...fromConfig, tools: DEFAULTS.tools } : fromConfig; // a fix job's PR worktree .crew.json (the PR author's) never grants tools (#260)
 		const plan = job.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 		if (baseOverride !== undefined && !/^[0-9a-f]{7,40}$/.test(baseOverride)) throw new Error(`invalid --base commit: ${baseOverride}`);
-		const baseSha = baseOverride ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+		const baseSha = baseOverride ?? firstWorker(job);
 		if (!plan || !baseSha) throw new Error(`job ${jobId} has no completed plan or worker step to learn from (older job? pass --base <commit>)`);
 		const run: ImproveRun = {
 			id: `i${newJobId().slice(1)}`, jobId, repo: job.repo, piRepo, baseSha, status: "running",
@@ -255,7 +256,7 @@ export class Improver {
 		try {
 			const sha = target === "bad" ? knownBad(job) : knownGood(job);
 			// The job's merged base, if crew merged its base branch in (#131): the three-dot diff then leaves out the base's own code.
-			const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+			const base = workBase(job);
 			if (!sha || !base) throw new Error("the job has no recorded round commits to review (jobs from crew 0.2+ do)");
 			const name = `${ctx.run.id}-a${armNo}-r${n}-${target}`;
 			await this.guard(ctx, job.repo);
@@ -311,7 +312,7 @@ export class Improver {
 					result.worse = !result.inconclusive && ((caught(rb[0]) && !caught(re[0])) || (rb[1].verdict === "APPROVE" && re[1].verdict !== "APPROVE"));
 				} else {
 					const plan = other.steps.find((s) => s.role === "planner" && s.status === "done")!.output!;
-					const base = other.steps.find((s) => s.role === "worker" && s.headBefore)!.headBefore!;
+					const base = firstWorker(other)!;
 					const name = `${ctx.run.id}-replay-${other.id}-e${i}`;
 					const bs: Sample[] = [];
 					const es: Sample[] = [];

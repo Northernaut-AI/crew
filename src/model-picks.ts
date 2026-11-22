@@ -2,7 +2,8 @@ import { type CrewConfig, PICK_ROLES, sameModel } from "./config.ts";
 import { jobRepo } from "./decisions.ts";
 import { runsOnClaudeCode } from "./gate-proof.ts";
 import { cleanModelText, withoutFindings } from "./issues.ts";
-import { checkMove, levelOf } from "./pick-back.ts";
+import { checkMove } from "./pick-back.ts";
+import { levelOf } from "./reasoning.ts";
 import { pickModeWhy } from "./pick-mode.ts";
 import { type Phase, parsePhases } from "./pick-phases.ts";
 import { reviewVerdict } from "./prompts.ts";
@@ -257,9 +258,8 @@ export function costLines(ranks: ReturnType<typeof costRanks>): Choices {
 
 /**
  * What the picker's prompt gets for each entry (#410): `past` (`readPastResults`) and `entries`, each list's lines with the cost rank
- * (`costLines`), and `ranks` (`costRanks`, the ladder's cost order, #414; none when the job files were unusable). The job files are read once. Job files it cannot read, or that parse but have a wrong shape (no `steps`: `costRanks`
- * reads every folder's jobs, `pastResults` only this folder's), give "cost unknown" on every entry, and the unreadable ones also the
- * "past results unknown" line: a pick never stops for them. The job's own steps never count (a bench replay must not see its own result).
+ * (`costLines`), and `ranks` (`costRanks`, the ladder's cost order, #414; none when the job files were unusable). The job files are read once. Job files it cannot read,
+ * or of a wrong shape (`readJob` refuses them, #420), give "cost unknown" on every entry and the "past results unknown" line: a pick never stops for them. The job's own steps never count (a bench replay must not see its own result).
  */
 export function readPickFacts(read: () => Job[], job: Pick<Job, "id" | "repo" | "baseRepo" | "createdAt">, lists: Choices): { past: string[]; entries: Choices; ranks?: ReturnType<typeof costRanks> } {
 	const cache: { jobs?: Job[] } = {};
@@ -270,7 +270,7 @@ export function readPickFacts(read: () => Job[], job: Pick<Job, "id" | "repo" | 
 			return { past, entries: costLines(ranks), ranks };
 		}
 	} catch {
-		// a job file of the wrong shape: the lines below say "cost unknown", as for a job file crew cannot read
+		// a job that passed `readJob` but breaks costRanks: the lines below say "cost unknown", as for a job file crew cannot read
 	}
 	const entries: Choices = {};
 	for (const [role, list] of Object.entries(lists) as [Role, string[]][]) entries[role] = list.map((m) => `- ${m} (cost unknown)`);

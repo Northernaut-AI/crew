@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { CostRank } from "../src/model-picks.ts";
-import { backData, backLines, backRule, checkMove, envLines, ladder, ladderLines, levelOf } from "../src/pick-back.ts";
+import { backData, backLines, backRule, checkMove, envLines, ladder, ladderLines } from "../src/pick-back.ts";
+import { levelOf } from "../src/reasoning.ts";
 import type { Step } from "../src/types.ts";
 
 /** #414: a round that came back picks the smallest move that fixes the cause. */

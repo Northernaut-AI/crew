@@ -10,7 +10,7 @@ import { skillsRulesNote } from "./skills-age.ts";
 import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, liftTier2, measureTestsBefore, noteRewrite, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
-import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPlanStep, skipsPush, skipsReviewStep, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
+import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, MAX_TEST_FIXES, prTitle, pushOnce, releaseIssue, reviewCount, skipsPlanStep, skipsPush, skipsReviewStep, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
 import { pickFirst, roleStep, type RoleStepDeps } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
@@ -27,7 +27,6 @@ import type { Store } from "./store.ts";
 import type { Actions, CiState, Engine, Job, PickMode, Role, Step, TestRunner } from "./types.ts";
 import { goesOnBy, goOnWhileOff, type StopId } from "./flow-go-on.ts";
 
-const MAX_TEST_FIXES = 2; // how many worker rounds in a row may go to a failing test before a person decides
 /**
  * The dispatcher. Every change to a job is saved before and after each step,
  * so `resume` can always pick up from the logbook.
