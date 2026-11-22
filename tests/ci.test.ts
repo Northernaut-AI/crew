@@ -182,6 +182,16 @@ describe("crew run --ci: arguments, outcome, result", () => {
 		for (const f of ["--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval"]) assert.throws(() => parseCiArgs(["--ci", "x", f], "/cwd"), /for local jobs/);
 	});
 
+	test("parseCiArgs: an option crew does not know is refused, so its value never joins the task (#393)", () => {
+		assert.throws(() => parseCiArgs(["--ci", "--base", "dev", "Fix X"], "/cwd"), /unknown option --base for crew run --ci/);
+		assert.throws(() => parseCiArgs(["--ci", "Fix X", "--bogus"], "/cwd"), /unknown option --bogus/);
+		const a = parseCiArgs(["--ci", "Fix", "--confirm-pr", "--run-hooks", "--file-issues", "X"], "/cwd");
+		assert.equal(a.task, "Fix X");
+		assert.deepEqual([a.confirmPr, a.runHooks, a.fileIssues], [true, true, true]);
+		assert.throws(() => parseCiArgs(["--ci", "x", "--engine", "pi"], "/cwd"), /--engine is for local jobs/, "the local-job reason still comes first");
+		assert.throws(() => parseCiArgs(["--ci"], "/cwd"), /--cost-cap <usd or unlimited>/, "the usage names unlimited (#402)");
+	});
+
 	test("parseCiArgs: --issue or a task, --repo and --result resolved; bad input refused", () => {
 		const a = parseCiArgs(["--ci", "--issue", "o/r#12", "--repo", "/w/r", "--result", "out.json"], "/cwd");
 		assert.equal(a.issue, "o/r#12");

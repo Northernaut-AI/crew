@@ -9,8 +9,9 @@ type FilingActions = Pick<Actions, "findIssue" | "createIssue" | "searchIssues" 
 
 /**
  * Bugs and ideas a step found outside its task. House rule 20 says to file them, but the permission gate stops
- * a crew step from sending anything out, so a step writes a `crew-issues` block and crew files it after a human
- * approved the push (or asked with `crew issues <job> --file`). Everything here is model text: checked, then cleaned.
+ * a crew step from sending anything out, so a step writes a `crew-issues` block and crew files it at the first stop
+ * after a worker step (`awaiting_push_approval` too), after the push for board and CI jobs, or on `crew issues <job> --file` (#331).
+ * Everything here is model text: checked, then cleaned.
  */
 
 /** An issue or PR as crew's duplicate checks read it. `body` is other people's text. */
@@ -132,7 +133,8 @@ export const needsFiling = (job: Job): boolean => pendingFindings(job).length > 
 export async function findingDependency(actions: Partial<Pick<Actions, "changedFiles">>, job: Job, f: Finding): Promise<number | undefined> {
 	if (job.issue === undefined || !job.issueRepo || !actions.changedFiles || !job.steps.some((s) => s.role === "worker")) return undefined;
 	const base = workBase(job);
-	const head = job.pushedSha ?? job.reviewedSha ?? job.steps.findLast((s) => s.headAfter)?.headAfter;
+	// The newest step first (#333): a fix step after the push adds commits, and the pushed commit itself came from a step.
+	const head = job.steps.findLast((s) => s.headAfter)?.headAfter ?? job.pushedSha ?? job.reviewedSha;
 	if (!base || !head) return undefined;
 	const named = places(f.where).map((p) => p.file.replace(/^(?:\.\/)+/, ""));
 	const changed = await actions.changedFiles(job.baseRepo ?? job.repo, base, head).catch(() => undefined);
