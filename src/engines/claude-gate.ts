@@ -219,18 +219,20 @@ export function startsAgent(raw: string, rules: AgentRules, root?: string): stri
 type AgentRules = Pick<GateRules, "isReadOnly" | "shellWords" | "RealPaths" | "FS_BUDGET">;
 
 /**
- * `startsAgent` with the gate log's rule (#337): `nested-agent` when the command names an agent, `unchecked-expansion` when crew did not
- * read it for one (`uncheckable` syntax), so the log does not blame an agent launch for a command it only could not read.
+ * `startsAgent` with the gate log's rule (#337): `nested-agent` when the command names an agent, `unchecked-expansion` when it names none
+ * crew could see but has syntax crew cannot check (`uncheckable`), so the log does not blame an agent launch for a command it only could not read.
  */
 function agentCheck(raw: string, rules: AgentRules, root?: string): { why: string; rule: "nested-agent" | "unchecked-expansion" } | undefined {
 	const command = raw.replace(/\\\r?\n/g, "");
 	if (root === undefined ? rules.isReadOnly(command) : readOnlyCommand(rules, command, root, true)) return undefined;
 	if (/@anthropic-ai[\\/]+claude-code/i.test(command.replace(/['"]/g, ""))) return { why: NAMES_AGENT, rule: "nested-agent" };
 	const words = rules.shellWords(command);
-	const syntax = uncheckable(command, words);
-	if (syntax) return { why: `uses ${syntax}, which crew cannot check for a nested agent`, rule: "unchecked-expansion" };
 	const tokens = words.flatMap((w) => w.split(/[\s;&|<>()`'"$={}]+/)).flatMap((t) => [t, ...t.split(/[!:+,@=]+/)]);
-	return tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/"))) ? { why: NAMES_AGENT, rule: "nested-agent" } : undefined;
+	const names = tokens.some((t) => isAgent(t.replace(/\\/g, "")) || isAgent(t.replace(/\\/g, "/")));
+	const syntax = uncheckable(command, words);
+	// The words stay as before (syntax first); the rule says what crew saw: `claude -p $x` names an agent, `echo ${X-unset}` only was not read.
+	if (syntax) return { why: `uses ${syntax}, which crew cannot check for a nested agent`, rule: names ? "nested-agent" : "unchecked-expansion" };
+	return names ? { why: NAMES_AGENT, rule: "nested-agent" } : undefined;
 }
 
 /**
@@ -270,7 +272,7 @@ export function claudeVerdict(call: { tool: string; input: unknown; cwd: unknown
 	if (tool === "Bash") {
 		if (typeof input.command !== "string") return refuse("Bash call with no command");
 		const agent = agentCheck(input.command, rules, ctx.root);
-		if (agent?.rule === "unchecked-expansion") return refuse(`crew ${ctx.role} may not run a command that ${agent.why}: crew did not read it, so it refuses it (no agent was found in it): ${input.command}`, agent.rule);
+		if (agent?.rule === "unchecked-expansion") return refuse(`crew ${ctx.role} may not run a command that ${agent.why}: crew could not check it for an agent, so it refuses it: ${input.command}`, agent.rule);
 		if (agent) return refuse(`crew ${ctx.role} may not run a command that ${agent.why}: an agent would run with no crew gate: ${input.command}`, agent.rule);
 		return gateVerdict({ ...base, tool: "bash", command: input.command }, rules);
 	}
