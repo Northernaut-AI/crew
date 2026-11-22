@@ -311,6 +311,15 @@ describe("costRanks: each entry's relative cost (#410)", () => {
 		assert.ok(Math.abs((r?.get(W[0])?.median ?? 0) - 0.3) < 1e-9);
 	});
 
+	test("#419: a step with cost 0 is an unmeasured spend, not a cheap one: it stays out of the median", () => {
+		const jobs = [job([step("worker", W[0], 0), step("worker", W[0], 0), step("worker", W[0], 0.8)]), job([step("worker", W[1], 0.5)]), job([step("worker", W[2], 0)])];
+		const r = costRanks(jobs, { worker: W }).worker;
+		assert.deepEqual(r?.get(W[1]), { rank: 1, of: 2, median: 0.5 }, "the measured entry ranks first");
+		assert.deepEqual(r?.get(W[0]), { rank: 2, of: 2, median: 0.8 }, "two zeros and 0.8: the median is 0.8, not 0");
+		assert.equal(r?.get(W[2]), undefined, "only unmeasured steps: cost unknown");
+		assert.equal(costLines({ worker: r }).worker?.at(-1), `- ${W[2]} (cost unknown)`);
+	});
+
 	test("an entry with no steps ranks just above the same model at a lower level", () => {
 		const list = ["a/m:low", "a/m:high", "a/n:high"];
 		const r = costRanks([job([step("worker", "a/m:low", 0.3), step("worker", "a/n:high", 2)])], { worker: list }).worker;

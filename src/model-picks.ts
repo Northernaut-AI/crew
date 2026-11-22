@@ -194,15 +194,16 @@ type Placed = { entry: string; at: number; tier: -1 | 0 | 1; level: number; medi
 
 /**
  * For each role's list, each entry's `CostRank`: ranked entries first from the cheapest, then the entries with none (`undefined`) in
- * list order. The median counts the done steps of that role on exactly that entry, in every folder and every job status. An entry with
- * no step is placed against the same model (`sameModel`) at another level that has steps: just above the dearest lower level, else
+ * list order. The median counts the done steps of that role on exactly that entry, in every folder and every job status, that have a
+ * cost: a cost of 0 is a spend the engine did not measure (#419: Claude Code with no `total_cost_usd`, a Pi model with no price), not a free
+ * step. An entry with no such step is placed against the same model (`sameModel`) at another level that has steps: just above the dearest lower level, else
  * just below the cheapest higher level. With none, or with no level on the entry, it has no rank. Equal medians share a rank.
  */
 export function costRanks(jobs: Job[], lists: Choices): Partial<Record<Role, Map<string, CostRank | undefined>>> {
 	const out: Partial<Record<Role, Map<string, CostRank | undefined>>> = {};
 	for (const [role, list] of Object.entries(lists) as [Role, string[]][]) {
 		const costs = new Map<string, number[]>();
-		for (const j of jobs) for (const s of j.steps) if (s.role === role && s.status === "done" && list.includes(s.model)) costs.set(s.model, [...(costs.get(s.model) ?? []), s.cost]);
+		for (const j of jobs) for (const s of j.steps) if (s.role === role && s.status === "done" && s.cost > 0 && list.includes(s.model)) costs.set(s.model, [...(costs.get(s.model) ?? []), s.cost]);
 		const known = [...costs].map(([entry, xs]) => ({ entry, median: median(xs), level: levelOf(entry) }));
 		const placed: Placed[] = known.map((k) => ({ entry: k.entry, at: k.median, tier: 0, level: k.level ?? 0, median: k.median }));
 		const unranked: string[] = [];
