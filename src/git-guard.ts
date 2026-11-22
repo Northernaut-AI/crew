@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { isGitDirName } from "./sandbox.ts";
 
 export type Git = (cwd: string, args: string[]) => Promise<string>;
@@ -93,15 +93,46 @@ export async function pinConfig(git: Git, repo: string): Promise<void> {
 }
 
 /**
+ * How a person removes the nested repo `dir` in the job tree `repo` (#336). The `.git` file is the step's text, so its path is trusted
+ * only when it is a worktree record of `repo`'s own common dir (`common`): then `git worktree remove` run in `repo`, the checkout crew
+ * pinned, drops the record too. Any other repo (a clone, `git init`, a worktree of another repo): delete the folder. A path with a
+ * quote, `$` or a backtick gets no command to copy. Reading the `.git` file runs no command.
+ */
+export function removeHint(dir: string, repo: string, common: string): string {
+	if (/["$`]/.test(dir) || /["$`]/.test(repo)) return "Delete that folder, or commit it yourself";
+	let gitdir: string | undefined;
+	try {
+		gitdir = /^gitdir: *(.+?)\s*$/m.exec(readFileSync(join(dir, ".git"), "utf8"))?.[1];
+	} catch {
+		// a .git folder (or none crew can read): not a linked worktree
+	}
+	const record = gitdir ? resolve(dir, gitdir) : undefined;
+	if (record && basename(dirname(record)) === "worktrees" && pinKey(dirname(dirname(record))) === pinKey(common)) {
+		return `It is a linked worktree of this repo: remove it with \`git -C "${repo}" worktree remove --force "${dir}"\` (--force also drops its uncommitted changes), or commit it yourself`;
+	}
+	const del = process.platform === "win32" ? `Remove-Item -Recurse -Force "${dir}"` : `rm -rf "${dir}"`;
+	return `Delete the folder (\`${del}\`), or commit it yourself`;
+}
+
+/**
  * Before crew's own status, add, commit or checkout in `repo`. Throws when `repo` has no pin (crew pins every job's checkout when
  * it starts), when its config or a nested repo's is not the pinned one, and when a repo inside it has no pin (a step made it).
  */
 export async function assertConfig(git: Git, repo: string): Promise<void> {
+	let unpinned: string | undefined;
 	await walk(git, repo, (dir, config) => {
 		const pinned = readPin(dir);
 		if (!pinned && dir === repo) throw new Error(`crew has no record of the git config of ${dir} from when the job started (a job from an older crew, or the record is gone); its config could run commands, so crew runs no git status, add or commit there. Check .git/config, then start a new job`);
-		if (!pinned) throw new Error(`${dir} is a git repository that was not there when the job started; its config could run commands, so crew runs no git status, add or commit in this checkout. Remove it (or commit it yourself), then resume`);
+		if (!pinned) {
+			unpinned = dir;
+			throw new Error(`${dir} is a git repository that was not there when the job started`);
+		}
 		const changed = [...new Set([...pinned.filter((e) => !config.includes(e)), ...config.filter((e) => !pinned.includes(e))].map((e) => e.split("\n")[0]))];
 		if (changed.length) throw new Error(`the git config of ${dir} changed since the job started (${changed.slice(0, 5).join(", ")}); some keys run commands, so crew runs no git status, add or commit there. Restore the config, then resume. A worktree job shares the main checkout's config: a change there, by you or by another job, counts too`);
+	}).catch(async (e: unknown) => {
+		if (unpinned === undefined) throw e;
+		// `rev-parse` in the pinned checkout reads no filter and enters no nested repo.
+		const common = resolve(repo, await git(repo, ["rev-parse", "--git-common-dir"]).catch(() => ".git")); // a failed read: no worktree command, the delete hint
+		throw new Error(`${unpinned} is a git repository that was not there when the job started; its config could run commands, so crew runs no git status, add or commit in this checkout. ${removeHint(unpinned, repo, common)}, then resume the job`);
 	});
 }

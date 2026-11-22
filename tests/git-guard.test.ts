@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { GitActions, gitIn, run } from "../src/actions.ts";
-import { assertConfig, ownConfig, pinConfig } from "../src/git-guard.ts";
+import { assertConfig, ownConfig, pinConfig, removeHint } from "../src/git-guard.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -142,5 +142,54 @@ describe("the job tree's git config (#80)", { skip: process.platform === "win32"
 		assert.equal(await a.commitAll(dir, "by hand", false, true), true);
 		assert.deepEqual(git(dir, "show", "--name-only", "--format=", "HEAD").split("\n").sort(), ["a.txt", "staged.md"]);
 		assert.equal(git(dir, "status", "--porcelain"), "?? notes.md");
+	});
+});
+
+describe("the note for a repo a step left in the job tree (#336)", () => {
+	test("a linked worktree: the note names git worktree remove, run in the repo that owns it", async () => {
+		const root = tempDir("crew-guard-");
+		const dir = join(root, "r");
+		git(root, "init", "-q", "-b", "main", dir);
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		git(dir, "add", ".");
+		git(dir, "commit", "-qm", "init");
+		await pinConfig(gitIn, dir);
+		const nested = join(dir, "wt");
+		git(dir, "worktree", "add", "-q", "-b", "side", nested);
+		const err = await new GitActions().uncommitted(dir).then(() => undefined, (e: Error) => e.message);
+		assert.match(err ?? "", /wt is a git repository that was not there when the job started/);
+		const named = /`git -C "(.+?)" worktree remove --force "(.+?)"`/.exec(err ?? "");
+		assert.ok(named, err);
+		assert.equal(named[1], dir, "the checkout crew pinned, never a path from the step's .git file");
+		assert.equal(named[2], nested);
+		assert.match(err ?? "", /then resume the job$/);
+		git(dir, "worktree", "remove", "--force", nested); // the command the note names works
+		assert.deepEqual(await new GitActions().uncommitted(dir), []);
+	});
+
+	test("any other repo (a clone, git init, a worktree of another repo): the note says to delete the folder", async () => {
+		const root = tempDir("crew-guard-");
+		const dir = join(root, "r");
+		git(root, "init", "-q", "-b", "main", dir);
+		writeFileSync(join(dir, "a.txt"), "a\n");
+		git(dir, "add", ".");
+		git(dir, "commit", "-qm", "init");
+		await pinConfig(gitIn, dir);
+		const made = join(dir, "made");
+		git(dir, "init", "-q", made);
+		const del = (p: string) => (process.platform === "win32" ? `Remove-Item -Recurse -Force "${p}"` : `rm -rf "${p}"`);
+		const common = join(dir, ".git");
+		assert.equal(removeHint(made, dir, common), `Delete the folder (\`${del(made)}\`), or commit it yourself`);
+		const err = await new GitActions().uncommitted(dir).then(() => undefined, (e: Error) => e.message);
+		assert.ok(err?.includes(`Delete the folder (\`${del(made)}\`), or commit it yourself, then resume the job`), err);
+		// A .git file the step wrote that points at another repo's worktree record: crew names no command in that repo.
+		const other = join(root, "other");
+		git(root, "init", "-q", other);
+		const forged = join(dir, "forged");
+		mkdirSync(forged);
+		mkdirSync(join(other, ".git", "worktrees", "x"), { recursive: true });
+		writeFileSync(join(forged, ".git"), `gitdir: ${join(other, ".git", "worktrees", "x")}\n`);
+		assert.equal(removeHint(forged, dir, common), `Delete the folder (\`${del(forged)}\`), or commit it yourself`);
+		assert.equal(removeHint(join(dir, 'a"$b'), dir, common), "Delete that folder, or commit it yourself", "no command with a quote or $ in the path");
 	});
 });

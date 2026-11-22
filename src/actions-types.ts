@@ -31,6 +31,8 @@ export interface Actions {
 	 * nothing to commit. The permission gate can block git add/commit for agents, so crew commits their work.
 	 */
 	commitAll?(repo: string, message: string, runHooks?: boolean, trackedOnly?: boolean): Promise<boolean>;
+	/** Each untracked, not ignored folder that holds no tracked file, with its files (repo-relative, forward slashes): for `strayCopyNote` (#388). */
+	untrackedFolders?(repo: string): Promise<{ dir: string; files: string[] }[]>;
 	/** Paths changed between two commits (repo-relative, forward slashes). */
 	changedFiles(repo: string, from: string, to: string): Promise<string[]>;
 	/** Each file changed between two commits, with its status and the lines it lost: for a list run's stops (#96). */

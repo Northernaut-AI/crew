@@ -18,6 +18,7 @@ import { checkJudged, dropCheckpoints, JUDGE_MAX_JEV, JUDGE_TIMEOUT_MS, judgeAns
 import { Crew } from "../src/flow.ts";
 import { branchTips, checkoutBranch, dropRefs, restoreCheckpoint, saveCheckpoint } from "../src/git-checkpoint.ts";
 import { commandStop, notPlain, partStop } from "../src/list-stops.ts";
+import { withoutHarmlessRedirects } from "../src/plain-shape.ts";
 import { higherLevel, stepModel } from "../src/review-model.ts";
 import { Store } from "../src/store.ts";
 import { fakePiRepo, fixtureEnv } from "./fake-job.ts";
@@ -327,6 +328,16 @@ describe("layer 2: the judge (#208)", () => {
 		for (const c of ["yarn test", "yarn build", "pnpm test", "cargo test", "cargo clippy", "go vet ./...", "git status", "git diff", "git log", "git branch", "git branch --list", "git add .", "git commit -m x", "git checkout -b feature", "git switch main", "pytest", "npm run lint && npm test", "npm test -- tests/a.test.ts"]) assert.equal(commandStop(c, []), undefined, c);
 		assert.equal(notPlain("npm run build"), undefined);
 		assert.match(notPlain("npm\u00e9") ?? "", /printable ASCII/);
+	});
+
+	test("#341: the judge reads 2>&1, 2>/dev/null and >/dev/null as the gate does: harmless, each a word of its own", () => {
+		for (const c of ["npm test 2>&1 | tail -15", "npm test 2>&1", "git status >/dev/null", "npm test 2>/dev/null", "npm test 2> /dev/null && git diff", "tsc --noEmit 2>&1 | head -5", 'grep -n "x" src/a.ts 2>/dev/null']) assert.equal(commandStop(c, []), undefined, c);
+		// npm ci stays on the stop list for its own reason (a dependency change), not for the redirect.
+		assert.match(commandStop("npm ci 2>&1 | tail -15", []) ?? "", /dependencies or a lockfile/);
+		// Any other redirect, one glued to a word, and the same text inside double quotes are still not plain.
+		for (const c of ["npm test > out", "npm test 2>&1>x", "npm test 2>&1x", "npm test2>&1", "npm test >/dev/nullx", "npm test >&2", "npm test 1>/dev/null", "npm test 2>>/dev/null", "npm test &>/dev/null", 'echo "a 2>&1" > out']) assert.ok(commandStop(c, []), c);
+		assert.equal(withoutHarmlessRedirects('echo "k 2>&1 x" 2>&1'), 'echo "k 2>&1 x"     ');
+		assert.equal(withoutHarmlessRedirects('echo "a \\" 2>&1 b"'), 'echo "a \\" 2>&1 b"');
 	});
 
 	test("#221: a double-quoted argument of literal text is plain; `$`, a backtick or another escape in it parks", () => {

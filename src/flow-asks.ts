@@ -9,6 +9,7 @@ import { personAnswered } from "./flow-auto.ts";
 import { refuseUnlisted } from "./list-mode.ts";
 import { allowCrewDenied } from "./skip-mode.ts";
 import { afterHuman, commitHandEdits } from "./flow-steps.ts";
+import { strayCopyNote } from "./stray-copy.ts";
 import { freedPaths } from "./tier2-lift.ts";
 import { personEvent } from "./job-events.ts";
 import { withJobLock } from "./job-lock.ts";
@@ -158,6 +159,12 @@ async function tier2Unchanged(actions: Actions, job: Job, home?: string): Promis
  */
 export async function fromHuman(actions: Actions, job: Job, save: () => void, result?: string, home?: string, once = false): Promise<"working" | "reviewing" | undefined> {
 	if (await unfinishedMerge(actions, job, save)) return undefined; // never commit a merge's conflict markers
+	const stray = await strayCopyNote(actions, job); // #388: an approve, a person's or headless go-on's, must not commit it either
+	if (stray) {
+		Object.assign(job, { note: stray, stopCause: "branch" }); // the note's own row in the list of stops
+		save();
+		return undefined;
+	}
 	await commitHandEdits(actions, job); // first: a person may have concluded the merge, which the next line looks for
 	const stuck = await tier2Unchanged(actions, job, home); // a hand edit is a commit by now
 	if (stuck) {

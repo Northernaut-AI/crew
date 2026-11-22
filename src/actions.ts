@@ -275,6 +275,13 @@ export class GitActions implements Actions {
 		return (await run("git", ["log", "--no-decorate", "--no-color", "--format=%h %s", "-n", "10", `${from}..${to}`, "--", ...paths], repo)).split("\n").filter(Boolean);
 	}
 
+	/** `--directory`: git lists a folder with no tracked file once, as `dir/`. Reads the index and the folders only: no filter runs. */
+	async untrackedFolders(repo: string): Promise<{ dir: string; files: string[] }[]> {
+		await assertConfig(gitIn, repo);
+		const dirs = (await run("git", ["ls-files", "-o", "--directory", "--exclude-standard", "-z"], repo)).split("\0").filter((l) => l.endsWith("/")).map((l) => l.slice(0, -1));
+		return Promise.all(dirs.map(async (dir) => ({ dir, files: (await run("git", ["ls-files", "-o", "--exclude-standard", "-z", "--", dir], repo)).split("\0").filter(Boolean) })));
+	}
+
 	async changedFiles(repo: string, from: string, to: string): Promise<string[]> {
 		// No rename detection: a renamed file counts as its old and its new path.
 		return (await run("git", ["diff", "--name-only", "--no-renames", "-z", from, to], repo)).split("\0").filter(Boolean);

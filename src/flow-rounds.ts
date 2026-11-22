@@ -6,6 +6,7 @@ import { checkJudged, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { parkOn, workerStop } from "./flow-asks.ts";
 import { skipModeGoOn, skipModeNote } from "./skip-mode.ts";
 import { skippedReview } from "./flow-skip-review.ts";
+import { strayCopyNote } from "./stray-copy.ts";
 import { withoutFindings } from "./issues.ts";
 import { parseVerdict, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { nestedGitDirs, testRunnerFor, type DockerCli } from "./sandbox.ts";
@@ -41,6 +42,8 @@ export async function workingRound(d: RoundDeps, job: Job, cfg: CrewConfig, engi
 	if (head.branch !== job.branch) return d.stop(job, "needs_human", `worker left branch ${job.branch} (now on ${head.branch || "a detached HEAD"})`, "branch");
 	const nested = job.sandboxCfg ? nestedGitDirs(job.repo) : [];
 	if (nested.length) return d.stop(job, "needs_human", `a step created a git repository inside the checkout: ${nested.slice(0, 5).join(", ")}; not committed (its config could run commands on the host): remove it, then approve`, "nestedRepo");
+	const stray = await strayCopyNote(d.actions, job); // before crew's job commit adds it to the PR (#388)
+	if (stray) return d.stop(job, "needs_human", stray, "branch");
 	const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 	if (await commitStep(d.actions, job, message)) head = await d.actions.head(job.repo);
 	const undone = (await checkJudged(d.ctx(engine), job, step)) ?? tier2BlockNote(step, job, home); // a judge's grant broke the tests: tree restored (#208)
