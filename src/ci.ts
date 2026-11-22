@@ -7,7 +7,7 @@ import { CiGitActions, ISSUE_REF, publishHandoff } from "./ci-handoff.ts";
 import { redact } from "./ci-pr-body.ts";
 import { checkCostCapValue, type CostCap, parseModelArgs, type RoleModels, UNLIMITED } from "./config.ts";
 import type { Crew } from "./flow.ts";
-import type { Handoff, Job, TestRunner } from "./types.ts";
+import type { Job } from "./types.ts";
 
 // Moved out to keep this file short; re-exported so every import from "./ci.ts" keeps working.
 export * from "./ci-handoff.ts";

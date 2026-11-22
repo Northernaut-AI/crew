@@ -8,7 +8,7 @@ import { pickModeArg } from "./pick-mode.ts";
 import { pickSkipsArg } from "./pick-phases.ts";
 import { SETTINGS_ENGINES, type SettingsEngine } from "./settings.ts";
 import { positional } from "./cli-args.ts";
-import type { Job, PickMode } from "./types.ts";
+import type { PickMode } from "./types.ts";
 
 const RUN_VALUE_OPTIONS = ["--repo", "--cost-cap", "--model", "--base", "--engine", "--approvals", "--pick-mode"];
 const RUN_FLAGS = ["--no-issues", "--file-issues", "--auto-approve", "--no-auto-approve", "--skip-plan-approval", "--no-skip-plan-approval", "--skip-push-approval", "--no-skip-push-approval", "--skip-merge-approval", "--no-skip-merge-approval", "--run-tests", "--no-run-tests", "--triage", "--no-triage", "--file-enhancements", "--no-file-enhancements", "--skip-plan", "--no-skip-plan", "--skip-review", "--no-skip-review", "--pick-skips", "--no-pick-skips"];

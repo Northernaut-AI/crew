@@ -234,14 +234,14 @@ export class Crew {
 						job.status = "working"; this.store.save(job); break;
 					}
 					case "working": {
-							const out = await workingRound(this.rd(job, cfg), job, cfg, engine);
-							if (out) return out;
-							break;
+						const out = await workingRound(this.rd(job, cfg), job, cfg, engine);
+						if (out) return out;
+						break;
 					}
 					case "reviewing": {
-							const out = await reviewingRound(this.rd(job, cfg), job, cfg, engine);
-							if (out) return out;
-							break;
+						const out = await reviewingRound(this.rd(job, cfg), job, cfg, engine);
+						if (out) return out;
+						break;
 					}
 					case "pushing": {
 						const head = await this.actions.head(job.repo);
@@ -268,7 +268,7 @@ export class Crew {
 	private async deps(job: Job): Promise<RoleStepDeps> { return { engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }; }
 
 	private hooks(): ResumeDeps { return { store: this.store, actions: this.actions, triaged: (job) => this.triaged(job), advance: (job) => this.advance(job) }; }
-	private rd(job: Job, cfg: CrewConfig): RoundDeps { return { actions: this.actions, store: this.store, runTests: this.runTests, docker: this.docker, step: (job, role, cfg, prompt) => this.step(job, role, cfg, prompt), stop: (job, status, note, cause) => this.stop(job, status, note, cause), propose: (job, ci, proposal, note) => this.propose(job, ci, proposal, note), ctx: (engine): LayerCtx => ({ actions: this.actions, engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }) }; } // the judge (#208); }
+	private rd(job: Job, cfg: CrewConfig): RoundDeps { return { actions: this.actions, store: this.store, runTests: this.runTests, docker: this.docker, step: (job, role, cfg, prompt) => this.step(job, role, cfg, prompt), stop: (job, status, note, cause) => this.stop(job, status, note, cause), propose: (job, ci, proposal, note) => this.propose(job, ci, proposal, note), ctx: (engine): LayerCtx => ({ actions: this.actions, engine, store: this.store, cfg, runTests: testRunnerFor(job, this.runTests, this.docker) }) }; } // the judge (#208)
 
 	private engineOf(job: Job): Promise<Engine> {
 		return typeof this.engine === "function" ? this.engine(job) : Promise.resolve(this.engine);
