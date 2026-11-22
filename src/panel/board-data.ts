@@ -1,5 +1,6 @@
 import { HOLD_LABEL } from "../auto-merge.ts";
 import { type CiState, ciState, conflicted, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo } from "../pr.ts";
+import { anyMerged, heldBranch, mergedPrArgs } from "../branch-hold.ts";
 import type { Exec } from "./health.ts";
 
 /** What crew's panel reads of a repo's open issues and PRs, moved from src/panel/data.ts for its file limit. */
@@ -14,6 +15,8 @@ export interface BoardCardIssue {
 	author?: string;
 	/** Issues that block this one and are still open. */
 	blockers: number[];
+	/** (#330) The branch whose PR must merge first (crew's marker in the body, src/branch-hold.ts), while no PR from it is merged. */
+	heldFor?: string;
 	/** When GitHub last changed it: a list run started from this page refuses an issue changed since (#96). */
 	updatedAt: string;
 }
@@ -85,13 +88,23 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		gh(["pr", "list", "-R", r.slug, "--state", "open", "--limit", "100", "--json", `${PR_FIELDS},latestReviews,labels,assignees`]) as Promise<(PrView & { latestReviews?: { state: string }[]; labels?: { name: string }[]; assignees?: { login: string }[] })[]>,
 		gh(["repo", "view", r.slug, "--json", REPO_FIELDS]) as Promise<RepoInfo>,
 	]);
+	// #330: one gh call for each branch a held issue names, not for each issue; a branch with a merged PR holds nothing.
+	const branches = [...new Set(issues.data.repository.issues.nodes.flatMap((i) => heldBranch(i.body ?? "") ?? []))];
+	const merged = new Set((await Promise.all(branches.map(async (b) => {
+		const out = await exec("gh", mergedPrArgs(b, r.slug), { cwd, timeout: 30_000 });
+		return out.code === 0 && anyMerged(out.out) ? [b] : []; // an error holds: the issue stays held, and Start job says why
+	}))).flat());
+	const heldFor = (body: string | undefined) => {
+		const b = heldBranch(body ?? "");
+		return b !== undefined && !merged.has(b) ? { heldFor: b } : {};
+	};
 	return {
 		viewer: issues.data.viewer?.login ?? "",
 		slug: r.slug,
 		url: `https://${r.host}/${r.owner}/${r.name}`,
 		issues: issues.data.repository.issues.nodes.map((i) => ({
 			number: i.number, title: i.title, body: i.body ?? "", url: i.url, updatedAt: i.updatedAt, ...(i.author?.login ? { author: i.author.login } : {}), labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
-			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number),
+			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number), ...heldFor(i.body),
 		})),
 		prs: prs.map((p) => ({
 			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,

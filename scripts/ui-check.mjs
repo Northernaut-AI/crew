@@ -134,7 +134,7 @@ try {
 			page.on("requestfailed", (r) => !/ERR_ABORTED/.test(r.failure()?.errorText ?? "") && errors.push(`request failed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
 			const settle = () => page.waitForFunction(() => !document.querySelector("#view[aria-busy]") && !/^Loading/.test(document.querySelector("#view")?.textContent?.trim() ?? ""), null, { timeout: 30_000 }).then(() => page.waitForTimeout(400));
 			const check = async (name) => {
-				const found = await page.evaluate((words) => {
+				const found = await page.evaluate(([words, large]) => {
 					const el = document.documentElement;
 					// No Pi in the scratch home, so Settings says why it lists no models, with the spawn error (fix round 1, I2): expected here.
 					const text = document.body.innerText.replace(/pi --list-models gave no models \(exit -?\d+\): spawn pi ENOENT/g, "");
@@ -144,12 +144,14 @@ try {
 					// Cut text (M7): words wider than their control, or a sheet or card whose content runs past its edge. Screen-reader-only text (1 px) is not.
 					const cut = [...root.querySelectorAll("button, a.btn, label, .chip, .sheet-body, .card, .next, .action-bar")].filter((e) => seen(e) && e.clientWidth > 1 && e.scrollWidth > e.clientWidth + 1).map(what);
 					// A label squeezed narrower than one of its words (#405, the Pick for of #397): the word breaks over lines, letter by letter at
-					// worst, and never overflows, so `cut` cannot see it. Text in a 1 px box (screen-reader-only) is left out.
+					// worst, and never overflows, so `cut` cannot see it. A hyphen is a place a word may break ("git-ignored"), so each part counts
+					// as a word. Text in a 1 px box (screen-reader-only) is left out. Not in the 200% pass: there a long word may be wider than a
+					// phone's column (32 px text), and WCAG 1.4.4 lets it break; `cut` still checks that pass.
 					const wordBreaks = (e) => {
 						const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
 						for (let n = walk.nextNode(); n; n = walk.nextNode()) {
 							if ((n.parentElement?.getBoundingClientRect().width ?? 0) <= 1) continue;
-							for (const m of n.data.matchAll(/\S+/g)) {
+							for (const m of n.data.matchAll(/[^\s-]+-?/g)) {
 								const r = document.createRange();
 								r.setStart(n, m.index);
 								r.setEnd(n, m.index + m[0].length);
@@ -158,12 +160,12 @@ try {
 						}
 						return undefined;
 					};
-					const broken = [...root.querySelectorAll("label")].filter(seen).flatMap((e) => { // an inline label has no clientWidth, and its words break too
+					const broken = large ? [] : [...root.querySelectorAll("label")].filter(seen).flatMap((e) => { // an inline label has no clientWidth, and its words break too
 						const word = wordBreaks(e);
 						return word === undefined ? [] : [`${what(e)} (the word "${word.slice(0, 30)}")`];
 					});
 					return { cut, broken, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]"), markup: !!window.__xss || !!document.querySelector('img[src="x"]') };
-				}, ERROR_WORDS.source);
+				}, [ERROR_WORDS.source, name.includes(" at 200%")]);
 				const label = `${name} (${size}, ${scheme})`;
 				if (found.sideways) problems.push(`${label}: sideways scroll, ${found.sideways}`);
 				for (const c of found.cut) problems.push(`${label}: text cut off in ${c}`);

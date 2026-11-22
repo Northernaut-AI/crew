@@ -189,6 +189,8 @@ describe("list run: the start (#96)", () => {
 			return true;
 		});
 		await assert.rejects(createList(h.deps, "/repo", [2, 1]), /#2 is blocked by #1, which is not earlier/, "the order counts");
+		const held = harness({ issues: [issue(1), issue(6, { heldFor: "crew/j1" })] });
+		await assert.rejects(createList(held.deps, "/repo", [1, 6]), /#6 waits for a PR from branch crew\/j1 to merge/, "#330: a held issue");
 		await assert.rejects(createList(h.deps, "/repo", [1, 1]), /twice/);
 		await assert.rejects(createList(h.deps, "/repo", []), /1 to 20/);
 		assert.equal(listRuns(h.home).length, 0, "a refused list saves nothing");

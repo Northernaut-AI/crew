@@ -378,6 +378,8 @@ export interface Finding {
 	dependsOn?: number;
 	/** (#327) `dependsOn`, once GitHub marks the finding's issue as blocked by it. Unset while the link is still to make. */
 	blockedBy?: number;
+	/** (#330) The finder job had no issue: the branch whose PR must merge first. Its issue body holds the marker the board reads (src/branch-hold.ts). */
+	dependsOnBranch?: string;
 }
 
 /** Runs the target repo's test command; crew's own pass/fail signal, never the model's. */

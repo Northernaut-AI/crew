@@ -96,6 +96,7 @@ src/
   revert-net.ts     the revert PR of crew's own merge
   issues.ts         issues that steps report
   issue-block.ts    GitHub's "blocked by" link for a filed issue (#327)
+  branch-hold.ts    the hold of a finding whose finder job had no issue, by its branch (#330)
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, command.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
@@ -1483,7 +1484,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `AutoCause`, `Answer`, `JudgeCall`, `Checkpoint` | The data of the layers before a person, in `src/layers-types.ts`: a cause with an automatic answer, a line of what crew answered without a person, the judge's call on a step, and a checkpoint (#208, #179). |
 | `AutoMergeState` | A job's auto merge and revert net (#116, #189), in `src/layers-types.ts`: the phase (`checks`, `watch`, `end`), when it began, the looks so far, the PR and its base, the merge commit with its parent and the checks that passed there, the revert PR, and the result. |
 | `CommandAsk`, `PendingCommand`, `NotGrantable` | A command the gate could not check, with its reason, Jev's rating (`jev`) and `why` no grant can allow it; one that waits for a person, with the role and round that asked; and the reasons a grant is not possible (#101). |
-| `Finding` | One issue that a step reported. `dependsOn` (#327) is the finder job's issue that the finding waits for; `blockedBy` is set once GitHub holds the link. |
+| `Finding` | One issue that a step reported. `dependsOn` (#327) is the finder job's issue that the finding waits for; `blockedBy` is set once GitHub holds the link. `dependsOnBranch` (#330): the finder job had no issue, so the finding waits for a PR from this branch to merge (the issue text holds the marker). |
 | `IssueRef`, `StartSetup` | An issue or PR as crew's duplicate checks read it (`searchIssues`, #114, #118), in `src/issues.ts`; a triaged job's start options, in `src/flow-new-job.ts`. Re-exported here. |
 | `ReviewComment` | A review thread a review fix answers, and whether crew replied on it or GitHub refused the reply (#132). In `src/fix-review.ts` since #176, for the file limit of `src/types.ts`; `src/types.ts` re-exports it. |
 | `Scenario`, `CiState`, `Handoff` | CI data, in `src/ci-types.ts` (moved for the file limit; `src/types.ts` still exports them). |
@@ -1501,7 +1502,8 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 | `endedAsProposal` | `proposed`, or a job at `proposal` (also one saved before `proposed`). |
 | `proposalIssues` | Issues whose newest job ended as a proposal, accepted, rejected or not decided (`proposed`): `readyIssues` leaves them, so a pass never plans the same Tier 2 change in a loop. A person starts one by hand (#137). |
 | `urgent` | Sorts `priority:high` first. |
-| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed. |
+| `readyIssues` | Finds and orders the ready issues: not taken by a job that holds its issue (`givesBack`), not left to people after a proposal (`proposalIssues`, and `left` from `<CREW_HOME>/proposals.json`), every blocker closed, and not held for a branch (`heldFor`, #330). |
+| `heldNote` | #330: why an issue that `GhBoard` read as held (`heldFor`: its text's marker names a branch with no merged PR) may not start: Start job and a list run refuse with it. |
 | `pickIssues` | Chooses what to start now. |
 | `issueTask` | Turns an issue into a task. With `copiedText` (a list run's job, or one issue started with a skip, #123), the task has no link to the issue, and says that its text is the whole task. |
 | `Seen`, `changedSince` | When the person last looked at each issue, and why an issue is newer than that. Shared by list runs and a Start job with a skip (#123). |
@@ -1755,7 +1757,8 @@ CI config outside the known CI paths: the files that the CI config at a PR's hea
 | `withoutFindings` | The text without its blocks. |
 | `addFindings` | Saves what a step reported, one for each title. |
 | `pendingFindings` | The findings that are not filed. |
-| `issueBody` | The text of a filed issue. With `dependsOn` set it adds the line that says the issue needs the finder job's work and is blocked by its issue (#327). |
+| `issueBody` | The text of a filed issue. With `dependsOn` set it adds the line that says the issue needs the finder job's work and is blocked by its issue (#327). With `dependsOnBranch` set instead, the line names the branch, and the marker line (`holdMarker`) follows (#330). |
+| `findingBranch` | #330: the finder job's branch (`pushTo`, else `branch`) when the job has no issue and the finding names a file the job changed, as `findingDependency` decides it. Undefined for a job with an issue (GitHub's link holds it) and for a branch name `holdMarker` refuses. |
 | `findingDependency` | #327: the finder job's issue number when the finding's `where` names a file the job changed (`changedFiles` in the main checkout, from `workBase` to the pushed or reviewed commit, or to the newest step head when a step ran after the step that made that commit, as a fix step after the push does (#333)). Undefined for a job with no issue or no worker step, and for a file the job did not change. A diff crew cannot read still gives the number: better held than started on a base without the work. |
 | `unlinkedFindings`, `needsFiling` | #327: the filed findings, in the finder issue's own repo, that have `dependsOn` and no `blockedBy` yet; and whether filing has work left (a finding to file or a link to make). A stop files again when `needsFiling`. |
 | `NOT_BLOCKED` | The start of the note when a filed issue could not be marked as blocked. `withFilingNote` replaces it like `NOT_FILED`. |
@@ -2756,6 +2759,16 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 |---|---|
 | `blockIssue` | #327: `GitActions.blockIssue`. Reads the blocker's numeric id (`gh api repos/<o>/<n>/issues/<blocker> --jq .id`), then `POST .../issues/<issue>/dependencies/blocked_by` with `-F issue_id=<id>`. `--hostname` for a host other than `github.com`. All text goes as gh arguments, no shell. A URL that is no issue, or a gh failure, rejects. |
 | `issueUrlParts` | An issue URL as `host`, `owner`, `name`, `repo` (`host/owner/name`, as `issueRepoOf`) and `number`; undefined when it is no issue URL. |
+
+## src/branch-hold.ts
+
+#330: a finding whose finder job had no issue is held by the job's branch, through a marker line in its issue text that every board reader reads.
+
+| Name | Purpose |
+| --- | --- |
+| `safeBranch` | A branch name crew writes and reads back: letters, digits and `._/-`, at most 200, no `..`, `--` or leading `-` (it ends no HTML comment and is no gh option). |
+| `holdMarker`, `heldBranch` | The marker line for a branch (undefined for a name `safeBranch` refuses), and the branch an issue text's marker names (undefined: no hold). |
+| `mergedPrArgs`, `anyMerged` | gh's arguments for the newest merged PR from a branch (`-R <slug>` when gh does not run in the repo), and whether its answer names one. An empty list or text crew cannot read holds. `GhBoard` and the panel's `readBoard` use them. |
 
 ## `src/work-base.ts`
 
