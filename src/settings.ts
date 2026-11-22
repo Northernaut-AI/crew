@@ -1,17 +1,18 @@
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 import { type CostCap, type CrewConfig, loadConfig, MAX_CHAT_BUDGET_USD, type ModelSettings } from "./config.ts";
-import { checkJobCostCap, checkSpend, SPEND_WINDOWS, type SpendWindow } from "./settings-spend.ts";
-import { applyModelChoices, checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
+import { checkSpend, SPEND_WINDOWS, type SpendWindow } from "./settings-spend.ts";
+import { checkModelChoices, checkModels, isPlainObject } from "./settings-models.ts";
 import { type ClaudeSettings, checkClaudeSettings, checkEngine, folderKey, isLocalPath, resolveRunOptions, type RunFlags, SETTINGS_ENGINES, type SettingsEngine } from "./run-options.ts";
-import { applyOwnerRules, checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor, retireAskNames } from "./owner-rules.ts";
-import { applyHouseRules, checkHouseRules, resolveHouseRules } from "./house-rules.ts";
-import { checkGlobs, cleanExclude, cleanGlobs, dropOrphans, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
+import { checkOwnerRules, OWNER_KEYS, type OwnerRules, ownerRulesFor, retireAskNames } from "./owner-rules.ts";
+import { checkHouseRules, resolveHouseRules } from "./house-rules.ts";
+import { checkGlobs, cleanExclude, cleanGlobs, MAX_SETTINGS_TIER2_GLOBS, pairProblem } from "./tier2-lists.ts";
+export { updateSettings } from "./settings-update.ts";
 export { cleanGlobs, globProblem, MAX_GLOB_LENGTH, MAX_SETTINGS_TIER2_GLOBS, MAX_TIER2_GLOBS } from "./tier2-lists.ts";
 import type { PickMode, Role } from "./types.ts";
 import { checkPickMode } from "./pick-mode.ts";
 import type { PhaseSkips } from "./phase-skips.ts";
-import { type AskFor, checkAskFor, mergeAskFor } from "./stops.ts";
+import { type AskFor, checkAskFor } from "./stops.ts";
 
 /**
  * Your own settings for this machine: `<CREW_HOME>/settings.json`. Outside every checkout on purpose, because a
@@ -152,14 +153,14 @@ export interface SettingsUpdate extends OwnerRules, PhaseSkips {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker", "pickSkips"];
+export const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker", "pickSkips"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
 };
 export const TIER2_MODES = ["ask", "proposal", "skip"] as const;
 export type Tier2Mode = (typeof TIER2_MODES)[number];
-const checkTier2 = (v: unknown) => {
+export const checkTier2 = (v: unknown) => {
 	if (v !== undefined && !TIER2_MODES.includes(v as Tier2Mode)) throw new Error(`tier2 must be one of ${TIER2_MODES.join(", ")}`);
 };
 
@@ -275,114 +276,6 @@ export function saveSettings(home: string, settings: CrewSettings): void {
 	writeFileSync(tmp, `${JSON.stringify(checkSettings(settings), null, 2)}\n`, { mode: 0o600 });
 	chmodSync(tmp, 0o600);
 	renameSync(tmp, file);
-}
-
-/** The settings after a save from the panel, refused if no job could run with them. */
-export function updateSettings(current: CrewSettings, update: SettingsUpdate): CrewSettings {
-	// runTests, headless and askFor are the owner's (ADR 0036): the gate keeps every step away from the panel token, as for the skips.
-	// tier2 only makes jobs stop earlier, so the panel may set it. tier2Paths only adds to what stops them, also with no risk-map.yml (#153).
-	// The spending cap is the panel's too (#112): a panel token holder can already approve and start jobs.
-	// tier2Exclude lowers a guard (#143): the owners chose to let the panel set it, after a confirm sheet that says what it does.
-	const unknown = Object.keys(update).filter((k) => ![...BOOLEANS, "askFor", "tier2","tier2Paths", "tier2Exclude", "skipTier2Except", "models", "modelChoices", "repo", "spendCapUsd", "spendWindow", "jobCostCapUsd", "summaryMinutes", "engine", "houseRules", "pickMode", ...OWNER_KEYS].includes(k));
-	if (unknown.length) throw new Error(`unknown field: ${unknown.join(", ")}`);
-	const next: CrewSettings = { ...current };
-	if (update.engine !== undefined) {
-		if (update.repo !== undefined) throw new Error("engine is for all folders, not one: choose All folders under Applies to to change it"); // fix-INT1
-		checkEngine(update.engine);
-		if (update.engine === "pi") delete next.engine;
-		else next.engine = update.engine;
-	}
-	if (update.spendCapUsd === null) {
-		delete next.spendCapUsd;
-		delete next.spendWindow;
-	} else if (update.spendCapUsd !== undefined) next.spendCapUsd = update.spendCapUsd;
-	if (update.spendWindow !== undefined) next.spendWindow = update.spendWindow;
-	if (update.jobCostCapUsd === null) delete next.jobCostCapUsd;
-	else if (update.jobCostCapUsd !== undefined) next.jobCostCapUsd = checkJobCostCap(update.jobCostCapUsd);
-	if (update.autoApprove !== undefined) next.autoApprove = update.autoApprove;
-	for (const key of ["skipPlanApproval", "skipPushApproval"] as const) {
-		if (update[key] === undefined) continue;
-		next[key] = update[key];
-		// The panel saves both skips, so the old shorthand has nothing left to say: dropping it ends the second source of truth.
-		if (update.autoApprove === undefined) delete next.autoApprove;
-	}
-	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
-	if (update.headless === true) next.headless = true;
-	if (update.headless === false) delete next.headless; // off is the default: dropped
-	for (const key of ["runTests", "skipPlan", "skipReview", "pickSkips"] as const) if (update[key] !== undefined) next[key] = update[key];
-	const askFor = update.askFor === undefined ? next.askFor : mergeAskFor(next.askFor, update.askFor);
-	if (askFor) next.askFor = askFor;
-	else delete next.askFor;
-	if (update.skipTier2Except !== undefined) next.skipTier2Except = cleanGlobs(update.skipTier2Except, "skipTier2Except"); // only adds asks
-	if (next.skipTier2Except?.length === 0) delete next.skipTier2Except;
-	if (update.skipTier2 !== undefined) next.skipTier2 = update.skipTier2; // lowers a guard (ADR 0034), as tier2Exclude: the panel asks first, and the gate keeps secrets, its Always files and risk-map.yml
-	if (update.triageNewJobs !== undefined) next.triageNewJobs = update.triageNewJobs; // it only adds a stop before a job starts
-	if (update.fileEnhancements !== undefined) next.fileEnhancements = update.fileEnhancements; // as fileIssues: the panel can already file
-	if (update.repoScriptCommands !== undefined) next.repoScriptCommands = update.repoScriptCommands; // inside the gate, after its checks: the panel can already grant a refused command
-	if (update.summaryMinutes !== undefined) next.summaryMinutes = update.summaryMinutes; // when the panel shows the calls that can wait (#182)
-	applyModelChoices(next, update); // the panel is the owner's (ADR 0036); allowSameModelReview lowers a guard, and the page states its risk
-	if (update.tier2 !== undefined) {
-		checkTier2(update.tier2);
-		if (update.tier2 === "ask") delete next.tier2;
-		else next.tier2 = update.tier2;
-	}
-	if (update.repo !== undefined) {
-		if (typeof update.repo !== "string" || !isLocalPath(update.repo)) throw new Error("repo must be an absolute local path without ..");
-		if (update.models === undefined && update.tier2Paths === undefined && update.tier2Exclude === undefined && update.autoAnswer === undefined && update.autoMerge === undefined && update.houseRules === undefined && !OWNER_KEYS.some((k) => update[k] !== undefined)) throw new Error("repo needs models, tier2Paths, tier2Exclude, autoAnswer, autoMerge, houseRules, allowedCommands, approvals or askOnly");
-		const repo = resolve(update.repo);
-		// The folder's entry is merged, not rebuilt: a models save keeps its globs, and a globs save keeps its models. A key written another way (#82) is that entry.
-		const { [repoKey(next, repo) ?? repo]: old, ...others } = next.repos ?? {};
-		const entry: RepoSettings = { ...old };
-		if (update.autoAnswer !== undefined) entry.autoAnswer = update.autoAnswer; // the folder's own value (#208)
-		if (update.autoMerge !== undefined) entry.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
-		applyOwnerRules(entry, update, true); // the owner's rules (ADR 0029)
-		applyHouseRules(entry, update.houseRules, true);
-		const models = update.models === undefined ? undefined : checkModels(update.models, "models");
-		if (models) {
-			if (Object.keys(models).length) entry.models = models;
-			else delete entry.models;
-		}
-		if (update.tier2Paths !== undefined) {
-			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
-			if (globs.length) entry.tier2Paths = globs;
-			else delete entry.tier2Paths;
-		}
-		if (update.tier2Exclude !== undefined) {
-			const exclude = cleanExclude(update.tier2Exclude, "tier2Exclude", false);
-			if (exclude.length) entry.tier2Exclude = exclude;
-			else delete entry.tier2Exclude;
-		}
-		const repos = Object.keys(entry).length ? { ...others, [repo]: entry } : others;
-		if (Object.keys(repos).length) next.repos = repos;
-		else delete next.repos;
-	} else {
-		if (update.autoAnswer !== undefined) next.autoAnswer = update.autoAnswer; // the layers before a person (#208): the panel can already grant
-		if (update.autoMerge !== undefined) next.autoMerge = update.autoMerge; // as the push skip, which the panel sets too (#116)
-		applyOwnerRules(next, update, false);
-		applyHouseRules(next, update.houseRules, false);
-		if (update.models !== undefined) {
-			const models = checkModels(update.models, "models");
-			if (Object.keys(models).length) next.models = models;
-			else delete next.models;
-		}
-		if (update.tier2Paths !== undefined) {
-			const globs = cleanGlobs(update.tier2Paths, "tier2Paths");
-			if (globs.length) next.tier2Paths = globs;
-			else delete next.tier2Paths;
-		}
-		if (update.tier2Exclude !== undefined) {
-			const exclude = cleanExclude(update.tier2Exclude, "tier2Exclude", false);
-			if (exclude.length) next.tier2Exclude = exclude;
-			else delete next.tier2Exclude;
-			// A save that only puts protection back is never refused for another folder's half pair: that folder's orphan half goes with it (#167).
-			// A save that adds an entry keeps the full check.
-			if (next.repos && exclude.every((g) => (current.tier2Exclude ?? []).includes(g))) {
-				next.repos = dropOrphans(next.repos, exclude);
-				if (!Object.keys(next.repos).length) delete next.repos;
-			}
-		}
-	}
-	return checkSettings(next);
 }
 
 /**
