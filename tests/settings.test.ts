@@ -265,6 +265,20 @@ describe("what a new job starts with", () => {
 		assert.deepEqual(resolveRunOptions({ skipPlan: true, skipReview: true }, { skipPlan: false }, true), {}, "an opt-out is no skip, so it is no error");
 	});
 
+	test("pickSkips (ADR 0046): a global setting, a job's own flag beats it, and it never meets a pinned phase or no gate", () => {
+		assert.deepEqual(checkSettings({ pickSkips: true }), { pickSkips: true });
+		assert.throws(() => checkSettings({ pickSkips: "yes" }), /pickSkips must be true or false/);
+		assert.deepEqual(updateSettings({}, { pickSkips: true }), { pickSkips: true });
+		assert.throws(() => checkSettings({ repos: { "/a": { pickSkips: true } } }), /repos: pickSkips cannot be set for one folder/);
+		assert.deepEqual(resolveRunOptions({ pickSkips: true }, {}), { pickSkips: true });
+		assert.deepEqual(resolveRunOptions({}, { pickSkips: true }), { pickSkips: true });
+		assert.deepEqual(resolveRunOptions({ pickSkips: true }, { pickSkips: false }), {}, "the job's own flag beats the setting");
+		assert.deepEqual(resolveRunOptions({ pickSkips: true }, {}, true), {}, "no gate: the picker decides no skip");
+		assert.throws(() => resolveRunOptions({ pickSkips: true }, { skipPlan: false }), /pin a phase/);
+		assert.throws(() => resolveRunOptions({}, { pickSkips: true, skipReview: false }), /pin a phase/);
+		assert.deepEqual(resolveRunOptions({ pickSkips: true }, { pickSkips: false, skipPlan: false }), {}, "switched off for this job: no conflict");
+	});
+
 	test("skipMergeApproval is no setting: neither the file nor the panel can carry it (#267, ADR 0028)", () => {
 		assert.throws(() => updateSettings({}, { skipMergeApproval: true } as never), /unknown field: skipMergeApproval/);
 		assert.throws(() => checkSettings({ skipMergeApproval: true } as never), /unknown setting: skipMergeApproval/, "a file with the key is refused whole, never read");

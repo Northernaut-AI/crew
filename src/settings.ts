@@ -152,7 +152,7 @@ export interface SettingsUpdate extends OwnerRules, PhaseSkips {
 	houseRules?: string | null;
 }
 
-const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker"];
+const BOOLEANS = ["skipPlanApproval", "skipPushApproval", "skipPlan", "skipReview", "skipTier2", "autoApprove", "fileIssues", "runTests", "triageNewJobs", "fileEnhancements", "repoScriptCommands", "autoAnswer", "autoMerge", "headless", "allowSameModelReview", "modelPicker", "pickSkips"];
 export const MAX_SUMMARY_MINUTES = 1440;
 const checkSummary = (v: unknown) => {
 	if (v !== undefined && !(Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SUMMARY_MINUTES)) throw new Error(`summaryMinutes must be a whole number from 0 to ${MAX_SUMMARY_MINUTES}`);
@@ -309,7 +309,7 @@ export function updateSettings(current: CrewSettings, update: SettingsUpdate): C
 	if (update.fileIssues !== undefined) next.fileIssues = update.fileIssues;
 	if (update.headless === true) next.headless = true;
 	if (update.headless === false) delete next.headless; // off is the default: dropped
-	for (const key of ["runTests", "skipPlan", "skipReview"] as const) if (update[key] !== undefined) next[key] = update[key];
+	for (const key of ["runTests", "skipPlan", "skipReview", "pickSkips"] as const) if (update[key] !== undefined) next[key] = update[key];
 	const askFor = update.askFor === undefined ? next.askFor : mergeAskFor(next.askFor, update.askFor);
 	if (askFor) next.askFor = askFor;
 	else delete next.askFor;

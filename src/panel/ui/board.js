@@ -2,11 +2,13 @@ import { parkedLine } from "/asks.js";
 import { capLabel } from "/budget.js";
 import { boardColumns, ciChip, esc, folderName, httpsUrl, issuesCutNote, jobIssue, routeFor, statusChip } from "/render.js";
 import { agentMarkdown, taskParts } from "/markdown.js";
-import { $, api, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
+import { $, api, changedSwitch, chip, closeSheet, sheet, state, stuckChip } from "/core.js";
 import { seenFor } from "/list.js";
+import "/board-labels.js";
+import { filterBar, isFiltering, issueMatches, jobMatches, prMatches } from "/board-filter.js";
 import { pickModeSelect } from "/pick-mode.js";
 import { listIssueChip, listJobChip, listStatusButton } from "/list-runs.js";
-import { phaseRows } from "/phase.js";
+import { phaseRows, pickSkipsRow, syncPhaseRows } from "/phase.js";
 
 const safeLink = (u, text) => (httpsUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
 
@@ -141,8 +143,9 @@ function startIssueSheet(i) {
 				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens a draft PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It never merges.</p></div>
 				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"${on.push ? " checked" : ""}></div>
 		</div>
-		<div class="group" role="group" aria-label="Skip steps for this job only">${phaseRows("si", { plan: on.noPlanner, review: on.noReviewer }, { also: " si-skip-note si-text-note" })}</div>
+		<div class="group" role="group" aria-label="Skip steps for this job only">${phaseRows("si", { plan: on.noPlanner, review: on.noReviewer }, { also: " si-skip-note si-text-note", disabled: !!state.config.pickSkips })}</div>
 		<p class="muted" id="si-skip-note">For an issue you wrote, the switches start as in Settings. For an issue by someone else they start off. Auto-pick, Fix checks and Fix review always ask.</p>
+		${pickSkipsRow("si", !!state.config.pickSkips, { note: " It applies to an issue you wrote only." })}
 		<div class="setting"><label for="si-pick-mode" class="grow">Pick for</label>${pickModeSelect("si-pick-mode", "", { withDefault: true, defaultMode: state.config.pickMode })}</div>
 		<section class="si-text" id="si-text" aria-labelledby="si-text-title"${on.plan || on.push || on.noPlanner || on.noReviewer ? "" : " hidden"}><h3 id="si-text-title">The text crew works from</h3>
 			<p class="muted" id="si-text-note">With a switch on, this text is the whole task, as you see it now. Crew refuses to start if the issue changed on GitHub since this page loaded it.</p>
@@ -150,14 +153,18 @@ function startIssueSheet(i) {
 		<div class="row"><button class="btn" data-close autofocus>Cancel</button><button class="btn primary" data-do-issue="${i.number}">Start job</button></div>`);
 }
 
+document.addEventListener("change", (ev) => ev.target.id === "si-pick-skips" && syncPhaseRows("si", ev.target.checked)); // ADR 0046: the picker decides, so the two switches are off limits
+
 /**
  * The Start job request, with the sheet's switches read before the sheet closes: they apply to this one job (#123). With a skip
  * it sends when the page loaded the issue (`seen`), so crew works from the text shown here, or refuses.
  */
 function takeStartIssue(n) {
-	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }), ...($("#si-skip-planner")?.checked && { skipPlan: true }), ...($("#si-skip-reviewer")?.checked && { skipReview: true }) };
+	const picking = $("#si-pick-skips")?.checked; // ADR 0046: Let the AI decide pins no phase
+	const skips = { ...($("#si-skip-plan")?.checked && { skipPlanApproval: true }), ...($("#si-skip-push")?.checked && { skipPushApproval: true }), ...(!picking && $("#si-skip-planner")?.checked && { skipPlan: true }), ...(!picking && $("#si-skip-reviewer")?.checked && { skipReview: true }) };
+	const pickSkips = $("#si-pick-skips") && changedSwitch("si-pick-skips", "pickSkips"); // ADR 0046: no seen for it either; a job on an issue you wrote only
 	const pickMode = $("#si-pick-mode")?.value; // #381: no seen for it, it is no skip
-	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }), ...(pickMode && { pickMode }) };
+	const req = { action: "board", profile: "crew", repo: state.boardData?.repo, issueNumber: n, ...skips, ...(Object.keys(skips).length && { seen: seenFor([n]) }), ...pickSkips, ...(pickMode && { pickMode }) };
 	closeSheet();
 	return req;
 }
@@ -197,12 +204,15 @@ async function boardScreen() {
 	if (!repo) {
 		return `<div class="board"><div class="empty"><p>Choose a folder to see its issues and pull requests.</p><button class="btn primary" data-pick-folder="board">Choose folder</button></div></div>`;
 	}
+	const f = state.boardFilter;
+	const todo = cols?.todo.filter((i) => issueMatches(i, f)) ?? [], mine = cols?.mine.filter((i) => issueMatches(i, f)) ?? [];
+	const none = (what) => (isFiltering(f) ? "Nothing matches the filters." : `No ${what}.`);
 	const main = gh?.error ? `<div class="empty"><p class="bad-text" role="alert">${esc(gh.error)}</p><p class="muted">If gh is not logged in, run <code>gh auth login</code> on this machine.</p></div>`
-		: `<div class="kanban" data-scroll="kanban">
-			${boardColumn("todo", "To do", cols.todo.map((i) => issueCard(i, gh.viewer, b.lists)), "No open issues to start.", issuesCutNote(gh.issuesNotShown))}
-			${boardColumn("mine", "Assigned to me", cols.mine.map((i) => issueCard(i, gh.viewer, b.lists)), "No open issues are assigned to you.", issuesCutNote(gh.issuesNotShown))}
-			${boardColumn("progress", "In progress", cols.progress.map(boardJobCard), "No job is running here.")}
-			${boardColumn("prs", "Pull requests", cols.prs.map((p) => prCard(p, gh.viewer)), "No open pull requests.")}</div>`;
+		: `${filterBar(gh.issues, f, todo.length + mine.length, cols.todo.length + cols.mine.length)}<div class="kanban" data-scroll="kanban" data-results>
+			${boardColumn("todo", "To do", todo.map((i) => issueCard(i, gh.viewer, b.lists)), none("open issues to start"), issuesCutNote(gh.issuesNotShown))}
+			${boardColumn("mine", "Assigned to me", mine.map((i) => issueCard(i, gh.viewer, b.lists)), none("open issues are assigned to you"), issuesCutNote(gh.issuesNotShown))}
+			${boardColumn("progress", "In progress", cols.progress.filter((j) => jobMatches(j, taskParts(j.task).title, gh.issues.find((i) => i.number === jobIssue(j)), f)).map(boardJobCard), none("job is running here"))}
+			${boardColumn("prs", "Pull requests", cols.prs.filter((p) => prMatches(p, f)).map((p) => prCard(p, gh.viewer)), none("open pull requests"))}</div>`;
 	const onGithub = state.boardData !== null;
 	const cut = onGithub ? gh.slug.lastIndexOf("/") : -1;
 	const label = onGithub ? gh.slug : folderName(repo);

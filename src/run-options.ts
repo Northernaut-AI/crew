@@ -4,6 +4,7 @@ import { SAFE_PATH } from "./config.ts";
 import type { CrewSettings } from "./settings.ts";
 import type { PhaseSkips } from "./phase-skips.ts";
 import { asks } from "./stops.ts";
+import { PINNED_PHASE } from "./pick-phases.ts";
 
 export const SETTINGS_ENGINES = ["pi", "claude"] as const;
 export type SettingsEngine = (typeof SETTINGS_ENGINES)[number];
@@ -96,7 +97,7 @@ export interface RunFlags extends PhaseSkips {
  * run; #188, ADR 0024: the stop list still calls a person). Unknown is off. `plain`: this run has no permission gate, and a job with
  * neither a gate nor an approval has nothing left to stop it, so both stay off.
  */
-export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false, proven = false): { skipPlanApproval?: true; skipPushApproval?: true; skipPlan?: true; skipReview?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true; engine?: SettingsEngine } {
+export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain = false, proven = false): { skipPlanApproval?: true; skipPushApproval?: true; skipPlan?: true; skipReview?: true; pickSkips?: true; noIssues?: true; runTests?: true; tier2?: "proposal"; triage?: true; fileEnhancements?: true; engine?: SettingsEngine } {
 	checkEngine(flags.engine);
 	if (plain && (flags.engine ?? (process.env.CREW_ENGINE || settings.engine)) === "claude") throw new Error("the Claude Code engine always runs crew's permission gate, so it does not run with crew-plain (CREW_PI_NO_EXTENSIONS=1): use the crew profile, or another engine");
 	const strict = plain && asks(settings, "noGate"); // no gate: these refusals and the "both off" stay only while the noGate row asks (ADR 0036)
@@ -107,11 +108,14 @@ export function resolveRunOptions(settings: CrewSettings, flags: RunFlags, plain
 	if (strict && ideas && !(flags.noIssues ?? settings.fileIssues === false)) throw new Error("filing ideas right away puts model text on GitHub before a person read it, so it needs the permission gate; this run has none (CREW_PI_NO_EXTENSIONS, the panel's crew-plain). Turn off File ideas right away in the panel's Settings (fileEnhancements in settings.json), or start with --no-file-enhancements, or use the crew profile with the gate");
 	const skip = (own: boolean | undefined, global: boolean | undefined) => !strict && (own ?? flags.autoApprove ?? (settings.headless || global) ?? settings.autoApprove ?? proven); // headless: both skips (ADR 0036)
 	const noIssues = flags.noIssues ?? settings.fileIssues === false;
+	const pickSkips = !plain && (flags.pickSkips ?? settings.pickSkips); // ADR 0046: the picker decides the phases; never with no gate
+	if (pickSkips && (flags.skipPlan === false || flags.skipReview === false)) throw new Error(PINNED_PHASE);
 	return {
 		...(skip(flags.skipPlanApproval, settings.skipPlanApproval) ? { skipPlanApproval: true } : {}),
 		...(skip(flags.skipPushApproval, settings.skipPushApproval) ? { skipPushApproval: true } : {}),
 		...(!strict && (flags.skipPlan ?? settings.skipPlan) ? { skipPlan: true } : {}), // a phase is skipped only by choice: not by headless, the old shorthand or the proof of the gate; and never with no gate, which is what stops a Tier 2 change (ADR 0045)
 		...(!strict && (flags.skipReview ?? settings.skipReview) ? { skipReview: true } : {}),
+		...(pickSkips ? { pickSkips: true as const } : {}),
 		...(noIssues ? { noIssues: true } : {}),
 		...((flags.runTests ?? settings.runTests) ? { runTests: true } : {}),
 		// Saved on the job: a Tier 2 plan then ends as a proposal. `skip` is for board passes; a job someone started asks.

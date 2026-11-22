@@ -6,7 +6,7 @@ import { capFieldValue, capLabel, unlimitedBox } from "/budget.js";
 import { modelRows, ROLE_INFO } from "/models.js";
 import { LIST_RISK } from "/rules.js";
 import { $, changedSwitch, notify, perform, pref, state } from "/core.js";
-import { phaseNotice, phaseRows } from "/phase.js";
+import { phaseNotice, phaseRows, pickSkipsRow, syncPhaseRows } from "/phase.js";
 import { rememberFolder } from "/picker.js";
 import { pickModeSelect } from "/pick-mode.js";
 import { ENGINE_OPTIONS, JOB_ROLES, jobDefaults, readModelRows, skipFlags } from "/settings.js";
@@ -53,7 +53,8 @@ function optionsHtml(defaults) {
 			<input type="checkbox" id="nj-skip-plan" hidden data-initial="${defaults.skips.plan ? "1" : "0"}" ${defaults.skips.plan ? "checked" : ""}>
 			${ask("push", "Ask me before the PR", "crew stops for you after the review, before the push.", "When the review says APPROVE, crew pushes and opens a PR. It still stops for you on the stop list, and merges only with Merge my PRs on in Settings.")}
 			<input type="checkbox" id="nj-skip-push" hidden data-initial="${defaults.skips.push ? "1" : "0"}" ${defaults.skips.push ? "checked" : ""}>
-			${phaseRows("nj", defaults.phase)}
+			${pickSkipsRow("nj", defaults.pickSkips)}
+			${phaseRows("nj", defaults.phase, { disabled: defaults.pickSkips })}
 			<div class="setting"><div class="grow"><label for="nj-skip-merge">Merge it for me</label><p class="when-off" id="nj-skip-merge-off">You merge the PR yourself, or Merge my PRs does when you approved nothing.</p><p class="when-on warn" id="nj-skip-merge-on">crew merges the PR with no person approving, when every check passed and the review approved this commit. Never a Tier 2 change or one over the cost cap.</p></div>
 			<input type="checkbox" role="switch" class="switch" id="nj-skip-merge" aria-describedby="nj-skip-merge-on nj-skip-merge-off"></div>
 			<div class="setting col"><div class="grow"><label for="nj-approvals">Who is asked</label><p id="nj-approvals-help" class="muted">Default follows Settings, Rules. The list mode asks you only for what that list names.</p></div>
@@ -124,7 +125,9 @@ export function updateJobNotice() {
 	$("#nj-pick-wrap").hidden = ci; // #381: the model picker never runs in a CI job
 	for (const k of ["plan", "push"]) $(`#nj-ask-${k}`).checked = !$(`#nj-skip-${k}`).checked; // engineSwitched may have changed a skip
 	const base = newJobNotice({ ci, skipPermissions: !!$("#nj-skip")?.checked, confirmPr: $("#nj-confirm").checked, runHooks: $("#nj-hooks").checked, skipPlanApproval: $("#nj-skip-plan").checked, skipPushApproval: $("#nj-skip-push").checked, skipMergeApproval: $("#nj-skip-merge").checked, skipPlan: $("#nj-skip-planner").checked, ...filingFlags(ci, $("#nj-issues").checked) });
-	const phase = phaseNotice({ ci, skipPlan: $("#nj-skip-planner").checked, skipReview: $("#nj-skip-reviewer").checked, skipPushApproval: $("#nj-skip-push").checked });
+	const picking = !ci && $("#nj-pick-skips").checked; // ADR 0046: the picker decides, so the two switches below it are off limits
+	syncPhaseRows("nj", picking);
+	const phase = phaseNotice({ ci, skipPlan: $("#nj-skip-planner").checked, skipReview: $("#nj-skip-reviewer").checked, skipPushApproval: $("#nj-skip-push").checked, pickSkips: picking });
 	const n = (state.jobNotice = { text: [base.text, phase.text].filter(Boolean).join(" "), danger: base.danger || phase.danger });
 	const el = $("#nj-notice");
 	el.className = n.danger ? "bad-text" : "muted";
@@ -164,6 +167,13 @@ async function startJob(t) {
 		...(cap !== undefined ? { costCap: cap } : {}),
 		...(!ci && $("#nj-pick-mode").value ? { pickMode: $("#nj-pick-mode").value } : {}),
 	};
+	if (!ci) {
+		Object.assign(flags, changedSwitch("nj-pick-skips", "pickSkips")); // ADR 0046: Let the AI decide pins no phase, so the two phase switches send nothing then
+		if ($("#nj-pick-skips").checked) {
+			delete flags.skipPlan;
+			delete flags.skipReview;
+		}
+	}
 	if (!task && !issue) return problem("Say what crew should do.", $("#nj-task"));
 	if (!repo) return problem("Choose a folder: tap the folder chip.", $("[data-pick-folder]"));
 	if (modelError) return problem(modelError);
@@ -198,7 +208,7 @@ document.addEventListener("click", async (ev) => {
 document.addEventListener("change", (ev) => {
 	if (ev.target.dataset?.capUnlimited) $(`#${ev.target.dataset.capUnlimited}`).disabled = ev.target.checked; // #396: every "No job cap" box (unlimitedBox)
 	if (ev.target.id === "nj-approvals") $("#nj-approvals-warn").hidden = ev.target.value !== "list";
-	if (["nj-skip-merge", "nj-skip-planner", "nj-skip-reviewer"].includes(ev.target.id)) return updateJobNotice();
+	if (["nj-skip-merge", "nj-skip-planner", "nj-skip-reviewer", "nj-pick-skips"].includes(ev.target.id)) return updateJobNotice();
 	const k = /^nj-ask-(plan|push)$/.exec(ev.target.id)?.[1];
 	if (!k) return;
 	$(`#nj-skip-${k}`).checked = !ev.target.checked;

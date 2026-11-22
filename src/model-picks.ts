@@ -4,6 +4,7 @@ import { runsOnClaudeCode } from "./gate-proof.ts";
 import { cleanModelText, withoutFindings } from "./issues.ts";
 import { checkMove, levelOf } from "./pick-back.ts";
 import { pickModeWhy } from "./pick-mode.ts";
+import { type Phase, parsePhases } from "./pick-phases.ts";
 import { reviewVerdict } from "./prompts.ts";
 import { folderKey } from "./run-options.ts";
 import { ranWork } from "./sandbox.ts";
@@ -62,7 +63,7 @@ export function laterPick(job: Pick<Job, "picks" | "steps" | "round">, sentBack:
  * `tried` (the worker entry that ran the round that came back, #414), the worker's optional `move` is checked against its pick
  * (`checkMove`): a wrong one adds to `problem` and the pick stays; a right one is returned as `move`.
  */
-export function parsePicks(text: string, choices: Choices, tried?: string): Omit<Picks, "asked"> {
+export function parsePicks(text: string, choices: Choices, tried?: string, ask: Phase[] = []): Omit<Picks, "asked"> {
 	const none = (problem: string) => ({ models: {}, why: {}, problem });
 	const blocks = [...text.matchAll(BLOCK)];
 	if (blocks.length !== 1) return none(blocks.length ? "more than one crew-picks block" : "no crew-picks block");
@@ -77,7 +78,9 @@ export function parsePicks(text: string, choices: Choices, tried?: string): Omit
 	const models: Partial<Record<Role, string>> = {};
 	const why: Partial<Record<Role, string>> = {};
 	let move: PickMove | undefined;
-	const problems = Object.keys(answer).filter((k) => !(k in choices)).map((k) => `${k.slice(0, 40)} was not asked`);
+	const problems = Object.keys(answer).filter((k) => !(k in choices) && !(k === "phases" && ask.length)).map((k) => `${k.slice(0, 40)} was not asked`);
+	const phased = ask.length ? parsePhases(answer.phases, ask) : undefined; // ADR 0046
+	if (phased) problems.push(...phased.problems);
 	for (const [role, list] of Object.entries(choices) as [Role, string[]][]) {
 		const a = answer[role];
 		const pick = a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : undefined;
@@ -94,15 +97,15 @@ export function parsePicks(text: string, choices: Choices, tried?: string): Omit
 			}
 		}
 	}
-	return { models, why, ...(move ? { move } : {}), ...(problems.length ? { problem: oneLine(problems.join("; "), 300) } : {}) };
+	return { models, why, ...(move ? { move } : {}), ...(phased?.phases ? { phases: phased.phases } : {}), ...(problems.length ? { problem: oneLine(problems.join("; "), 300) } : {}) };
 }
 
 /**
  * A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. Undefined for a role it was not asked. A
  * picker step's says the job's pick mode (#381).
  */
-export function pickedWhy(job: Pick<Job, "picks" | "pickMode">, role: Role, model: string): string | undefined {
-	if (role === "picker") return pickModeWhy(job.pickMode);
+export function pickedWhy(job: Pick<Job, "picks" | "pickMode" | "pickSkips">, role: Role, model: string): string | undefined {
+	if (role === "picker") return job.pickMode || !job.pickSkips ? pickModeWhy(job.pickMode) : "the picker decides the plan and review skips (ADR 0046)";
 	const p = job.picks;
 	if (!p) return undefined;
 	if (p.models[role] === model) return `the model picker chose it: ${p.why[role] ?? ""} (ADR 0037)`;

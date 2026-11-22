@@ -84,7 +84,7 @@ src/
   work-base.ts      where a job's own work starts (#327)
   improve/          crew improve
   panel/            control panel: server.ts, token.ts, risk-map.ts, runner.ts, list-command.ts, bench-command.ts, archive.ts, data.ts, board-data.ts, health.ts, pi.ts
-  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
+  panel/ui/         web page: index.html, app.js, core.js, screens.js, picker.js, settings.js, settings-sections.js, models.js, budget.js, riskmap.js, riskmap-edit.js, house-rules.js, house-rules-edit.js, claude-skills.js, claude-skills-edit.js, board.js, board-filter.js, board-labels.js, list.js, list-runs.js, asks.js, layers.js, merge.js, inbox.js, jobs.js, thread.js, thread-view.js, thread-merge.js, composer.js, bench.js, info.js, render.js, markdown.js, theme.js, docs.html, docs.js, app.css, board.css, settings.css, jobs.css, threads.css, design.css, docs.css, sw.js
 docs/
   handbook/         this handbook
   adr/              architecture decisions
@@ -385,6 +385,19 @@ The model picker's pick mode (#381, ADR 0037). Pure, no imports but the type.
 | `pickRule` | The picker prompt's three-line rule for a mode. No mode is `best`: the rule of ADR 0037's update of 2026-11-16, word for word. `cost`: the cheapest entry that can do the task. `moderate`: the cheapest entry that will very likely do it right the first time, stronger for Tier 2 files, a plan that changes 6 files or more (#413; before the plan exists, judge the size from the task). A round that came back has its own rule (#414, `backRule`). `cost` and `moderate` also say that no past jobs is no evidence and not a reason to skip an entry (#411). |
 | `pickModeWhy` | The picker step's `modelWhy`: `mode: <label> (ADR 0037)`. |
 
+## src/pick-phases.ts
+
+The picker's plan and review skips (ADR 0046). The rules of what it is asked, how its answer is read and which safety rules crew keeps. No I/O.
+
+| Name | Purpose |
+| --- | --- |
+| `Phase`, `PickedPhases` | `plan` or `review`, and the picker's answer for each: `{ skip, why }`. |
+| `phasesToAsk` | The phases still open for a job at its first pick: none unless the job saved `pickSkips` and may skip (`maySkip`, not CI, not `crew-plain`). A phase already skipped is not asked: the picker only adds skips. |
+| `parsePhases` | The `phases` value of the picker's `crew-picks` object. A phase counts only when asked, with a boolean `skip` and a `why`; every other case adds to `problems`, never throws. |
+| `applyPhases` | Sets `skipPlan` and `skipReview` from the answer. Never turns a skip off. A review skip is dropped, with a note, when the push approval is skipped too. |
+| `phasePromptLines`, `phaseExample` | The picker prompt's lines for the phases asked, and the `phases` object of its example answer. |
+| `pickSkipsArg`, `PINNED_PHASE` | `--pick-skips` or `--no-pick-skips` on a command line (true, false or undefined); both, or `--pick-skips` with `--no-skip-plan` or `--no-skip-review`, throws. `PINNED_PHASE` is that refusal, also used by `resolveRunOptions`. |
+
 ## src/model-picks.ts
 
 The model picker's picks (ADR 0037), and each entry's past results (#374). Pure: `src/flow-pick.ts` runs the step and reads the job files.
@@ -447,6 +460,7 @@ One summary instead of many calls (#182, ADR 0023). Crew has no channel beyond t
 
 | Name | Purpose |
 | --- | --- |
+| `pickFirst` | The model picker's steps before a new planner, worker or reviewer step (ADR 0037). The flow also calls it before it reads `skipsPlanStep`, so a job with `pickSkips` knows its skips first (ADR 0046). |
 | `roleStep`, `RoleStepDeps` | Runs one role step, or continues it (moved from `Crew.step` for the file limit): its model (`stepModel`), the precedents and the branch tips at a worker or reviewer step's start, the fallback, and the ideas filed after it. A running step with a `planFix` goes on in its session with that message (`followUp` on the request: Pi continues the session, the durable engine submits it and counts only the spend above `countedUsd`, Claude Code `--resume`s), as the plan-shape answer does (#231). The model picker's steps run first (`pickModels`), and each step lays the job's current picks on a config with none, so a picked role always falls back to its own model; a later picker step (`pick`) has a session of its own (ADR 0037). |
 
 ## src/improve-cli.ts
@@ -1206,7 +1220,7 @@ The money keys of crew's settings, out of `src/settings.ts` for its file limit.
 | `proofOnlySkips` | The skips of a new job that only the proof of the gate turned on. The job saves them (`skipsByProof`) and drops them after its branch or worktree exists when the proof fails in that tree. |
 | `cleanGlobs`, `globProblem`, `MAX_TIER2_GLOBS`, `MAX_GLOB_LENGTH`, `MAX_SETTINGS_TIER2_GLOBS` | The Tier 2 glob checks, in `src/tier2-lists.ts` for the file limit and re-exported here. |
 | `RunFlags` | The flags of one `crew run` that `resolveRunOptions` reads. Both are in `src/run-options.ts` for the file limit; `src/settings.ts` re-exports them. |
-| `PhaseSkips` | `skipPlan` and `skipReview` (ADR 0045), in `src/phase-skips.ts`: the settings, `RunFlags` and the job share them. |
+| `PhaseSkips` | `skipPlan`, `skipReview` (ADR 0045) and `pickSkips` (ADR 0046), in `src/phase-skips.ts`: the settings and `RunFlags` share them. |
 | `phaseSkipNotes` | The lines a start prints for the phases it skips, and a warning when review and push approval are both skipped (the owner's choice, ADR 0045). |
 | `SETTINGS_ENGINES`, `SettingsEngine`, `ClaudeSettings`, `checkEngine`, `checkClaudeSettings` | The agent engines in `settings.json` (`pi`, `claude`), your skills allowlist `claude.skills` (`<plugin>:<skill>` or `user:<skill>`, `SKILL_PART`; a bare name is refused) with `claude.pluginDirs` and `claude.skillDirs` (none that is or holds `~/.claude`) (#195), and their checks. In `src/run-options.ts`, re-exported here. |
 | `autoAnswerFor`, `MAX_SUMMARY_MINUTES` | `autoAnswer` for a folder: its own value, else the global one, else on (#208). The largest `summaryMinutes`: 1440. |
@@ -1313,6 +1327,7 @@ The permission gate's rules as the panel shows them, a pinned copy with a reason
 
 | Name | Purpose |
 | --- | --- |
+| `pickSkipsArgs` | The panel's `pickSkips` as `--pick-skips` or `--no-pick-skips` (ADR 0046), or the error: not a boolean, a CI job, or `crew-plain` with it on. Undefined gives none. |
 | `pickModeArgs` | The panel's `pickMode` as `--pick-mode <mode>` (#381), or the error: a bad mode, or any mode for a CI job. Undefined gives none. |
 | `costCapArgs`, `approvalsArgs` | The panel's `costCap` and `approvals` as `crew run` arguments, or the error. `approvals` is for a local job only. Moved here from `src/panel/runner.ts` for its file limit. |
 | `modelArgs` | The panel's `models` as `--model role=model` arguments, or the error. Moved here from `runner.ts` (400-line limit). |
@@ -2055,6 +2070,26 @@ The Board's list runs (#96): **Run a list** (tick issues in your order), and the
 | --- | --- |
 | `seenFor` | GitHub's `updatedAt` of each issue as the Board shows it, for `seen`. Start job sends it too when a skip is on (#123). |
 
+## src/panel/ui/board-filter.js
+
+The Board's search and label filters, with no DOM access (the tests import it). A filter is `{ q, labels }`: every word of `q` must appear, and an item must carry every chosen label. A job card takes the labels of its issue. A PR has no labels in the board data, so only the search applies to it.
+
+| Name | Purpose |
+| --- | --- |
+| `issueMatches` | Whether an issue passes the filter. The search reads `#number`, title, body and labels. |
+| `jobMatches` | Whether a job card passes: the search reads its title, id and issue number; the labels are those of its issue. |
+| `prMatches` | Whether a PR passes: the search reads `#number`, title, author and branch. |
+| `toggled` | The chosen labels with one added, or removed when it is there. |
+| `isFiltering` | Whether a search or a label is set. |
+| `labelGroups` | The labels in groups by the word before the colon (`area: gate` is in `area`); a label with no colon is in `General`, which comes first. Each label has its issue count. |
+| `labelSheetHtml` | The sheet the **Labels** button opens: a search box and a checklist in groups. |
+| `boardLabels` | Every label on the open issues, plus a chosen one that no issue carries now, sorted. |
+| `filterBar` | The search box, the **Labels** button with a count, the chosen labels (tap one to remove it), and `shown of total issues`. It sits outside the `data-results` part, so a refresh keeps what you typed. |
+
+## src/panel/ui/board-labels.js
+
+The DOM side of the label sheet: opens it from the **Labels** button, applies each tick to the filter at once, filters the list as you type, and **Clear**. It has no exports. Closing the sheet draws the board again.
+
 ## src/panel/ui/list-runs.js
 
 The list runs as HTML, with no DOM access (the tests import it). The Board's toolbar has one status button with a light; it opens a sheet with a card for each run: its issues, the current one, the PR, the note, and **Resume**, **Skip** and **Cancel**. The newest run that ended has **Dismiss** (#138), and a dismissed run is not shown.
@@ -2129,6 +2164,7 @@ The two phase skips in the panel (ADR 0045). Pure, no DOM, so a test reads them.
 | --- | --- |
 | `phaseDefaults` | What Settings gives a new job: `{ plan, review }` from `skipPlan` and `skipReview`. Headless and the proof of the gate never turn them on. |
 | `phaseRows` | The two switch rows, **Skip the planner** and **Skip the reviewer**, with ids `<pre>-skip-planner` and `<pre>-skip-reviewer`. `data-initial` holds what the form showed, so a save sends only a change. Used by New job (`nj`), Start job (`si`) and Settings (`s`, disabled in a folder's view). |
+| `pickSkipsRow`, `syncPhaseRows` | The **Let the AI decide** switch row (`<pre>-pick-skips`, ADR 0046), and the two phase switches made off limits while it is on (`syncPhaseRows` takes a root, so a test passes a fake). |
 | `phaseNotice` | The warning under the New job form. Red only when the review and the push approval are both skipped: nobody reads the code before the PR opens. A CI job skips no phase, so it has none. |
 
 ## src/panel/ui/pick-mode.js

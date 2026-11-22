@@ -93,6 +93,7 @@ The answer is `200` with `{ "settings": <the new settings>, "excluded": { "globa
 | --- | --- |
 | `skipPlanApproval`, `skipPushApproval`, `autoApprove`, `fileIssues` | `true` or `false`. Optional. Saving a skip drops the old `autoApprove` from the file. |
 | `skipPlan`, `skipReview` | `true` or `false`. Optional. The global default for a job that runs no planner step, or no reviewer step (ADR 0045). Not for one folder. |
+| `pickSkips` | `true` or `false`. Optional. The global default for **Let the AI decide**: the model picker decides each new job's plan and review skips (ADR 0046). Not for one folder. |
 | `models` | Object of role to model name, or to `{ "model", "fallback" }` (#117). Replaces the models of its scope. Empty clears them. A fallback equal to its model is refused. |
 | `tier2Paths` | List of globs. Replaces the Tier 2 globs of its scope. Empty clears them. Each glob is trimmed, at most 200 characters, with no control character, not starting with `/` or `!` and with no `..` segment. At most 100. |
 | `tier2Exclude` | List of built-in Tier 2 entries to leave out (#143). Replaces the list of its scope. Empty clears it. Only exact entries of the built-in list, never `risk-map.yml`, `.pi/**` or `**/product-pack.yml`, and never half of `package.json` / `**/package.json` or `.env*` / `**/.env*` or `.npmrc` / `**/.npmrc`, also with the other list. |
@@ -184,6 +185,7 @@ Body: `{ "globs": ["src/**", "/abs"] }`, at most 100 strings (400 otherwise). An
 | `engine` | `pi` or `claude` (#195). Only for `run`, not with `ci`, and `claude` is refused with `crew-plain`. |
 | `issue` | `owner/repo#N`. Only for `run`. It needs `ci`, and no `task`. |
 | `pickMode` | `cost`, `moderate` or `best` (#381). Only for `run`, `resume`, `board` (a pass or `issueNumber`) and a new `list` run; refused for a `run` with `ci` and with `listRun`. Absent: each job takes the `pickMode` of `settings.json` when it starts. A `resume` with `pickMode` follows the `costCap` rule below: with a lock holder or a waiting job the panel adds `--cap-only`, so crew only saves the mode. |
+| `pickSkips` | `true` or `false` (ADR 0046). Only for `run`, `board` (a pass or `issueNumber`) and a new `list` run; refused for a `run` with `ci`, with `crew-plain` and with `listRun`. Absent: the global setting. |
 | `costCap` | Number above 0, at most 50, or the exact string `"unlimited"` (#396; it needs `spendCapUsd`). Only for `run` and `resume`. A `resume` with `costCap` is started even while another run drives the job, when a crew process holds the job's lock or the job waits for a person: the panel then adds `--cap-only`, so crew only saves the cap and never runs the job (#113). Otherwise the busy checks apply as for any resume. |
 
 ### Examples

@@ -11,7 +11,7 @@ import { acceptProposal, markProposed } from "./flow-proposal.ts";
 import { fileTaskIssue, runTriage } from "./flow-triage.ts";
 import { doneNote, liftTier2, measureTestsBefore, noteRewrite, shapedPlanStop, pushUrlChange, tier2BlockNote, unattendedPushStop, withPushUrlNote } from "./flow-stops.ts";
 import { checkedPrBase, ciChecks, ciProposal, commitStep, filesOnStop, handOff, isRunning, lastOutput, prTitle, pushOnce, releaseIssue, reviewCount, skipsPlanStep, skipsPush, skipsReviewStep, testOnce, testsFail, testsLocally } from "./flow-steps.ts";
-import { roleStep } from "./flow-role-step.ts";
+import { pickFirst, roleStep, type RoleStepDeps } from "./flow-role-step.ts";
 import { baseAgain, denyAndGo, filedCall, onJobBranch, reviewAgain, stopped, takeUndos, tryAuto, undoDenyOf, workerAgain } from "./flow-auto.ts";
 import { checkJudged, dropCheckpoints, judgeGrant, type LayerCtx } from "./flow-judge.ts";
 import { afterReproducer } from "./flow-repro.ts";
@@ -245,6 +245,7 @@ export class Crew {
 							if (merge) return this.stop(job, "cancelled", merge);
 						}
 						if (testsLocally(job) && job.testsBefore === undefined) await prepareSandbox(job, cfg, this.docker, engine).then(() => measureTestsBefore(this.actions, job, testRunnerFor(job, this.runTests, this.docker), cfg.worktreeSetup, save)); // the planner sees them (#184); a sandbox job's in its container
+						if (job.pickSkips) await pickFirst(await this.deps(job), job, "planner", cfg); // ADR 0046: the picker decides the skips before the plan is skipped
 						if (skipsPlanStep(job)) { job.status = "working"; this.store.save(job); break; } // ADR 0045: no planner step
 						await this.step(job, "planner", cfg, plannerPrompt(job, home));
 						const local = job.ci ? undefined : await shapedPlanStop(job, home, () => this.step(job, "planner", cfg, plannerPrompt(job, home)), () => budgetStop(job, this.store), save); // #231
@@ -370,9 +371,8 @@ export class Crew {
 	}
 
 	/** Runs one role step, or continues it if the logbook shows it was cut off (src/flow-role-step.ts). */
-	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> {
-		return roleStep({ engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }, job, role, cfg, prompt);
-	}
+	private async step(job: Job, role: Role, cfg: CrewConfig, prompt: string): Promise<Step> { return roleStep(await this.deps(job), job, role, cfg, prompt); }
+	private async deps(job: Job): Promise<RoleStepDeps> { return { engine: await this.engineOf(job), store: this.store, actions: this.actions, docker: this.docker }; }
 
 	private engineOf(job: Job): Promise<Engine> {
 		return typeof this.engine === "function" ? this.engine(job) : Promise.resolve(this.engine);

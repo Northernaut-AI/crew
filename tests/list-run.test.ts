@@ -59,7 +59,7 @@ interface Options {
 	onSleep?: (h: Harness) => void;
 	access?: Record<string, string>;
 }
-type StartOpts = { pickMode?: string; issue?: number; fixPr?: number; fixBranch?: string; fixSha?: string; listRun?: string; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean; reviewComments?: unknown[]; worktree?: boolean };
+type StartOpts = { pickMode?: string; pickSkips?: boolean; issue?: number; fixPr?: number; fixBranch?: string; fixSha?: string; listRun?: string; skipPlanApproval?: boolean; skipPushApproval?: boolean; handPickedSkips?: boolean; reviewComments?: unknown[]; worktree?: boolean };
 type Harness = ReturnType<typeof harness>;
 
 /** A crew that ends each job at once, GitHub's issues, and gh for the PR reads, the fix jobs and the merge, all in memory. */
@@ -159,6 +159,16 @@ describe("list run: the pick mode (#381)", () => {
 		assert.equal(loadList(h.home, run.id)?.pickMode, "cost");
 		await driveList(h.deps, run.id);
 		assert.deepEqual(h.starts.map((s) => s.pickMode), ["cost", "cost"]);
+	});
+
+	test("pickSkips is saved on the run too: every job gets it after a resume of the run (ADR 0046)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList({ ...h.deps, jobOptions: { pickSkips: true } }, "/repo", [1, 2]);
+		assert.equal(loadList(h.home, run.id)?.pickSkips, true);
+		await driveList({ ...h.deps, jobOptions: {} }, run.id);
+		assert.deepEqual(h.starts.map((s) => s.pickSkips), [true, true]);
+		const plain = harness({ issues: [issue(1)] });
+		assert.equal("pickSkips" in (loadList(plain.home, (await createList(plain.deps, "/repo", [1])).id) ?? {}), false, "no switch: nothing saved");
 	});
 
 	test("--list <run> refuses --pick-mode: the run keeps the mode it started with", () => {

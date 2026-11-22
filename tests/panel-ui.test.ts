@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 import { MAX_COST_CAP_USD as CONFIG_MAX } from "../src/config.ts";
 import { stopText, actionLabel, actionsFor, boardColumns, improvable, STATUSES, ciChip, confirmCopy, costPercent, esc, explainStop, filterLog, folderCrumbs, folderName, formatElapsed, groupByFolder, httpsUrl, isWaiting, issuesCutNote, jobFolder, jobIssue, linkify, matchFolders, MAX_COST_CAP_USD, newJobNotice, nextAction, nextHint, parseRoute, recentFolders, relTime, routeFor, stalled, statusChip, tildePath, typedPath } from "../src/panel/ui/render.js";
 
+import { boardLabels, filterBar, isFiltering, issueMatches, jobMatches, labelGroups, labelSheetHtml, prMatches, toggled } from "../src/panel/ui/board-filter.js";
 import { BUILTIN_REASONS, builtinRow, builtinRows, dropNote, excludeSheet, nextExclude, ownGlobs, pathsList, tier2Lines, tier2PathsChange, tier2Section } from "../src/panel/ui/riskmap.js";
 import { tier2Builtins } from "../src/ci-checks.ts";
 import { riskMap } from "../src/panel/server.ts";
@@ -23,7 +24,7 @@ import { learnMore, SECTIONS, sectionHeads, sectionNav, sectionOf, sectionValues
 const ui = (f: string) => readFileSync(new URL(`../src/panel/ui/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 /** Every stylesheet of the panel, in the order the pages load them. */
 const allCss = () => ["app.css", "board.css", "settings.css", "jobs.css", "threads.css", "design.css", "docs.css"].map(ui).join("\n");
-const uiCode = () => ["app.js", "board.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "list-runs.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js"].map(ui).join("\n");
+const uiCode = () => ["app.js", "board.js", "board-filter.js", "board-labels.js", "core.js", "picker.js", "screens.js", "settings.js", "models.js", "list.js", "list-runs.js", "riskmap.js", "riskmap-edit.js", "asks.js", "budget.js", "layers.js", "merge.js", "inbox.js", "jobs.js", "thread.js", "thread-view.js", "composer.js", "chat.js"].map(ui).join("\n");
 const ID = "j202611021906ab12";
 
 describe("panel UI helpers", () => {
@@ -757,6 +758,67 @@ describe("panel folders", () => {
 	});
 });
 
+describe("panel board filter", () => {
+	const issue = (number: number, title: string, labels: string[], body = "") => ({ number, title, labels, body });
+	const f = (q = "", labels: string[] = []) => ({ q, labels });
+
+	test("the search reads number, title, body and labels, every word, any case", () => {
+		const i = issue(12, "Fix Login", ["bug"], "the token expires");
+		for (const q of ["", "login", "FIX login", "#12", "token", "bug", "token bug"]) assert.ok(issueMatches(i, f(q)), q);
+		for (const q of ["logout", "login zzz", "#13"]) assert.ok(!issueMatches(i, f(q)), q);
+	});
+
+	test("chosen labels must all be on the issue", () => {
+		const i = issue(1, "a", ["bug", "area: gate"]);
+		assert.ok(issueMatches(i, f("", ["bug"])));
+		assert.ok(issueMatches(i, f("", ["bug", "area: gate"])));
+		assert.ok(!issueMatches(i, f("", ["bug", "ux"])));
+		assert.ok(!issueMatches({ number: 2, title: "b" } as never, f("", ["bug"])), "an issue with no labels fails a label filter");
+	});
+
+	test("a job takes the labels of its issue; a PR is only searched", () => {
+		const j = { id: "j1" };
+		assert.ok(jobMatches(j, "Add filters", issue(5, "x", ["ux"]), f("filters", ["ux"])));
+		assert.ok(!jobMatches(j, "Add filters", issue(5, "x", ["bug"]), f("", ["ux"])));
+		assert.ok(!jobMatches(j, "Add filters", undefined, f("", ["ux"])), "a job with no known issue fails a label filter");
+		const p = { number: 9, title: "Board search", author: "ann", head: "crew/9" };
+		assert.ok(prMatches(p, f("board ann")));
+		assert.ok(prMatches(p, f("", ["ux"])), "labels do not hide PRs");
+		assert.ok(!prMatches(p, f("zzz")));
+	});
+
+	test("labels sit in groups by their prefix, General first, each with its issue count", () => {
+		const issues = [issue(1, "a", ["bug", "area: gate", "priority: high"]), issue(2, "b", ["area: gate", "area: panel"])];
+		assert.deepEqual(labelGroups(issues, ["zeta"]).map((g) => g.group), ["General", "area", "priority"]);
+		assert.deepEqual(labelGroups(issues, []).find((g) => g.group === "area")?.labels, [{ name: "area: gate", count: 2 }, { name: "area: panel", count: 1 }]);
+		assert.deepEqual(labelGroups(issues, ["zeta"])[0]?.labels.map((l: { name: string }) => l.name), ["bug", "zeta"], "a chosen label nobody carries stays, so it can be turned off");
+		assert.deepEqual(boardLabels([issue(1, "a", ["b", "a"]), issue(2, "c", ["a"])], ["z"]), ["a", "b", "z"]);
+	});
+
+	test("the sheet ticks the chosen labels and escapes names", () => {
+		const html = labelSheetHtml([issue(1, "a", ["bug", "<b>x"])], ["bug"]);
+		assert.match(html, /data-bl="bug" checked/);
+		assert.doesNotMatch(html, /data-bl="&lt;b&gt;x" checked/);
+		assert.match(html, /data-bl="&lt;b&gt;x"/);
+		assert.match(html, /id="bl-q"/);
+		assert.match(html, /data-close>Show issues/);
+	});
+
+	test("the bar has search and a Labels button with a count; chosen labels show with a remove button, outside data-results", () => {
+		assert.deepEqual([toggled(["a"], "b"), toggled(["a", "b"], "a")], [["a", "b"], ["b"]]);
+		assert.ok(!isFiltering(f(" ")) && isFiltering(f("x")) && isFiltering(f("", ["a"])));
+		const bar = filterBar([issue(1, "a", ["bug"])], f("q", ["bug"]), 1, 4);
+		assert.match(bar, /id="b-q"[^>]*value="q"/);
+		assert.match(bar, /data-board-labels[^>]*>Labels <span class="badge"[^>]*>1</);
+		assert.match(bar, /data-board-label="bug"[^>]*aria-label="Remove label bug"/);
+		assert.match(bar, /1 of 4 issues/);
+		assert.match(bar, /data-board-clear/);
+		const idle = filterBar([], f(), 0, 0);
+		assert.doesNotMatch(idle, /data-board-clear|sel-row|badge/);
+		assert.doesNotMatch(bar, /data-results/);
+	});
+});
+
 describe("panel board columns", () => {
 	const j = (o: object) => ({ id: "j1", repo: "/r", branch: "crew/1", status: "working", costTotal: 0, costCap: 5, ...o });
 	const i = (number: number) => ({ number, title: `i${number}`, blockers: [] });
@@ -836,7 +898,7 @@ describe("panel board columns", () => {
 		const code = ui("board.js");
 		assert.match(code, /function prCard\(p, me\)[^]*?\$\{assigneeChips\(p\.assignees, me\)\}/);
 		assert.match(code, /const assigneeChips = [^\n]*Assigned to you[^\n]*Assigned to \$\{esc\(others\.join\(", "\)\)\}/);
-		assert.match(code, /cols\.prs\.map\(\(p\) => prCard\(p, gh\.viewer\)\)/);
+		assert.match(code, /cols\.prs\.filter\([^\n]*\.map\(\(p\) => prCard\(p, gh\.viewer\)\)/);
 	});
 
 	test("the CI chip says it in words", () => {
@@ -1370,7 +1432,7 @@ describe("fewer approvals on the panel (#188, #116, #189)", () => {
 		const sw = readFileSync(new URL("../src/panel/ui/sw.js", import.meta.url), "utf8");
 		assert.match(sw, /"\/merge\.js"/);
 		assert.match(sw, /"\/settings-sections\.js"/, "the Settings sections module (S6)");
-		assert.match(sw, /crew-panel-v59/);
+		assert.match(sw, /crew-panel-v62/);
 		assert.match(sw, /"\/phase\.js"/, "ADR 0045: the phase skips module");
 		assert.match(sw, /"\/claude-skills\.js"/, "#346: the Skills and plugins section's modules");
 		assert.match(sw, /"\/claude-skills-edit\.js"/);

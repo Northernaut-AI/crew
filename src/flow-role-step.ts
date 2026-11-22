@@ -35,6 +35,16 @@ export interface RoleStepDeps {
 }
 
 /**
+ * The model picker's steps before a new planner, worker or reviewer step: the first pick, after the plan, after a round came back
+ * (ADR 0037). The flow also calls it before it reads `skipsPlanStep`, so a job with `pickSkips` knows its skips first (ADR 0046).
+ */
+export async function pickFirst(d: RoleStepDeps, job: Job, role: Role, cfg: CrewConfig): Promise<void> {
+	takePickMode(job, d.store.dir); // a mode a person sent while it ran (#381): this pick uses it
+	const picked = await pickModels(job, cfg, role, (p, again) => roleStep(d, job, "picker", cfg, p, again), () => d.store.save(job), () => d.store.list(), dirname(d.store.dir));
+	if (picked && cancelRequested(d.store.dir, job.id)) throw new Error("the job was stopped while the model picker ran"); // the loop's catch returns the job
+}
+
+/**
  * Runs one role step of `job`, or continues it if the logbook shows it was cut off. Moved here from src/flow.ts for its file limit. At a
  * new step's start: its model (a reviewer on the model that wrote the code gets another, #181), and for a worker or reviewer the person's
  * precedents in the repo (#180) and every local branch's tip, so a step that leaves the job branch can be put back only when it moved
@@ -45,11 +55,7 @@ export interface RoleStepDeps {
 export async function roleStep(d: RoleStepDeps, job: Job, role: Role, cfg: CrewConfig, prompt: string, pick?: Step["pick"]): Promise<Step> {
 	const existing = job.steps.find((s) => s.role === role && s.round === job.round && s.pick === pick);
 	if (existing?.status === "done") return existing;
-	if (!existing && PICK_ROLES.includes(role)) {
-		takePickMode(job, d.store.dir); // a mode a person sent while it ran (#381): this pick uses it
-		const picked = await pickModels(job, cfg, role, (p, again) => roleStep(d, job, "picker", cfg, p, again), () => d.store.save(job), () => d.store.list(), dirname(d.store.dir)); // first, after the plan, after a round came back (ADR 0037)
-		if (picked && cancelRequested(d.store.dir, job.id)) throw new Error("the job was stopped while the model picker ran"); // the loop's catch returns the job
-	}
+	if (!existing && PICK_ROLES.includes(role)) await pickFirst(d, job, role, cfg);
 	cfg = applyPicks(cfg, job);
 	const followUp = existing?.status === "running" ? existing.planFix?.prompt : undefined;
 	if (role !== "picker") {
