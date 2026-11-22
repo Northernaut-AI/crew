@@ -249,6 +249,7 @@ Helpers of the dispatcher.
 
 | Name | Purpose |
 | --- | --- |
+| `MAX_TEST_FIXES` | 2: how many worker rounds in a row may go to a failing test before a person decides. One limit for the dispatcher and `crew bench` (#347). |
 | `releaseIssue` | A cancelled job takes back the assignment crew made, once: the flag is cleared after. If that fails, the job stays cancelled and its note says so. |
 | `lastOutput` | The last finished output of a role, without its issue blocks. |
 | `prTitle`, `prBody`, `ciPrBody` | The PR text. |
@@ -409,16 +410,15 @@ The model picker's picks (ADR 0037), and each entry's past results (#374). Pure:
 | `parsePicks` | The picker's answer: exactly one `crew-picks` block of `{ role: { model, why } }`. A role is picked only for an exact list entry with a why; everything else adds to `problem`. Never throws. With a third argument, the worker entry that ran the round that came back (#414), the worker's optional `move` is checked against its pick (`checkMove`): a wrong move adds to `problem` and the pick stays; a right one is returned as `move`. |
 | `pickedWhy` | A new step's `modelWhy` from the picks: who chose its model, or why the picker did not. A picker step's names the job's pick mode (`pickModeWhy`, #381). |
 | `pastResults`, `PAST_PICK_JOBS`, `readPastResults` | One line per list entry for the picker's prompt (#374): of the last `PAST_PICK_JOBS` (20) done jobs of the job's folder (`jobRepo`, so a worktree job counts) created before the job, those with a done step of that role on exactly that entry (a fallback step counts for the model it ran on). For the worker and the reviewer: was the first review from that round an approve (`reviewVerdict` on `withoutFindings`; a person's approve does not count), the review rounds, and the role's cost on the entry, as means; the mean cost leaves out a job with a step of cost 0, a spend the engine did not measure, and says how many (#419), or is "cost unknown" when every job has one. The planner gets the job count and the mean cost only (#412). "no past jobs" when none. `readPastResults` takes a reader for the job files: when it throws, one "past results unknown" line says why, so neither a job's pick nor `crew bench --picker` stops for a broken job file. |
-| `costRanks`, `costLines`, `readPickFacts`, `CostRank` | Each entry's relative cost for the picker's prompt (#410). `costRanks` gives, for each role's list, a map from entry to `CostRank` (`rank`, `of`, and `median` or `above`/`below`), or `undefined` for an entry with no rank. The median is of the done steps of that role on exactly that entry, over every folder and job status, with a cost above 0 (#419: 0 is a spend the engine did not measure); an even count takes the mean of the two middle values. An entry with no step is placed just above the dearest lower level, or else just below the cheapest higher level, of the same model (`sameModel`); with none, or with no level, it has no rank. Equal medians share a rank. `costLines` turns that into the prompt lines: "cost rank 2 of 5, median $0.61 per step", "no steps yet: it costs more than X, the same model at a lower level", or "cost unknown". `readPickFacts` gives `past` (`readPastResults`), `entries` (`costLines`) and `ranks` (the `costRanks` map, for the ladder of #414; none when the job files are unusable) from one read of the job files, never counts the job's own steps, and on a read error gives the "past results unknown" line and "cost unknown" on every entry. A job file that parses but has no `steps` also gives "cost unknown" on every entry (`costRanks` reads the jobs of every folder), and the pick goes on. |
+| `costRanks`, `costLines`, `readPickFacts`, `CostRank` | Each entry's relative cost for the picker's prompt (#410). `costRanks` gives, for each role's list, a map from entry to `CostRank` (`rank`, `of`, and `median` or `above`/`below`), or `undefined` for an entry with no rank. The median is of the done steps of that role on exactly that entry, over every folder and job status, with a cost above 0 (#419: 0 is a spend the engine did not measure); an even count takes the mean of the two middle values. An entry with no step is placed just above the dearest lower level, or else just below the cheapest higher level, of the same model (`sameModel`); with none, or with no level, it has no rank. Equal medians share a rank. `costLines` turns that into the prompt lines: "cost rank 2 of 5, median $0.61 per step", "no steps yet: it costs more than X, the same model at a lower level", or "cost unknown". `readPickFacts` gives `past` (`readPastResults`), `entries` (`costLines`) and `ranks` (the `costRanks` map, for the ladder of #414; none when the job files are unusable) from one read of the job files, never counts the job's own steps, and on a read error gives the "past results unknown" line and "cost unknown" on every entry. A job file of the wrong shape is a read error too (`readJob`, #420), and the pick goes on. |
 
 ## src/pick-back.ts
 
-A round that came back picks the smallest move that fixes the cause (#414, ADR 0037). Pure: it imports `sameModel` and types only. `src/flow-pick.ts` reads the job, `src/prompts.ts` places the lines.
+A round that came back picks the smallest move that fixes the cause (#414, ADR 0037). Pure: it imports `sameModel`, `levelOf` and types only. `src/flow-pick.ts` reads the job, `src/prompts.ts` places the lines.
 
 | Name | Purpose |
 | --- | --- |
 | `PICK_MOVES` | The four moves of a later pick for the worker: `same`, `level`, `model`, `env`. |
-| `LEVELS`, `levelOf` | The reasoning levels, cheapest first (`off` to `max`), and an entry's place in them; undefined for an entry with no level. `costRanks` uses them too. |
 | `ladder`, `ladderLines` | The two ways up from an entry on its role's list. Level up: the same model at the lowest listed level above. Model up: another model at its lowest level on the list; the nearest one that costs more when `costRanks` has a rank for the entry, else the first other model in list order. An entry at its top level has no level up. `ladderLines` writes one prompt line for each tried entry. |
 | `envLines` | The last worker step's gate facts: commands and paths blocked or refused with the rule id, asks, refusals that cannot be granted, other refusals, and no new commit. At most three of each kind. One line that says so when there is none. |
 | `backRule` | The decision rule of a round that came back: five rows (environment, small slip, reasoning gap, capability gap, same problem twice), the one-move line and the `move` instruction. The mode adds one `Bias:` line: `cost` prefers rows 1 to 3, `moderate` is the table as written, `best` may jump in row 4. No mode is `best`. |
@@ -577,7 +577,8 @@ Moved from `src/engines/durable-gate.ts`, which re-exports every name here. Impo
 
 | Name | Purpose |
 | --- | --- |
-| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job and its gate log folder (`jobs/<id>/`). |
+| `Store` | The logbook. `save` writes atomically, `load` reads one job, `list` reads all jobs, oldest first, `remove` deletes a finished job and its gate log folder (`jobs/<id>/`). `load` and `list` read each file with `readJob`. |
+| `readJob` | One job file, checked (#420): it must parse, and have `id`, `status` and `createdAt` strings and a `steps` list. Else it throws one error that names the file and the missing fields. A bad file is not skipped: the job file is the only record that a board issue is taken (#79), so a job left out could start a second job for its issue. The picker reads such an error as "past results unknown" and "cost unknown" (`readPickFacts`). |
 | `DELETABLE` | The statuses that `Store.remove` accepts. |
 | `fromOthersIssue` | Other people wrote the job's issue: a board or issue job, not an issue crew opened for your own New job task (`issueOpened`, #317). Every trust check reads it: the skips, auto merge, the judge, `runTests`, the sandbox list, filing and the coach. |
 | `holdsIssue` | A job that still holds a board or CI issue (it did not give it back): never deleted, so the issue is not started twice. |
@@ -2565,8 +2566,18 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 
 | Name | What it does |
 |---|---|
-| `firstWorker` | The commit before the job's first worker step. |
-| `workBase` | Where the job's work starts: the merged base (`syncedSha`, #131), else `firstWorker`. Moved from `src/flow-auto.ts` so `src/issues.ts` can use it without an import cycle. |
+| `firstWorker` | The commit before the job's first worker step. `crew bench`'s `startCommit` and crew improve read it. |
+| `workBase` | Where the job's work starts: the merged base (`syncedSha`, #131), else `firstWorker`. Moved from `src/flow-auto.ts` so `src/issues.ts` can use it without an import cycle. The one copy of this rule (#332): the host test run's setup check (`testOnce`), the review's base (`reviewBase`), the judge's diff, the stop list before an unattended push and crew improve's review samples read it too. |
+
+## `src/reasoning.ts`
+
+Pi's reasoning levels (#416). The one list in `src/`; the panel's browser code keeps its own copy in `src/panel/ui/models.js`, and `tests/reasoning.test.ts` keeps the two equal.
+
+| Name | What it does |
+|---|---|
+| `REASONING_LEVELS`, `ReasoningLevel` | The levels, cheapest first: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
+| `splitModel` | A model entry as `{ id, level }`: the `:level` at the end, if it is one of the list. Any other tail stays in the name (`x/y:free`), with level `""`. `sameModel` compares the `id`s, `higherLevel` reads the `level`. |
+| `levelOf` | An entry's place in the list; undefined for an entry with no level. The picker's cost order (`costRanks`) and its ladder (`src/pick-back.ts`) use it. |
 
 ## `src/review-gh.ts`
 

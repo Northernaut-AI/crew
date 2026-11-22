@@ -1,5 +1,6 @@
 import { sameModel } from "./config.ts";
 import type { CostRank } from "./model-picks.ts";
+import { levelOf } from "./reasoning.ts";
 import type { CommandAsk, PickMode, PickMove, Step } from "./types.ts";
 
 /**
@@ -10,15 +11,6 @@ import type { CommandAsk, PickMode, PickMove, Step } from "./types.ts";
 
 /** The moves a later pick may name for the worker: the same entry, one level up, one model up, or the same entry because the environment is the cause. */
 export const PICK_MOVES: readonly PickMove[] = ["same", "level", "model", "env"];
-
-/** The reasoning levels, cheapest first. A copy of the list in `sameModel` (src/config.ts): the ladder and `costRanks` need the order. */
-export const LEVELS: readonly string[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-/** An entry's level in `LEVELS`; undefined for an entry with no level. */
-export const levelOf = (entry: string): number | undefined => {
-	const i = LEVELS.indexOf(entry.slice(entry.lastIndexOf(":") + 1));
-	return entry.includes(":") && i >= 0 ? i : undefined;
-};
 
 /** An entry with no level counts as below the lowest one. */
 const rankLevel = (entry: string): number => levelOf(entry) ?? -1;

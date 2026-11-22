@@ -15,6 +15,7 @@ import { fromOthersIssue } from "./store.ts";
 import { addFindings, withoutFindings } from "./issues.ts";
 import { type Actions, type CiState, type CommandAsk, type Engine, type Job, PrBaseMismatch, type Role, type Step, type StepRequest, type StepResult, type TestRunner } from "./types.ts";
 import { UNLIMITED } from "./config.ts";
+import { workBase } from "./work-base.ts";
 
 /** Helpers for the dispatcher in flow.ts: step output lookup, the PR title and body, the CI proposal, the checks on what a human chooses. */
 
@@ -33,6 +34,9 @@ export const reviewCount = (job: Job) => job.steps.filter((s) => s.role === "rev
  * opt-in existed (it has `testCommand` but no `runTests`).
  */
 export const testsLocally = (job: Job) => !job.ci && !!job.testCommand && job.runTests === true && !fromOthersIssue(job) && !job.pushTo;
+
+/** How many worker rounds in a row may go to a failing test before a person decides. One limit for the dispatcher and `crew bench` (#347). */
+export const MAX_TEST_FIXES = 2;
 
 /** The tests fail, and they passed before this job started: this job caused it. A job crew moved into a worktree (#115, review I4) gates anyway: there they may not run before. */
 export const testsFail = (job: Job) => !!job.tested && job.tested.exitCode !== 0 && (job.testsBefore === 0 || job.baseRepo !== undefined);
@@ -105,7 +109,7 @@ export async function runTestsTidy(actions: TidyActions | undefined, repo: strin
 export async function testOnce(job: Job, sha: string, runTests: TestRunner, save: () => void, actions?: TidyActions & Pick<Actions, "changedFiles">): Promise<void> {
 	if (job.tested?.sha === sha) return;
 	const { exitCode, output } = await runTestsTidy(actions, job.repo, job.testCommand!, runTests);
-	const base = job.syncedSha ?? job.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore; // the merged base: what came from main is not this diff (#131)
+	const base = workBase(job); // the merged base: what came from main is not this diff (#131); one rule with the review and the push (#332)
 	const changed = actions && base ? await actions.changedFiles(job.repo, base, sha).catch(() => undefined) : undefined;
 	const setup = changed?.filter((f) => TEST_SETUP.test(f) || (TEST_FILE.test(f) && !existsSync(join(job.repo, f))));
 	job.tested = { sha, exitCode, ...(exitCode !== 0 && output ? { output: redact(output) } : {}), ...(setup?.length ? { setupChanged: setup.slice(0, 10) } : {}) };

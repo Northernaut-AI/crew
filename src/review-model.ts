@@ -1,4 +1,5 @@
 import { type CrewConfig, sameModel } from "./config.ts";
+import { type ReasoningLevel, splitModel } from "./reasoning.ts";
 import type { Job, Role } from "./types.ts";
 
 /**
@@ -8,13 +9,12 @@ import type { Job, Role } from "./types.ts";
  * to act on. Also the judge's model (#208): the reviewer's when it differs from the worker's.
  */
 
-const LEVEL = /:(off|minimal|low|medium|high|xhigh|max)$/;
-const HIGHER: Record<string, string> = { off: "high", minimal: "high", low: "high", medium: "high", high: "xhigh", xhigh: "max", max: "max" };
+const HIGHER: Record<ReasoningLevel, ReasoningLevel> = { off: "high", minimal: "high", low: "high", medium: "high", high: "xhigh", xhigh: "max", max: "max" };
 
 /** The same model at a higher reasoning level: `:high`, or one above the level it has. */
 export const higherLevel = (model: string): string => {
-	const m = LEVEL.exec(model);
-	return `${m ? model.slice(0, m.index) : model}:${m ? HIGHER[m[1]] : "high"}`;
+	const { id, level } = splitModel(model);
+	return `${id}:${level ? HIGHER[level] : "high"}`;
 };
 
 /** A new step's model: its role's, but a reviewer's changes as above, with why (`modelWhy`). With no other model, the job's PR body says so (`sameModelReview`). */

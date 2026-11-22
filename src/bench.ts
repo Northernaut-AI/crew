@@ -4,7 +4,7 @@ import { spendingLeftUsd } from "./budget.ts";
 import { settingsTier2Globs } from "./ci-checks.ts";
 import { applyPicks, type CrewConfig } from "./config.ts";
 import { envReaderFor, jobRepo, precedentsFor } from "./decisions.ts";
-import { allowedFor, runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
+import { allowedFor, MAX_TEST_FIXES, runTestsTidy, skipsPlan, skipsPush, testsLocally } from "./flow-steps.ts";
 import { isFinished, RealRepoTouched } from "./improve/index.ts";
 import { BudgetExceeded, STEP_RESERVE_USD, TrialRunner, trialRules, type TrialSpend } from "./improve/trial.ts";
 import type { TrialEnv } from "./improve/types.ts";
@@ -20,6 +20,7 @@ import { alive } from "./panel/proc.ts";
 import { newJobId, type Store } from "./store.ts";
 import { GitActions } from "./actions.ts";
 import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types.ts";
+import { firstWorker } from "./work-base.ts";
 
 /**
  * `crew bench` (#178, ADR 0025): past finished jobs again, with today's skills, prompts and models, each on the engine it saved (#195), to measure a change before it
@@ -32,8 +33,6 @@ import type { Actions, Engine, Job, Role, StepResult, TestRunner } from "./types
  */
 
 export const BENCH_LAST = 5;
-/** As src/flow.ts: worker rounds in a row for a failing test before a person decides. */
-const MAX_TEST_FIXES = 2;
 
 /** The trial work crew bench needs: improve's, and the removal of a trial's worktree and branch. */
 export type BenchEnv = Pick<TrialEnv, "worktree" | "headOf" | "fingerprint" | "branchOf" | "commitAll"> & { removeWorktree(repo: string, name: string, branch: string, tip: string): Promise<void> };
@@ -114,7 +113,7 @@ export interface BenchRun extends TrialSpend {
 
 const plan = (j: Job) => j.steps.find((s) => s.role === "planner" && s.status === "done")?.output;
 /** The commit a job started from, as crew improve takes it. */
-export const startCommit = (j: Job): string | undefined => j.steps.find((s) => s.role === "worker" && s.headBefore)?.headBefore;
+export const startCommit = firstWorker;
 /** A fix job (`fix-pr`, its conflicts or review comments) is left out: its replay would lack the PR, the merge or the threads. */
 const benchable = (j: Job) => isFinished(j) && !j.ci && !j.pushTo && !j.mergeBase && !j.reviewComments && j.fixPr === undefined && !!plan(j) && !!startCommit(j);
 

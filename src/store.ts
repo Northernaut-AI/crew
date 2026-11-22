@@ -50,7 +50,7 @@ export class Store {
 	load(id: string): Job {
 		const file = join(this.dir, `${id}.json`);
 		if (!existsSync(file)) throw new Error(`No job ${id}`);
-		return JSON.parse(readFileSync(file, "utf8")) as Job;
+		return readJob(file);
 	}
 
 	/** Removes the job file only. The CLI removes its worktree first; its branch stays. */
@@ -68,9 +68,27 @@ export class Store {
 	list(): Job[] {
 		return readdirSync(this.dir)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => JSON.parse(readFileSync(join(this.dir, f), "utf8")) as Job)
+			.map((f) => readJob(join(this.dir, f)))
 			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	}
+}
+
+/**
+ * One job file, with the fields every caller reads checked (#420): `id`, `status` and `createdAt` strings and a `steps` list. A bad file
+ * throws one error that names it. It is not skipped: a job file is the only record that a board issue is taken (#79), so a job that
+ * `list()` left out could start a second job for its issue.
+ */
+export function readJob(file: string): Job {
+	let job: unknown;
+	try {
+		job = JSON.parse(readFileSync(file, "utf8"));
+	} catch (e) {
+		throw new Error(`crew cannot read the job file ${file}: ${e instanceof Error ? e.message : String(e)}. Fix it, or move it out of the jobs folder.`);
+	}
+	const j = (typeof job === "object" && job !== null ? job : {}) as Record<string, unknown>;
+	const bad = [...(["id", "status", "createdAt"] as const).filter((k) => typeof j[k] !== "string"), ...(Array.isArray(j.steps) ? [] : ["steps"])];
+	if (bad.length) throw new Error(`the job file ${file} is not a crew job: no ${bad.join(", ")}. Fix it, or move it out of the jobs folder.`);
+	return job as Job;
 }
 
 export function newJobId(now = new Date()): string {
