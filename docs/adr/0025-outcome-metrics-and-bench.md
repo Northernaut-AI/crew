@@ -7,7 +7,7 @@ Deciders: Furkan, oecer
 ## Context
 The owner wants crew to call a person only when it is really necessary (ADR 0023). Nothing measures whether that works: `crew stats` shows status, step time and cost (#177). A change to a skill, a prompt, a model or the engine (#172) has no fair measure before it ships either (#178).
 
-Most facts are in crew's home already: each job file (`steps`, `round`, `verdict`, `answers`, `checkpoints`, `prUrl`, `pushedSha`, `autoPushed`), `decisions.jsonl` (a job's `outcome`, `reverted`). One fact is not: a job file holds only its current status, so the stops a person answered in the past are gone once the job goes on. Limits: no network for metrics, no new dependency, every source file at most 400 lines, and nothing a step can write.
+Most facts are in crew's home already: each job file (`steps`, `round`, `verdict`, `answers`, `checkpoints`, `prUrl`, `pushedSha`, `autoPushed`), `decisions.jsonl` (a job's `outcome`, `reverted`). One fact is not: a job file holds only its current status, so the stops a person answered in the past are gone once the job goes on. Limits: no network for metrics, no new dependency, every source file at most 400 lines (ADR 0049 replaced that limit with a byte cap), and nothing a step can write.
 
 ## Decision
 **A person touch** is one answer of a person to a job that waited for one: `crew approve`, `crew reject` and `crew resume` of a stopped job (CLI or panel). Its cause is the stop it answered:

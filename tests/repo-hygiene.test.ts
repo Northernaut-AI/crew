@@ -6,6 +6,10 @@ import { ciAllowedCommands, resolveTestCommand } from "../src/ci-pack.ts";
 import { DEFAULTS } from "../src/config.ts";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+/** The source file cap (ADR 0049). Lower it when a change splits the largest file. */
+const MAX_SOURCE_BYTES = 30000;
+/** UTF-8 bytes with LF line ends, so a Windows checkout (CRLF) measures the same as Linux. */
+const sourceBytes = (text: string) => Buffer.byteLength(text.replaceAll("\r\n", "\n"), "utf8");
 
 describe("repo hygiene", () => {
 	test("README model table matches DEFAULTS", () => {
@@ -59,11 +63,16 @@ describe("repo hygiene", () => {
 		assert.match(read("docs/handbook/getting-started.md"), /It sets the Git hooks folder, installs the dev dependencies \(`npm ci --include=dev --ignore-scripts`\) and runs the tests\./);
 	});
 
-	test("no source file over 400 lines", () => {
+	test("sourceBytes counts LF bytes, so CRLF and LF give the same size (#406)", () => {
+		assert.equal(sourceBytes("a\r\nb\n"), 4);
+		assert.equal(sourceBytes("é\n"), 3);
+	});
+
+	test(`no source file over ${MAX_SOURCE_BYTES} bytes (#406, ADR 0049)`, () => {
 		const big = (readdirSync(new URL("../src", import.meta.url), { recursive: true }) as string[])
 			.filter((f) => f.endsWith(".ts") || /^panel[\\/]ui[\\/].*\.js$/.test(f))
-			.map((f) => [f, read(`src/${f}`).split("\n").length - 1] as const)
-			.filter(([, n]) => n > 400);
+			.map((f) => [f, sourceBytes(read(`src/${f}`))] as const)
+			.filter(([, n]) => n > MAX_SOURCE_BYTES);
 		assert.deepEqual(big, []);
 	});
 
