@@ -149,7 +149,7 @@ export function runArgs(args: string[], cwd = process.cwd()): { task: string; re
 		return args.includes(on) ? true : args.includes(off) ? false : undefined;
 	};
 	const task = positional(args, RUN_VALUE_OPTIONS).join(" ").trim();
-	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-plan | --no-skip-plan] [--skip-review | --no-skip-review] [--pick-skips | --no-pick-skips] [--skip-merge-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>] [--pick-mode <cost|moderate|best>]');
+	if (!task) throw new Error('usage: crew run "<task>" [--repo <path>] [--base <branch>] [--cost-cap <usd or unlimited>] [--no-issues | --file-issues] [--auto-approve | --no-auto-approve] [--skip-plan-approval | --no-skip-plan-approval] [--skip-push-approval | --no-skip-push-approval] [--skip-plan | --no-skip-plan] [--skip-review | --no-skip-review] [--pick-skips | --no-pick-skips] [--skip-merge-approval] [--run-tests | --no-run-tests] [--triage | --no-triage] [--file-enhancements | --no-file-enhancements] [--engine <pi|claude>] [--approvals <ask|list>] [--model <role>=<model>] [--pick-mode <cost|moderate|best>]');
 	const costCap = parseCostCap(optionValue(args, "--cost-cap"));
 	const pickMode = pickModeArg(args);
 	const noIssues = choice("--no-issues", "--file-issues");

@@ -62,7 +62,7 @@ export function parseCostCap(text: string | undefined): CostCap | undefined {
 	return checkCostCapValue(text === UNLIMITED ? UNLIMITED : Number(text), "--cost-cap", text);
 }
 
-/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]` */
+/** `crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd or unlimited>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]` */
 export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const valueOf = (opt: string) => optionValue(args, opt);
 	if (args.includes("--no-issues")) throw new Error("--no-issues is for local jobs; a CI job files issues only with --file-issues");
@@ -77,7 +77,7 @@ export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	const task = positionalCi(args).join(" ").trim();
 	if (issue && !ISSUE_REF.test(issue)) throw new Error(`--issue must look like owner/repo#123, got ${issue}`);
 	if ([issue, taskFile, task].filter(Boolean).length !== 1) {
-		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]');
+		throw new Error('usage: crew run --ci (--issue <owner/repo#N> | --task-file <file> | "<task>") [--handoff <dir>] [--cost-cap <usd or unlimited>] [--confirm-pr] [--run-hooks] [--file-issues] [--model <role>=<model>] [--repo <path>] [--result <file>]');
 	}
 	return {
 		repo: resolve(valueOf("--repo") ?? cwd), ...(issue ? { issue } : {}), ...(taskFile ? { taskFile: resolve(taskFile) } : {}), ...(task ? { task } : {}),
@@ -86,11 +86,13 @@ export function parseCiArgs(args: string[], cwd = process.cwd()): CiArgs {
 	};
 }
 
+/** The task words. Any other `--` word is refused (#393): the value of an option crew does not know would join the task. */
 function positionalCi(args: string[]): string[] {
 	const out: string[] = [];
 	for (let i = 0; i < args.length; i++) {
 		if (["--repo", "--issue", "--task-file", "--result", "--handoff", "--cost-cap", "--model"].includes(args[i])) i++;
 		else if (!args[i].startsWith("--")) out.push(args[i]);
+		else if (!["--ci", "--confirm-pr", "--run-hooks", "--file-issues"].includes(args[i])) throw new Error(`unknown option ${args[i]} for crew run --ci (see crew help)`);
 	}
 	return out;
 }

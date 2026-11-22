@@ -23,7 +23,7 @@ test("runArgs: task, repo and options, in any order", () => {
 });
 
 test("runArgs: refuses what it cannot honour, instead of ignoring it", () => {
-	assert.throws(() => runArgs(["--repo", "/r"], "/cwd"), /usage/);
+	assert.throws(() => runArgs(["--repo", "/r"], "/cwd"), /usage: .*\[--cost-cap <usd or unlimited>\]/, "#402: as the help says");
 	assert.throws(() => runArgs(["x", "--cost-cap", "lots"], "/cwd"), /--cost-cap/);
 	assert.throws(() => runArgs(["x", "--cost-cap"], "/cwd"), /--cost-cap/);
 	assert.equal(runArgs(["x", "--cost-cap", "unlimited"], "/cwd").costCap, "unlimited", "#396");
@@ -409,4 +409,15 @@ test("crew board --issue goes on into auto merge when its job ends at done, as c
 	const src = readFileSync(join(import.meta.dirname, "..", "src", "board-cli.ts"), "utf8");
 	assert.match(src, /const \{ job, warnings \} = await startIssue\([^]*?driveAutoMerge\(await o\.merges\(\), job\.id\)/);
 	assert.match(readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8"), /boardMain\(rest, \{ store, home, getCrew, summary, merges \}\)/);
+});
+
+test("board --issue with the push skip says the PR opens, not a draft one: crew opens it ready and may merge it (#425)", () => {
+	const cli = readFileSync(new URL("../src/board-cli.ts", import.meta.url), "utf8");
+	assert.match(cli, /Push approval is skipped for this job: an approving review opens the PR with no person\./);
+	assert.doesNotMatch(cli, /draft PR with no person/);
+	const ui = readFileSync(new URL("../src/panel/ui/board.js", import.meta.url), "utf8");
+	const on = /id="si-skip-push-on">([^<]*)</.exec(ui)?.[1] ?? "";
+	assert.match(on, /opens the PR/);
+	assert.match(on, /Merge my PRs/);
+	assert.doesNotMatch(on, /draft|never merges/i);
 });

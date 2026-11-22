@@ -140,7 +140,7 @@ function startIssueSheet(i) {
 				<input type="checkbox" role="switch" id="si-skip-plan" class="switch" aria-describedby="si-skip-plan-off si-skip-plan-on si-skip-note si-text-note"${on.plan ? " checked" : ""}></div>
 			<div class="setting"><div class="grow"><label for="si-skip-push">Skip push approval</label>
 				<p class="when-off" id="si-skip-push-off">Crew stops for you after the review, before the push.</p>
-				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens a draft PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It never merges.</p></div>
+				<p class="when-on warn" id="si-skip-push-on">Crew pushes and opens the PR when the review says APPROVE. It still stops for you when the change touches CI, package or other protected files. It merges only with Merge my PRs on in Settings.</p></div>
 				<input type="checkbox" role="switch" id="si-skip-push" class="switch" aria-describedby="si-skip-push-off si-skip-push-on si-skip-note si-text-note"${on.push ? " checked" : ""}></div>
 		</div>
 		<div class="group" role="group" aria-label="Skip steps for this job only">${phaseRows("si", { plan: on.noPlanner, review: on.noReviewer }, { also: " si-skip-note si-text-note", disabled: !!state.config.pickSkips })}</div>

@@ -121,7 +121,7 @@ export async function boardMain(rest: string[], o: { store: Store; home: string;
 	const issueNumber = boardIssueArg(rest);
 	if (issueNumber !== undefined) {
 		if (jobOptions.skipPlanApproval) console.log("Plan approval is skipped for this job: no person approves the plan.");
-		if (jobOptions.skipPushApproval) console.log("Push approval is skipped for this job: an approving review opens a draft PR with no person.");
+		if (jobOptions.skipPushApproval) console.log("Push approval is skipped for this job: an approving review opens the PR with no person.");
 		phaseSkipNotes(jobOptions).forEach((line) => console.log(line));
 		const { job, warnings } = await startIssue(await o.getCrew(), o.store, new GhBoard(), repo, issueNumber, jobOptions);
 		console.log(o.summary(job));
