@@ -229,6 +229,9 @@ describe("filing", () => {
 			const b = diff(["src/cart.ts"]);
 			await findingDependency(b, finder([], { steps: [{ role: "worker", headBefore: "b0" }] as Job["steps"], pushedSha: "p9", reviewedSha: "r1" }), finding("X bug"));
 			assert.deepEqual(b.asked[0].slice(1), ["b0", "p9"], "no step with a head: the pushed head, as before");
+			const c = diff(["src/cart.ts"]);
+			await findingDependency(c, finder([], { steps: [{ role: "worker", headBefore: "b0", headAfter: "w1" }] as Job["steps"], pushedSha: "m1", reviewedSha: "m1", syncedSha: "s1" }), finding("X bug"));
+			assert.deepEqual(c.asked[0].slice(1), ["s1", "m1"], "a skipped review's push-time base merge has no step: the diff ends at the pushed merge, not the older worker head");
 		});
 
 		test("findingDependency: no hold for a file the job did not change, a job with no issue, a missing worker step or diff action", async () => {

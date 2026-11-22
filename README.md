@@ -195,7 +195,7 @@ is removed and the job cancelled, which frees the issue.
 
     crew run --ci --issue <owner/repo#N> [--repo <path>] [--result result.json]   # GH_TOKEN from the environment
     crew run --ci "<task>" [--repo <path>] [--result result.json]
-    # either form also takes --cost-cap <usd>; see "Operator settings"
+    # either form also takes --cost-cap <usd or unlimited>; see "Operator settings"
 
 Headless, for an ephemeral CI VM. Nobody approves anything; the job runs to an outcome:
 - Reads, once and before any step: the test command (`product-pack.yml` `commands.test`, else package.json's
@@ -243,7 +243,7 @@ The repo's `.crew.json` and `product-pack.yml` are the customer's. When you pay 
   all four, each a model name of letters, digits and `. _ - / :`, nothing else. The repo's `.crew.json` `models` are
   then ignored. The repo may also not raise `maxReviewRounds` above the default (3); it may lower it.
   A malformed `CREW_MODELS` fails the job (result `failed`) before any step. Not set: models as before.
-- `--cost-cap <usd>`: a number above 0 and at most 50. The job's cap is the lowest of it, `budgets.per_ticket_usd`
+- `--cost-cap <usd or unlimited>`: a number above 0 and at most 50, or `unlimited` (#396). The job's cap is the lowest of it, `budgets.per_ticket_usd`
   and `.crew.json` `costCapUsd` (each only if set), so the repo can lower your budget but never raise it.
   Without the flag: as before. The cap is checked before each step, so the last step can go over it.
 - What else the repo controls in CI: `tools` (can only narrow crew's fixed allowlist), `branchPrefix` (`--handoff`

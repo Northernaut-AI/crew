@@ -133,8 +133,10 @@ export const needsFiling = (job: Job): boolean => pendingFindings(job).length > 
 export async function findingDependency(actions: Partial<Pick<Actions, "changedFiles">>, job: Job, f: Finding): Promise<number | undefined> {
 	if (job.issue === undefined || !job.issueRepo || !actions.changedFiles || !job.steps.some((s) => s.role === "worker")) return undefined;
 	const base = workBase(job);
-	// The newest step first (#333): a fix step after the push adds commits, and the pushed commit itself came from a step.
-	const head = job.steps.findLast((s) => s.headAfter)?.headAfter ?? job.pushedSha ?? job.reviewedSha;
+	// The pushed or reviewed commit, unless a step ran after the step that made it (#333: a fix step after the push). A push-time base merge has no step.
+	const sent = job.pushedSha ?? job.reviewedSha;
+	const at = job.steps.findLastIndex((s) => s.headAfter === sent);
+	const head = (at < 0 ? undefined : job.steps.slice(at + 1).findLast((s) => s.headAfter)?.headAfter) ?? sent ?? job.steps.findLast((s) => s.headAfter)?.headAfter;
 	if (!base || !head) return undefined;
 	const named = places(f.where).map((p) => p.file.replace(/^(?:\.\/)+/, ""));
 	const changed = await actions.changedFiles(job.baseRepo ?? job.repo, base, head).catch(() => undefined);
