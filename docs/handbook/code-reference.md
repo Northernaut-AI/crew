@@ -89,6 +89,7 @@ src/
   plain-shape.ts    the judge's plain shape of a command, and the interpreter forms it allows (#221)
   gate-proof.ts     proof that the permission gate loads (#188)
   rules-age.ts      whether the gate rules crew runs are older than ~/dev or crew's pin (#221)
+  gate-where.ts     which Pi and gate package a step checked, for a gate warning (#339)
   auto-merge.ts     opt-in auto merge and the revert net (#116, #189)
   auto-merge-checks.ts why an auto merge waits: the checks, the PR's state (#116)
   merge-gh.ts       what auto merge and the revert net read on GitHub
@@ -722,7 +723,7 @@ The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). 
 | `listLiveNote` | With `list: 1` sent and the marker's `listLive` true: the line for the job page that says what a part may be: read-only, the marker's `listClasses` (northernaut-pi e9a7596, schema 4 or later; each of R, T, X once, any other letter dropped) as "listed R/T programs" ("rows you turned off excluded" when the step turned list rows off; none named when `BuiltRules.listLeft` is 0, every row off), and "your exact allowed commands" when the step sent allow rows. A marker with no classes or a schema below 4 gives the line that says to update. No warning: `PiJsonCollector.liveNote`, and the Pi engine puts it in `StepResult.gateNote` when `listRunNote` has nothing to say. |
 | `NO_CLASS_X` | Added to the `listLiveNote` line when crew sent `run: 1` and a gate of schema 5 or later names no class X: the gate checks the step's environment, Pi's shell settings and sandbox-bash itself (northernaut-pi ADR 0008 decision 4.5) and does not say which check failed. |
 | `isListId` | Whether a `turnedOff` id is an allow-list row of the gate (`list:<name>`). `commandRulesFor` ignores such ids when `gateList` is off, so they alone do not make an own job load the gate's rules; `commandRulesSent` counts them as `RulesSent.listOff`. |
-| `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text). `warnNoGateMarker(job)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. |
+| `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text). `warnNoGateMarker(job, where)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. `where` (`gateWhere`, #339) names the Pi and gate package the step checked. |
 
 ## src/engines/select.ts
 
@@ -1647,6 +1648,14 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | --- | --- |
 | `PI_PIN` | The northernaut-pi commit crew is pinned to; a test keeps it equal to the `ref` in `.github/workflows/ci.yml`. |
 | `rulesAgeProblem` | Whether the gate rules crew's steps run (`gateRulesSource`) are older than `~/dev/northernaut-pi` or than `PI_PIN` (#221 final review I2), decided by git: older when the source's commit is an ancestor of the other (`git merge-base --is-ancestor`, in the repo that has both). A pin in neither repo is said too. No git checkout, or an answer that is no commit: nothing (crew cannot tell). `crew status` prints it as a warning first; the Permission gate and Claude Code gate rules checks of the System tab warn with it. |
+
+## src/gate-where.ts
+
+| Name | Purpose |
+| --- | --- |
+| `onPath` | The file a command name runs as (#339): the name itself when it holds a path, else the first `PATH` folder that has it (on Windows `;` between folders, `Path` when `PATH` is not set, and each `PATHEXT` ending for a bare name). Undefined when there is none. |
+| `shortCommit` | A folder's short git commit (`git rev-parse --short HEAD`, 5 s at most), or undefined. |
+| `gateWhere` | The line the gate warnings end with (#339): the Pi command and its file (`onPath`), the gate package Pi's personal settings name (`installedGateRoots`) with its commit or "commit unknown", and crew's pin (`PI_PIN`). A terminal and the panel can find another `pi` on their own `PATH`; this names the one the step used. |
 
 ## src/skills-age.ts
 

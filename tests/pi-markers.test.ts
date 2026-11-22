@@ -253,12 +253,13 @@ describe("a sandboxed step's launch", () => {
 		await assert.rejects(play(fakePi([echo(noBash), echo(tool)].join("\n")), true), /not the container's: no-bash-tool/);
 	});
 
-	test("a step that sends CREW_TIER2_EXCLUDE on a gate with no marker runs, and the warning says so once", { skip }, async () => {
+	test("a step that sends CREW_TIER2_EXCLUDE on a gate with no marker runs, and the warning says so once, with the Pi and gate it checked (#339)", { skip }, async () => {
 		const warnings: string[] = [];
+		let file = "";
 		const was = console.error;
 		console.error = (m: unknown) => void warnings.push(String(m));
 		try {
-			const file = fakePi([echo(tool), echo(done)].join("\n"));
+			file = fakePi([echo(tool), echo(done)].join("\n"));
 			const withExclude = { ...request(tempDir("crew-cwd-"), false), tier2Exclude: ["package.json", "**/package.json"] };
 			assert.equal((await new PiEngine(file, 60_000).runStep(withExclude)).text, "ok");
 			assert.equal((await new PiEngine(file, 60_000).runStep(withExclude)).text, "ok");
@@ -267,6 +268,9 @@ describe("a sandboxed step's launch", () => {
 		}
 		assert.deepEqual(warnings.filter((w) => /CREW_TIER2_EXCLUDE/.test(w)).length, 1);
 		assert.match(warnings.join("\n"), /does not report CREW_TIER2_EXCLUDE \(crew sent 2 entries; it sent no gate marker.*The step ran/);
+		const line = warnings.find((w) => /CREW_TIER2_EXCLUDE/.test(w)) ?? "";
+		assert.ok(line.includes(`Checked: Pi \`${file}\` (${file})`), `#339: the warning names the Pi this step ran: ${line}`);
+		assert.match(line, /crew's pin is northernaut-pi [0-9a-f]{7}\.$/, "#339: and crew's pin");
 	});
 
 	test("a Pi that crashes before any marker reports its own exit, not a missing marker", { skip }, async () => {

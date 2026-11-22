@@ -229,5 +229,8 @@ export function warnOnce(text: string, key = text): void {
 	console.error(text);
 }
 
-/** An older gate sends no gate marker: said once for each job (`job`: its id; a long-lived panel or board runs many, #309); the step runs, as no variable crew sends can loosen it. */
-export const warnNoGateMarker = (job: string): void => warnOnce("crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.", `no-gate-marker ${job}`);
+/**
+ * An older gate sends no gate marker: said once for each job (`job`: its id; a long-lived panel or board runs many, #309); the step runs, as no variable crew sends can loosen it.
+ * `where`: which Pi and gate the step used (`gateWhere`, #339).
+ */
+export const warnNoGateMarker = (job: string, where = ""): void => warnOnce(`crew: Pi sent no northernaut.gate marker (an older northernaut-pi); steps run. Update northernaut-pi.${where ? ` ${where}` : ""}`, `no-gate-marker ${job}`);
