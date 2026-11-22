@@ -726,7 +726,7 @@ The two start-of-session markers of northernaut-pi (ADR 0008 decision 6, #250). 
 | `listLiveNote` | With `list: 1` sent and the marker's `listLive` true: the line for the job page that says what a part may be: read-only, the marker's `listClasses` (northernaut-pi e9a7596, schema 4 or later; each of R, T, X once, any other letter dropped) as "listed R/T programs" ("rows you turned off excluded" when the step turned list rows off; none named when `BuiltRules.listLeft` is 0, every row off), and "your exact allowed commands" when the step sent allow rows. A marker with no classes or a schema below 4 gives the line that says to update. No warning: `PiJsonCollector.liveNote`, and the Pi engine puts it in `StepResult.gateNote` when `listRunNote` has nothing to say. |
 | `NO_CLASS_X` | Added to the `listLiveNote` line when crew sent `run: 1` and a gate of schema 5 or later names no class X: the gate checks the step's environment, Pi's shell settings and sandbox-bash itself (northernaut-pi ADR 0008 decision 4.5) and does not say which check failed. |
 | `isListId` | Whether a `turnedOff` id is an allow-list row of the gate (`list:<name>`). `commandRulesFor` ignores such ids when `gateList` is off, so they alone do not make an own job load the gate's rules; `commandRulesSent` counts them as `RulesSent.listOff`. |
-| `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text). `warnNoGateMarker(job, where)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. `where` (`gateWhere`, #339) names the Pi and gate package the step checked. |
+| `warnNoGateMarker`, `warnOnce` | `warnOnce`: one line on stderr, once for the process for each key (by default the text); `more` adds text built only when the line is written (#339). `warnNoGateMarker(job, where)`: an older gate sent no gate marker; said once for each job (#309), and the step runs. `where` (`gateWhere`, #339) names the Pi and gate package the step checked. |
 
 ## src/engines/select.ts
 
@@ -1658,7 +1658,7 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | Name | Purpose |
 | --- | --- |
 | `onPath` | The file a command name runs as (#339): the name itself when it holds a path, else the first `PATH` folder that has it (on Windows `;` between folders, `Path` when `PATH` is not set, and each `PATHEXT` ending for a bare name). Undefined when there is none. |
-| `shortCommit` | A folder's short git commit (`git rev-parse --short HEAD`, 5 s at most), or undefined. |
+| `shortCommit` | A folder's short git commit (`git rev-parse --short HEAD`, 5 s at most, `core.fsmonitor` off), or undefined. Git does not look above the folder (`GIT_CEILING_DIRECTORIES`): a folder inside another checkout has no commit. |
 | `gateWhere` | The line the gate warnings end with (#339): the Pi command and its file (`onPath`), the gate package Pi's personal settings name (`installedGateRoots`) with its commit or "commit unknown", and crew's pin (`PI_PIN`). A terminal and the panel can find another `pi` on their own `PATH`; this names the one the step used. |
 
 ## src/skills-age.ts
@@ -2768,7 +2768,7 @@ The task for `crew fix-pr`: a job that repairs the failing checks of an open PR.
 | --- | --- |
 | `safeBranch` | A branch name crew writes and reads back: letters, digits and `._/-`, at most 200, no `..`, `--` or leading `-` (it ends no HTML comment and is no gh option). |
 | `holdMarker`, `heldBranch` | The marker line for a branch (undefined for a name `safeBranch` refuses), and the branch an issue text's marker names (undefined: no hold). |
-| `mergedPrArgs`, `anyMerged` | gh's arguments for the newest merged PR from a branch (`-R <slug>` when gh does not run in the repo), and whether its answer names one. An empty list or text crew cannot read holds. `GhBoard` and the panel's `readBoard` use them. |
+| `mergedPrArgs`, `anyMerged` | gh's arguments for the newest 20 merged PRs from a branch with their merge times (`-R <slug>` when gh does not run in the repo), and whether the answer names one merged after the held issue was created (no creation time: any). An empty list, a gh error or text crew cannot read holds. `GhBoard` (one call for each branch per read) and the panel's `readBoard` use them. |
 
 ## `src/work-base.ts`
 

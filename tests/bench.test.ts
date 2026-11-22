@@ -63,7 +63,7 @@ class BenchEngine implements Engine {
 const BOX = { image: "node:24-bookworm-slim", network: "none" as const };
 const SANDBOXED = { ...DEFAULTS, sandbox: BOX };
 
-function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}, cfg: CrewConfig = DEFAULTS, engineFor?: (job: Job) => Promise<Engine>) {
+function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}, cfg: CrewConfig = DEFAULTS, engineFor?: (job: Job) => Promise<Engine>, exits: number[] = []) {
 	const r = repo();
 	const home = tmp();
 	const store = new Store(home);
@@ -81,7 +81,7 @@ function setUp(replies: Record<string, (string | Reply)[]>, o: Partial<Job> = {}
 	const commitAll = env.commitAll.bind(env);
 	env.commitAll = async (p: string, m: string) => (commits.push(m), commitAll(p, m));
 	const docker = new FakeDocker();
-	const bench = new Bench(store, engineFor ?? (async () => engine), env, () => cfg, async (cwd) => (tests.push(cwd), { exitCode: 0 }), docker, "fake");
+	const bench = new Bench(store, engineFor ?? (async () => engine), env, () => cfg, async (cwd) => (tests.push(cwd), exits.length ? { exitCode: exits.shift()!, output: "1 test failed: cart total" } : { exitCode: 0 }), docker, "fake");
 	const clean = () => {
 		assert.deepEqual(readdirSync(join(home, "trials")).filter((f) => !f.startsWith(".")), [], "no worktree left");
 		assert.equal(gitIn(r.dir, "branch", "--list", "bench/*"), "", "no branch left");
@@ -436,6 +436,27 @@ describe("crew bench (#178, ADR 0025)", () => {
 			assert.equal(j.picks?.after, "review");
 			const text = formatBench(run);
 			assert.match(text, /\n    picks:  worker openai\/w-a \(first\)\n    picks after the plan:  worker openai\/w-a \(plan is small\)\n    picks after round 1 came back:  worker openai\/w-b \(A came back\)\n/);
+			const sessions = s.engine.calls.filter((c) => c.role === "picker").map((c) => c.sessionId);
+			assert.equal(new Set(sessions).size, 3, `each pick has its own session, as in a job: ${sessions}`);
+			assert.match(sessions[1], /-picker-r1-plan$/);
+			assert.match(sessions[2], /-picker-r2-review$/);
+			s.clean();
+		});
+
+		test("a test run that failed is a round that came back: the next worker round gets a later pick with the failure, as in a job (#373)", async () => {
+			const s = setUp({
+				picker: [picks({ worker: { model: A, why: "first" } }), picks({ worker: { model: A, why: "plan" } }), picks({ worker: { model: B, why: "tests failed" } })],
+				planner: [PLAN6], worker: ["did it", "fixed it"], reviewer: ["Verdict: APPROVE"],
+			}, { runTests: true, testCommand: "npm test", testsBefore: 0, tested: { sha: "x", exitCode: 0 } }, lists({ worker: [A, B] }), undefined, [1]);
+			const run = await s.bench.run([s.job], 5, { picker: true });
+			assert.equal(run.status, "done", run.note ?? "(none)");
+			assert.deepEqual(s.engine.calls.map((c) => c.role), ["picker", "planner", "picker", "worker", "picker", "worker", "reviewer"]);
+			const last = s.engine.calls.filter((c) => c.role === "picker")[2].prompt;
+			assert.match(last, /What came back: the tests failed: "npm test" exited 1\./);
+			assert.match(last, /1 test failed: cart total/);
+			assert.deepEqual(s.engine.calls.filter((c) => c.role === "worker").map((c) => c.model), [A, B]);
+			assert.match(s.engine.calls.filter((c) => c.role === "worker")[1].prompt, /it failed \(exit 1\)/, "the worker gets the failure too, as in a job");
+			assert.deepEqual(run.jobs[0].pickLog?.map((p) => p.after), [undefined, "plan", "review"]);
 			s.clean();
 		});
 

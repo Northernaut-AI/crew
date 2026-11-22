@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { gateWhere, onPath } from "../src/gate-where.ts";
+import { execFileSync } from "node:child_process";
+import { gateWhere, onPath, shortCommit } from "../src/gate-where.ts";
+import { warnOnce } from "../src/pi-markers.ts";
 import { PI_PIN } from "../src/rules-age.ts";
 import { tempDir as temp } from "./helpers/temp.ts";
 
@@ -43,5 +45,33 @@ describe("gateWhere: which Pi and gate a step checked (#339)", () => {
 		assert.equal(gateWhere("pi", env, () => undefined), `Checked: Pi \`pi\` (${join(bin, "pi")}), gate ${gate} (commit unknown); crew's pin is northernaut-pi ${pin}.`);
 		writeFileSync(join(piDir, "settings.json"), JSON.stringify({ packages: [] }));
 		assert.equal(gateWhere("pi", { PI_CODING_AGENT_DIR: piDir, PATH: "" }, () => "x"), `Checked: Pi \`pi\` (not found on PATH), Pi's settings name no northernaut-pi package; crew's pin is northernaut-pi ${pin}.`);
+	});
+
+	test("shortCommit: the commit of a folder at the top of a checkout; a folder inside another checkout, or none, has no commit", () => {
+		const repo = tempDir();
+		const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+		git("init", "-q");
+		git("commit", "-q", "--allow-empty", "-m", "x");
+		assert.equal(shortCommit(repo), git("rev-parse", "--short", "HEAD").trim());
+		const inside = join(repo, "gate");
+		mkdirSync(inside);
+		assert.equal(shortCommit(inside), undefined, "git does not answer for a folder with the parent's commit");
+		assert.equal(shortCommit(tempDir()), undefined);
+	});
+
+	test("warnOnce builds its added text only when it writes the line", () => {
+		const lines: string[] = [];
+		const was = console.error;
+		console.error = (m: unknown) => void lines.push(String(m));
+		let built = 0;
+		const more = () => (built++, "Checked: x.");
+		try {
+			for (let i = 0; i < 3; i++) warnOnce("crew: a #339 test line.", "gate-where-test", more);
+			warnOnce("crew: a #339 test line, nothing added.", "gate-where-test-2", () => "");
+		} finally {
+			console.error = was;
+		}
+		assert.deepEqual(lines, ["crew: a #339 test line. Checked: x.", "crew: a #339 test line, nothing added."]);
+		assert.equal(built, 1, "a key said before builds nothing (it may run git)");
 	});
 });

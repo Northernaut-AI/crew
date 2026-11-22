@@ -275,15 +275,17 @@ export class Bench {
 			const granted = [...repoScripts, ...precedentsFor(home, job, await envReaderFor(cwd), inSandboxNoNetwork(view)).granted]; // sandbox grants with no network only (N3)
 			const tier2 = settingsTier2Globs(repo, home);
 			const rows = await trialRules(view, home, repo); // the owner's command rows, as a job step gets them (#313)
-			const step = async (role: "picker" | "planner" | "worker" | "reviewer", prompt: string): Promise<StepResult> => {
+			/** `pick`: a later picker step's own session (`-plan`, `-review`), as the job flow names it (src/flow-role-step.ts): the first pick and the one after the plan share a round. */
+			const step = async (role: "picker" | "planner" | "worker" | "reviewer", prompt: string, pick?: "plan" | "review"): Promise<StepResult> => {
 				const model = role === "picker" ? cfg.models.picker : rolesOf(use)[role]!;
 				const startedAt = new Date().toISOString();
+				const sessionId = `${name}-${role}-r${t.round}${pick ? `-${pick}` : ""}`;
 				const res = await trials.step(run, () => spent(run), {
-					role, sessionId: `${name}-${role}-r${t.round}`, model, tools: cfg.tools[role], prompt, cwd, resume: false,
+					role, sessionId, model, tools: cfg.tools[role], prompt, cwd, resume: false,
 					...(allowed?.length ? { allowedCommands: allowed } : {}), ...(granted.length ? { grantedCommands: granted } : {}), ...(repoScripts.length ? { scriptShell: true } : {}), ...(tier2.length ? { tier2Globs: tier2 } : {}), ...rows,
 				}, sandbox);
 				// The replay's own record, as a job keeps it: what a later pick reads (the plan, the rounds, the review that came back, #373).
-				t.steps.push({ role, round: t.round, sessionId: `${name}-${role}-r${t.round}`, model, status: "done", startedAt, endedAt: new Date().toISOString(), output: res.text, cost: res.cost });
+				t.steps.push({ role, round: t.round, sessionId, model, status: "done", startedAt, endedAt: new Date().toISOString(), output: res.text, cost: res.cost });
 				r.bench.cost += res.cost;
 				run.costTotal = spent(run);
 				if (res.asks?.length || res.ungrantable?.length) touch("park");
@@ -306,13 +308,13 @@ export class Bench {
 				const tried = later?.after === "review" ? t.steps.findLast((x) => x.role === "worker" && x.status === "done")?.model : undefined;
 				let [answer, cost]: [Omit<NonNullable<Job["picks"]>, "asked">, number] = [{ models: {}, why: {} }, 0];
 				try {
-					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, { ...(later ? factsFor(t, later.after, home, ranks) : {}), ...facts }));
+					const res = await step("picker", pickerPrompt(t, choices, cfg.allowSameModelReview, { ...(later ? factsFor(t, later.after, home, ranks) : {}), ...facts }), later?.after);
 					[answer, cost] = [parsePicks(res.text, choices, tried), res.cost];
 				} catch (e) {
 					if (e instanceof BudgetExceeded || e instanceof RealRepoTouched) throw e;
 					answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };
 				}
-				r.bench.pickerCost = (r.bench.pickerCost ?? 0) + cost;
+				if (cost) r.bench.pickerCost = (r.bench.pickerCost ?? 0) + cost; // a failed pick leaves it as it was
 				t.picks = nextPicks(t.picks, asked, choices, answer, later?.after, t.round);
 				(r.pickLog ??= []).push({ ...(later ? { after: later.after } : {}), round: t.round, models: answer.models, why: answer.why, ...(answer.problem ? { problem: answer.problem } : {}), cost });
 				[r.picks, use] = [t.picks, applyPicks(cfg, t)];

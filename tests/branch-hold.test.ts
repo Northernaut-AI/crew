@@ -26,13 +26,18 @@ describe("a finding held by its finder job's branch (#330)", () => {
 		assert.equal(heldBranch(""), undefined);
 	});
 
-	test("gh's merged-PR answer: a list with a PR releases it; an empty list or text crew cannot read holds", () => {
-		assert.deepEqual(mergedPrArgs("crew/x"), ["pr", "list", "--head", "crew/x", "--state", "merged", "--json", "number", "--limit", "1"]);
+	test("gh's merged-PR answer: a PR merged after the issue was filed releases it; an older one, none, an error or text crew cannot read holds", () => {
+		assert.deepEqual(mergedPrArgs("crew/x"), ["pr", "list", "--head", "crew/x", "--state", "merged", "--json", "number,mergedAt", "--limit", "20"]);
 		assert.deepEqual(mergedPrArgs("crew/x", "o/r").slice(0, 4), ["pr", "list", "-R", "o/r"]);
-		assert.equal(anyMerged('[{"number":4}]'), true);
-		assert.equal(anyMerged("[]"), false);
-		assert.equal(anyMerged("not json"), false);
+		const filed = "2026-11-20T00:00:00Z";
+		assert.equal(anyMerged('[{"number":4,"mergedAt":"2026-11-21T00:00:00Z"}]', filed), true);
+		assert.equal(anyMerged('[{"number":3,"mergedAt":"2026-01-01T00:00:00Z"}]', filed), false, "a reused branch name's old PR is not the finder's work");
+		assert.equal(anyMerged('[{"number":3,"mergedAt":"2026-01-01T00:00:00Z"}]'), true, "no creation time known: any merged PR");
+		assert.equal(anyMerged('[{"number":4}]'), false, "no merge time: crew cannot tell");
+		assert.equal(anyMerged("[]", filed), false);
+		assert.equal(anyMerged("not json", filed), false);
 		assert.equal(anyMerged('{"number":4}'), false);
+		assert.equal(anyMerged(undefined), false, "a gh error");
 	});
 
 	test("Auto-pick skips a held issue, Start job refuses it with the branch, and a released one is ready again", async () => {
@@ -50,14 +55,19 @@ describe("a finding held by its finder job's branch (#330)", () => {
 	test("GhBoard reads the hold: a body with the marker and no merged PR from its branch is held; a merged one is not", { skip: process.platform === "win32" }, async () => {
 		const bin = tempDir("crew-gh-hold-");
 		const here = "https://api.github.com/repos/o/r";
-		const one = (n: number, branch: string) => JSON.stringify({ number: n, state: "open", title: "t", body: `x\n\n${holdMarker(branch)}`, html_url: `https://github.com/o/r/issues/${n}`, labels: [], repository_url: here });
+		const one = (n: number, branch: string) => JSON.stringify({ number: n, state: "open", title: "t", body: `x\n\n${holdMarker(branch)}`, html_url: `https://github.com/o/r/issues/${n}`, labels: [], repository_url: here, created_at: "2026-11-20T00:00:00Z" });
+		const list = (...ns: number[]) => `[[${ns.map((n) => one(n, n === 6 ? "crew/done" : n === 7 ? "crew/old" : n === 8 ? "crew/broken" : "crew/open")).join(",")}]]`;
 		writeFileSync(join(bin, "gh"), `#!/bin/sh
 case "$1 $2" in
-  "api --paginate") echo '[[]]' ;;
+  "api --paginate") case "$4" in *dependencies*) echo '[[]]' ;; *) printf '%s\\n' '${list(5, 6, 7, 8, 9)}' ;; esac ;;
   "api repos/{owner}/{repo}") echo '${here}' ;;
   "api repos/{owner}/{repo}/issues/5") printf '%s\\n' '${one(5, "crew/open")}' ;;
   "api repos/{owner}/{repo}/issues/6") printf '%s\\n' '${one(6, "crew/done")}' ;;
-  "pr list") if [ "$4" = "crew/done" ]; then echo '[{"number":9}]'; else echo '[]'; fi ;;
+  "pr list") echo "$4" >> "${join(bin, "asked")}"; case "$4" in
+    crew/done) echo '[{"number":9,"mergedAt":"2026-11-21T00:00:00Z"}]' ;;
+    crew/old) echo '[{"number":2,"mergedAt":"2026-01-01T00:00:00Z"}]' ;;
+    crew/broken) echo 'gh: HTTP 502' >&2; exit 1 ;;
+    *) echo '[]' ;; esac ;;
   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -67,6 +77,10 @@ esac
 			const gh = new GhBoard();
 			assert.equal((await gh.issue(bin, 5))?.heldFor, "crew/open");
 			assert.equal((await gh.issue(bin, 6))?.heldFor, undefined, "a PR from the branch merged: released");
+			writeFileSync(join(bin, "asked"), "");
+			const all = await gh.issues(bin);
+			assert.deepEqual(all.map((i) => [i.number, i.heldFor]), [[5, "crew/open"], [6, undefined], [7, "crew/old"], [8, "crew/broken"], [9, "crew/open"]], "an old PR of the same name, and a gh error, hold; the board still reads");
+			assert.deepEqual(readFileSync(join(bin, "asked"), "utf8").trim().split("\n").sort(), ["crew/broken", "crew/done", "crew/old", "crew/open"], "one call for each branch");
 		} finally {
 			process.env.PATH = path;
 		}
@@ -74,12 +88,12 @@ esac
 
 	test("the panel's board reads the hold once for each branch; the card says what it waits for", async () => {
 		const calls: string[][] = [];
-		const node = (n: number, body: string) => ({ number: n, title: "t", body, url: `https://github.com/o/r/issues/${n}`, updatedAt: "2026-11-22T00:00:00Z", author: { login: "me" }, labels: { nodes: [] }, assignees: { nodes: [] }, blockedBy: { nodes: [] } });
+		const node = (n: number, body: string) => ({ number: n, title: "t", body, url: `https://github.com/o/r/issues/${n}`, createdAt: "2026-11-22T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", author: { login: "me" }, labels: { nodes: [] }, assignees: { nodes: [] }, blockedBy: { nodes: [] } });
 		const exec: Exec = async (cmd, args) => {
 			calls.push([cmd, ...args]);
 			if (cmd === "git") return { code: 0, out: "https://github.com/o/r.git\n" };
 			if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { totalCount: 3, nodes: [node(1, `a ${holdMarker("crew/a")}`), node(2, `b ${holdMarker("crew/a")}`), node(3, `c ${holdMarker("crew/b")}`)] } } } }) };
-			if (args[0] === "pr" && args.includes("--head")) return { code: 0, out: args.includes("crew/b") ? '[{"number":4}]' : "[]" };
+			if (args[0] === "pr" && args.includes("--head")) return { code: 0, out: args.includes("crew/b") ? '[{"number":4,"mergedAt":"2026-11-23T00:00:00Z"}]' : "[]" };
 			if (args[0] === "pr") return { code: 0, out: "[]" };
 			return { code: 0, out: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, viewerPermission: "WRITE" }) };
 		};

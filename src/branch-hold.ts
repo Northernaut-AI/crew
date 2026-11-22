@@ -18,14 +18,20 @@ export function heldBranch(body: string): string | undefined {
 	return branch !== undefined && safeBranch(branch) ? branch : undefined;
 }
 
-/** gh's arguments for the merged PRs from `branch`, newest one only (`slug`: owner/name when gh does not run in the repo). */
-export const mergedPrArgs = (branch: string, slug?: string): string[] => ["pr", "list", ...(slug ? ["-R", slug] : []), "--head", branch, "--state", "merged", "--json", "number", "--limit", "1"];
+/** gh's arguments for the merged PRs from `branch`, the newest 20 (`slug`: owner/name when gh does not run in the repo). */
+export const mergedPrArgs = (branch: string, slug?: string): string[] => ["pr", "list", ...(slug ? ["-R", slug] : []), "--head", branch, "--state", "merged", "--json", "number,mergedAt", "--limit", "20"];
 
-/** Whether gh's answer to `mergedPrArgs` names a merged PR. Anything else (no PR, an answer crew cannot read) holds. */
-export function anyMerged(out: string): boolean {
+/**
+ * Whether gh's answer to `mergedPrArgs` names a PR merged after `since` (the held issue's creation, ISO time): an older PR from a branch
+ * of the same name (a fix-PR job's reused branch) is not the finder job's work. No `since`: any merged PR. Anything else (no such PR, an
+ * answer crew cannot read, a gh error: `undefined`) holds.
+ */
+export function anyMerged(out: string | undefined, since?: string): boolean {
+	if (out === undefined) return false;
+	const after = since === undefined ? -Infinity : Date.parse(since);
 	try {
 		const list: unknown = JSON.parse(out);
-		return Array.isArray(list) && list.length > 0;
+		return Array.isArray(list) && list.some((p: { mergedAt?: unknown } | null) => typeof p?.mergedAt === "string" && Date.parse(p.mergedAt) > after);
 	} catch {
 		return false; // not JSON: crew cannot tell, so the issue stays held
 	}

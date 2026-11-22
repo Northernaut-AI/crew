@@ -153,7 +153,7 @@ With `pickSkips` on, the first pick also decides whether the job skips the plann
 `crew bench --picker` asked only the first pick, so it measured a picker that jobs no longer have (the later picks of 2026-11-16).
 
 - The bench now asks the picker as a job does (`pickModels`): the first pick before the planner, then a later pick before the first worker step with the plan, and before each worker round that came back, with what came back and crew's facts (`laterPick`, `factsFor`).
-- The replay keeps its own step records (`job.steps`), as a job does, so `laterPick` and `factsFor` read the plan, the rounds and the review. It also keeps the job's `testsBefore`, so a failed test run counts as a round that came back, as in the job.
+- The replay keeps its own step records (`job.steps`), as a job does, so `laterPick` and `factsFor` read the plan, the rounds and the review. It also keeps the job's `testsBefore`, so a failed test run counts as a round that came back when the tests passed before the change, as in the job (the worker then gets the failure too). Each later pick has its own session (`-plan`, `-review`), as the job flow names it.
 - The job flow and the bench build the saved picks with one function (`nextPicks`, `src/flow-pick.ts`). `pickerCost` adds every pick. The printed lines show each pick: `picks:`, `picks after the plan:` and `picks after round <n> came back:` (`pickLog`).
 - Not changed: a bench run never asks the plan and review skips (ADR 0046): a replay runs every phase.
 - Risk: a bench run with the picker on costs more, since it asks more picks. The estimate still counts the jobs' own cost only.

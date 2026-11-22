@@ -128,10 +128,15 @@ function gh(args: string[], cwd: string): Promise<string> {
 /** Every page: a missed issue, or a missed blocker that makes an issue look ready, would break the board. */
 const allPages = async (path: string, repo: string) => (JSON.parse(await gh(["api", "--paginate", "--slurp", path], repo)) as any[][]).flat();
 
-async function withBlockers(i: any, repo: string): Promise<BoardIssue> {
+/**
+ * `merged`: gh's merged PRs for each branch a held issue names, one call per branch for one read of the board (#330). A gh error holds
+ * that issue (undefined), as the panel's board does, and the rest of the board still reads.
+ */
+async function withBlockers(i: any, repo: string, merged = new Map<string, Promise<string | undefined>>()): Promise<BoardIssue> {
 	const deps = await allPages(`repos/{owner}/{repo}/issues/${i.number}/dependencies/blocked_by?per_page=100`, repo);
 	const branch = heldBranch(i.body ?? "");
-	const heldFor = branch !== undefined && !anyMerged(await gh(mergedPrArgs(branch), repo)) ? branch : undefined; // #330: a gh error throws, as a blocker read does
+	if (branch !== undefined && !merged.has(branch)) merged.set(branch, gh(mergedPrArgs(branch), repo).catch(() => undefined));
+	const heldFor = branch !== undefined && !anyMerged(await merged.get(branch), i.created_at) ? branch : undefined;
 	return {
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
 		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
@@ -148,7 +153,8 @@ export const heldNote = (issue: Pick<BoardIssue, "number" | "heldFor">): string 
 export class GhBoard {
 	async issues(repo: string): Promise<BoardIssue[]> {
 		const raw = await allPages("repos/{owner}/{repo}/issues?state=open&per_page=100", repo);
-		return Promise.all(raw.filter((i) => !i.pull_request).map((i) => withBlockers(i, repo)));
+		const merged = new Map<string, Promise<string | undefined>>();
+		return Promise.all(raw.filter((i) => !i.pull_request).map((i) => withBlockers(i, repo, merged)));
 	}
 
 	/**

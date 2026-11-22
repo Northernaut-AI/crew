@@ -99,7 +99,7 @@ A finding can name a file that the finder job changed. The job's PR is not merge
 | Condition | Result |
 | --- | --- |
 | The finder job worked from an issue (#N), and the finding's `where` names a file changed between the job's work base and its head | The new issue is marked **blocked by #N**. |
-| The job has no issue (a New job that was not triaged, a fix-PR job), and the finding names a file the job changed (#330) | GitHub has no issue to link to. The new issue's text names the job's branch (a fix-PR job: the PR's own branch) and ends with a marker line, `<!-- crew: held until a PR from branch <branch> is merged -->`. Crew holds the issue until a PR from that branch is merged. |
+| The job has no issue (a New job that was not triaged, a fix-PR job, a CI job with no issue), and the finding names a file the job changed (#330) | GitHub has no issue to link to. The new issue's text names the job's branch (a fix-PR job: the PR's own branch) and ends with a marker line, `<!-- crew: held until a PR from branch <branch> is merged -->`. Crew holds the issue until a PR from that branch is merged. |
 | No worker step ran | No hold. |
 | The finding names no file that the job changed | No hold. |
 | The issue already exists (a duplicate) | No hold. Crew does not change other people's issues. |
@@ -109,7 +109,7 @@ The job's PR says `Closes #N`, so #N closes when the PR merges, and the hold end
 
 If crew cannot read the diff, it still holds the issue: better held than started on a base without the work.
 
-A hold by branch (#330) works the same way: auto-pick skips the issue, **Start job**, `crew board --issue` and a list run refuse it ("waits for a PR from branch <branch> to merge"), and the Board card says so. Crew asks GitHub for a merged PR from the branch each time it reads the issue (`gh pr list --head <branch> --state merged`). A gh error keeps the hold. If the branch is never merged (the job was rejected), delete the marker line from the issue to release it. Crew writes the marker only for a branch name of letters, digits and `._/-`.
+A hold by branch (#330) works the same way: auto-pick skips the issue, **Start job**, `crew board --issue` and a list run refuse it ("waits for a PR from branch <branch> to merge"), and the Board card says so. Crew asks GitHub for a PR from the branch that merged after the issue was filed, each time it reads the board (`gh pr list --head <branch> --state merged`, one call for each branch). An older merged PR from a branch of the same name does not count. A gh error keeps the hold of that issue; the rest of the board still reads. If the branch is never merged (the job was rejected), delete the marker line from the issue to release it. Crew writes the marker only for a branch name of letters, digits and `._/-`.
 
 If the link fails, the issue stays filed. The job note says "Issues not marked blocked: #M is not marked blocked by #N (...). Retry: `crew issues <job> --file`", and the next filing pass tries the link again, also when nothing is left to file. To remove a link by hand, open the issue on GitHub and remove #N from **Relationships**.
 

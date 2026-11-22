@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { installedGateRoots } from "./gate-proof.ts";
 import { PI_PIN } from "./rules-age.ts";
 
@@ -23,10 +23,15 @@ export function onPath(command: string, env: NodeJS.ProcessEnv = process.env, pl
 	return undefined;
 }
 
-/** A folder's git commit, short; undefined when it is no git checkout or git cannot say in 5 s. The caller says "commit unknown". */
+/**
+ * A folder's git commit, short; undefined when the folder is not itself the top of a git checkout (git does not look above it:
+ * `GIT_CEILING_DIRECTORIES`, so a home folder under git never answers for it) or git cannot say in 5 s. The caller says "commit unknown".
+ * `core.fsmonitor` off, as crew's other git calls run it.
+ */
 export function shortCommit(dir: string): string | undefined {
 	try {
-		const out = execFileSync("git", ["-C", dir, "rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
+		const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(resolve(dir)) };
+		const out = execFileSync("git", ["-c", "core.fsmonitor=false", "-C", dir, "rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, env }).trim();
 		return /^[0-9a-f]{4,40}$/.test(out) ? out : undefined;
 	} catch {
 		return undefined; // no git, or not a checkout: the text says the commit is unknown

@@ -829,6 +829,16 @@ describe("list run: claims (#275)", () => {
 		assert.deepEqual(h.unassigns, [], "an issue crew never assigned is left alone");
 	});
 
+	test("an issue held for a branch after the list started is skipped at its start (#330)", async () => {
+		const h = harness({ issues: [issue(1), issue(2)] });
+		const run = await createList(h.deps, "/repo", [1, 2]);
+		h.deps.github.issue = async (_r, n) => (n === 2 ? issue(2, { heldFor: "crew/j1" }) : issue(1));
+		const done = await driveList(h.deps, run.id);
+		assert.deepEqual(h.starts.map((s) => s.issue), [1]);
+		assert.equal(done.issues[1].outcome, "skipped");
+		assert.equal(done.issues[1].note, "#2 waits for a PR from branch crew/j1 to merge (crew's hold in its text): skipped");
+	});
+
 	test("an issue taken after the claim is skipped at its start, and crew removes its own assignment", async () => {
 		const h = harness({ issues: [issue(1), issue(2)] });
 		const run = await createList(h.deps, "/repo", [1, 2]);

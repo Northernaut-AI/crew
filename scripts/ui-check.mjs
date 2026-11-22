@@ -109,6 +109,8 @@ const sorted = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.
 const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
 const SIZES = { phone: [390, 844], pc: [1440, 900] };
+/** The suffix of the 200% text pass in a screen's name: `check()` leaves the word-break check out there (#405). */
+const LARGE_PASS = " at 200%";
 const { SECTIONS } = await import("../src/panel/ui/settings-sections.js");
 // Settings is a list of sections, each its own page (S6), with the tools under them: Logs, Improve, System and Docs (#318). #tools and #more, old addresses, open Settings.
 const SCREENS = ["jobs", ...Object.keys(JOBS).map((k) => `job/${JOBS[k][0]}`), "board", "settings", ...SECTIONS.map((s) => `settings/${s.id}`), "tools", "more", "logs", "improve", "system"];
@@ -165,7 +167,7 @@ try {
 						return word === undefined ? [] : [`${what(e)} (the word "${word.slice(0, 30)}")`];
 					});
 					return { cut, broken, sideways: el.scrollWidth > el.clientWidth ? `${el.scrollWidth} px wide in ${el.clientWidth} px` : "", error: new RegExp(words).exec(text)?.[0] ?? "", retry: !!document.querySelector("[data-retry]"), markup: !!window.__xss || !!document.querySelector('img[src="x"]') };
-				}, [ERROR_WORDS.source, name.includes(" at 200%")]);
+				}, [ERROR_WORDS.source, name.includes(LARGE_PASS)]);
 				const label = `${name} (${size}, ${scheme})`;
 				if (found.sideways) problems.push(`${label}: sideways scroll, ${found.sideways}`);
 				for (const c of found.cut) problems.push(`${label}: text cut off in ${c}`);
@@ -1170,7 +1172,7 @@ try {
 				await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
 				await page.reload();
 				await settle();
-				await sweep(" at 200%");
+				await sweep(LARGE_PASS);
 			}
 			await ctx.close();
 		}
