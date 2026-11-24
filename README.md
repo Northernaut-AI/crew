@@ -1,34 +1,65 @@
 # crew
 
-A dispatcher for agent work in any repo: **planner -> worker -> reviewer**, with human approvals.
-Each step runs Pi (your logins, skills, house rules, permission gate). Every step is saved to a
-logbook, so a job survives a crash or restart and continues where it stopped.
+**An agent team for your repo that asks before it acts.** crew runs a **planner -> worker -> reviewer** job on [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent), the coding agent. A person approves the plan and the push. A permission gate checks every tool call. Every step is saved to a logbook, so a job survives a crash or a restart and continues where it stopped.
 
-**Handbook:** [docs/handbook/](docs/handbook/README.md) has every command, flag, setting and function, and the cost cap. The panel shows the same chapters at `/docs`.
+> **Status: alpha.** crew is used every day by its maintainers, but the commands, the settings and the job file can still change between minor versions. Read [SECURITY.md](SECURITY.md) before you let it run unattended.
+
+crew is not part of the upstream Pi project. It uses Pi as its engine, and it uses [northernaut-pi](https://github.com/Northernaut-AI/northernaut-pi) for the permission gate, the skills and the prompts.
+
+## Why crew
+
+| You want | crew gives you |
+| --- | --- |
+| An agent that does not push or merge behind your back | Stops for a person after the plan and before every push. Tier 2 files (CI, `package.json`, `.env*`, auth) always need a person. |
+| Guard rails that a prompt cannot talk around | The northernaut-pi permission gate checks every command and file path. A step cannot read crew's own state or the panel token, and the gate refuses known credential reads. |
+| A second opinion on every change | A reviewer on a different model reads the diff and reruns the tests, up to 3 rounds. |
+| Jobs that survive a crash | Each step is saved. `crew resume` continues from the last step. |
+| A view from your phone | `crew panel` is a local web panel: jobs, approvals, the GitHub board and the settings. |
+| A cost limit | A cap per job ($5 by default) and an optional cap for all jobs. |
 
 ## Requirements
-- Node.js 24 (`.node-version`; minimum 22.19; the suite also passes on Node 26.0.0 and 26.13.0 on Linux), Pi 1.5.2 (tested; `~1.5.0`), Git Bash
-- The shared Pi package `northernaut-pi` installed, ab2a368 or later (its gate reads `CREW_GRANTED_COMMANDS` and `CREW_TIER2_GLOBS`); c07c3f6 or later for `tier2Exclude` (`CREW_TIER2_EXCLUDE`)
 
-## Setup
+- Node.js 24 (`.node-version`; minimum 22.19; the suite also passes on Node 26.0.0 and 26.13.0 on Linux)
+- Pi 1.5.2 (tested; `~1.5.0`): `npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.5.2`
+- The northernaut-pi package installed in Pi, ab2a368 or later (its gate reads `CREW_GRANTED_COMMANDS` and `CREW_TIER2_GLOBS`); c07c3f6 or later for `tier2Exclude` (`CREW_TIER2_EXCLUDE`)
+- `git` and the GitHub CLI `gh`, logged in (`gh auth login`)
+- Model logins in Pi (`pi`, then `/login`): Anthropic for the planner and the worker, OpenAI for the default reviewer. You can change every model (see [Tweak per project](#tweak-per-project)).
+- Optional: a Typesafe key for Jev, the classifier that the gate asks about commands it does not know; Docker for the sandbox; Arc in `~/.pi/agent/mcp.json` for UI work
+- On Windows: Git Bash
 
-    sh scripts/setup.sh          # hooks, dev deps, tests
-    # ~/.bashrc already has: alias crew='node "$HOME/dev/crew/src/cli.ts"'
+## Quick start
 
-## Use
+    # 1. Pi and the permission gate
+    npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
+    pi install git:github.com/Northernaut-AI/northernaut-pi
+    pi                                    # then /login for each model provider
 
-    cd ~/dev/<repo>
-    crew run "Add a Quick start section to README.md"   # plans, then waits
+    # 2. crew
+    git clone https://github.com/Northernaut-AI/crew.git
+    cd crew && sh scripts/setup.sh        # hooks, dev dependencies, tests
+    alias crew='node "/path/to/crew/src/cli.ts"'   # put this in ~/.bashrc
+
+    # 3. Your first job, in any git repo with a GitHub remote
+    cd /path/to/your-repo
+    crew run "Add a Quick start section to README.md"
+
+The job plans and then waits for you:
+
     crew log <job> planner                              # read the plan
     crew approve <job>                                  # worker + reviewer (up to 3 rounds)
     crew log <job> reviewer                             # read the verdict
     crew approve <job> [--base <branch>]                # push + open PR (into main without --base)
     crew status | crew resume [<job>] | crew reject <job> "reason"
 
+Or open the panel with `crew panel` and do the same in the browser.
+
+**Handbook:** [docs/handbook/](docs/handbook/README.md) has every command, flag, setting and function, and the cost cap. Start with [Getting started](docs/handbook/getting-started.md). The panel shows the same chapters at `/docs`.
+
+## Use
+
 `crew stats [--json]` shows step time (p50, p95; nearest-rank) and cost per role over all jobs. Steps still running are counted but left out of the times.
 
 Jobs live in `~/.crew/jobs/<job>.json`. Merge the PR on GitHub after CI (protected `main`), or from the panel's Board with **Accept** (`crew merge`).
-
 ## How it works
 
 | Step | Model (default) | Tools |
@@ -145,7 +176,7 @@ A repo picks its own image and network in `.crew.json`:
   never runs where the worker ran.
 - With `--user` (Linux and macOS), rootless Docker or podman can map your id to another one, so the mounted folder is
   not writable in the container: commands fail, nothing runs on the host.
-- `crew run --ci` ignores `sandbox`: Telloop's fix-runner already runs the whole job in its own sandbox.
+- `crew run --ci` ignores `sandbox`: a CI runner is expected to run the whole job in its own sandbox.
 
 What it does not cover (other guards: the permission gate on Tier 2 paths, paths outside the project, destructive
 and outbound commands; MCP limited to Arc's read-only tools; worktrees and a real-repo fingerprint for improve
@@ -426,4 +457,16 @@ Every morning `.github/workflows/upstream-watch.yml` checks npm for a newer `pi-
 
 The Release workflow (`.github/workflows/release.yml`) fails unless the tag equals `v` plus the `package.json` version. It then runs `npm test` with Pi 1.5.2 installed (same as CI) and creates a GitHub release from the CHANGELOG section. A missing, empty or undated section stops the release.
 
-To roll back, reinstall the previous tag: `git checkout vX.Y.Z`. Telloop's fix-runner checks crew out by ref, so point it at that tag.
+To roll back, reinstall the previous tag: `git checkout vX.Y.Z`. A tool that checks crew out by ref can point at that tag.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the tests to run, the tiers that decide who approves a change, and the sign-off we ask for. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Do not open a public issue for a vulnerability. Report it privately as [SECURITY.md](SECURITY.md) explains. SECURITY.md also describes what the gate, the approvals and the sandbox do and do not protect.
+
+## Licence
+
+Copyright 2026 Northernaut-AI and the crew contributors. Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).
