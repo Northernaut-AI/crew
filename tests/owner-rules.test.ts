@@ -358,7 +358,8 @@ describe("list mode in a running job", () => {
 	test("tier2 in askOnly stops the job on a Tier 2 diff; absent it does not", async () => {
 		const files = ["README.md", "package.json"];
 		const named = await makeJob({ rounds: [{ edit: true }], files, ...mode(["tier2"]) }).run();
-		assert.equal(named.status, "awaiting_push_approval", named.note ?? "(none)");
+		assert.equal(named.status, "needs_human", named.note ?? "(none)"); // right after the worker round (#273 item 6, ADR 0050)
+		assert.match(named.note ?? "", /the worker changed Tier 2 file \(package\.json\)/);
 		const absent = await makeJob({ rounds: [{ edit: true }], files, ...mode(["secrets"]) }).run();
 		assert.equal(absent.status, "done", absent.note ?? "(none)");
 	});

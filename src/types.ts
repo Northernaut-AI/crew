@@ -79,6 +79,8 @@ export interface Step {
 	tier2Blocked?: string[];
 	/** The paths of `tier2Blocked` that a file tool was refused: only these stop the job. A refused command may only list or read its path. Absent on a step from before this field: all of `tier2Blocked` stop. */
 	tier2Files?: string[];
+	/** The Tier 2 paths the worker round's own diff changed (#273 item 6): the step-end stop names them, and a person's approve frees their liftable globs. */
+	tier2Changed?: string[];
 	/** Commands crew denied after this step with no person asked, because the job skips both approvals (ADR 0034, src/skip-mode.ts). */
 	skipDenied?: string[];
 	/** Commands the gate refused only for want of a Jev answer, as the gate compares them (#101). A person may grant them once. */

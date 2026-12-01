@@ -196,6 +196,15 @@ A person's yes at a Tier 2 stop lets the job go on (ADR 0034).
 | `freedPaths` | The refused paths this job now frees: a freed glob matches, and no glob still in force does. `fromHuman`'s #293 hold lets these through. |
 | `tier2StopNote` | The note of a Tier 2 stop: what a yes frees, and what stays with a person. |
 | `tier2BlockNote` | The note when the gate refused a worker's Tier 2 change: the round stops at once, with the same two parts. |
+| `TIER2_CHANGED` | The words the step-end Tier 2 stop's note starts with (ADR 0050). `liftTier2` frees the round's `tier2Changed` files only while the job waits on a note with them. |
+
+## src/tier2-step-end.ts
+
+The step-end Tier 2 check (#273 item 6, ADR 0050).
+
+| Name | Purpose |
+| --- | --- |
+| `stepEndTier2Note` | Right after a worker round of a local job whose push no person approves: the stop note when the push check (same diff from `workBase`, same rows) would stop only for Tier 2 files a yes can free, else undefined. Sets `step.tier2Changed` and `step.headAfter`. |
 
 ## src/flow-skip-review.ts
 
@@ -1631,6 +1640,7 @@ The stop list of every unattended change (#188, ADR 0024) and a list run's table
 | `CI_GLOBS` | CI config (`.github` and the CI folders as paths of their own, `.github/workflows/**`, `.github/actions/**`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, Woodpecker, Jenkinsfile, Semaphore, AppVeyor, Cloud Build, CodeBuild, Tekton): auto merge never merges a PR that changes it. |
 | `localStops` | A local job's stop list: a Tier 2 path; crew always stops (files that change how crew or your tools run: the rules row's globs, `.crew.json`, git hooks and the `core.hooksPath` folder, package manager config, `TOOL_RUN_GLOBS`, gitlinks and `.gitmodules`); a tracked file deleted that the plan does not name; a file that looks like a secret. |
 | `needsPerson` | The one check of whether an unattended change needs a person (#188): a list job's table, or a local job's `localStops`, on the job's Tier 2 globs; on a plan's paths a planned deletion stops, on the diff (with the job's plan) it does not stop again, and the added files the main checkout ignores count as secrets. The note starts `stop list:` (`list run stop:` for a list job). A row of the list of stops that is off never stops a local job (ADR 0036): `crewFiles`, `deletes`, `secrets`. A list job keeps its table. |
+| `localStopRows` | A local job's stop-list rows that can stop it: in the list mode only the rows `askOnly` names, and never a row the owner turned off (ADR 0029, ADR 0036). `needsPerson` and the step-end Tier 2 check (ADR 0050) use the same rows. |
 | `listPauseGoesOn` | Whether a list run pause is skipped with no person (the `listRun` row off, ADR 0036): never the spending cap or repeated errors, which would skip every issue. |
 | `TOOL_RUN_GLOBS` | Also always a stop in a local job: agent context files Pi loads into every step (`AGENTS.md`, `AGENTS.override.md`, in any folder), hook managers (`lefthook.yml`, `lefthook.yaml`, `.lefthook.yml`, `.lefthook.yaml`, `lefthook-local.yml`, `lefthook-local.yaml`, `.lefthook-local.yml`, `.pre-commit-config.yaml`, `.overcommit.yml`, `.huskyrc*`, `.lintstagedrc*`, `lint-staged.config.*`, `simple-git-hooks*`, `.simple-git-hooks*`), Pi's `.agents` folders (`.agents/**` in any folder: skills Pi loads), editor and dev-environment runners (`.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.devcontainer/**`, `.devcontainer.json`, `.tool-versions`, `.envrc`, and every mise config path: `mise.toml`, `.mise.toml`, `mise.*.toml`, `.mise.*.toml`, `mise/**`, `.mise/**`, `.config/mise.toml`, `.config/mise/**`). Not in a list run's table. |
 | `PUSH_GUARD_GLOBS` | Files whose change always stops a skipped push for a person (#77): the ci-deps and rules rows' globs together (`CI_DEPS_GLOBS`, `RULES_GLOBS`). CI config (`.github/`, GitLab, CircleCI, Azure, Bitbucket, Buildkite, Travis, Drone, `Jenkinsfile`), `risk-map.yml`, `product-pack.yml`, `.crew.json`, `.pi/`, Claude Code's config (`.claude/`, `.mcp.json`, `CLAUDE.md`), any `package.json`, package manager config (`.npmrc`, `.yarnrc*`, `.yarn/`, `bunfig.toml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), lockfiles, `.gitmodules`, or a git hook folder. |

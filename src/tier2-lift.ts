@@ -6,6 +6,9 @@
 import { globToRegex, jobTier2Sources, liftable, planFiles, planRowReadings, type Tier2Source, tier2Hits } from "./ci-checks.ts";
 import type { Job, Step } from "./types.ts";
 
+/** The step-end Tier 2 stop's words (src/tier2-step-end.ts): its note starts so, and `liftTier2` reads `tier2Changed` only under it. */
+export const TIER2_CHANGED = "the worker changed";
+
 const rel = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
 
 /** The files in the Files cell of each numbered plan row (`| # | Step | Files | Test | Tier | Done when |`, read by position). */
@@ -27,10 +30,16 @@ export function tier2Split(paths: string[], sources: Tier2Source[]): { free: str
 	return { free: matched.filter((m) => m.hits.every(liftable)).map((m) => m.p), kept: matched.filter((m) => !m.hits.every(liftable)).map((m) => m.p) };
 }
 
-/** The paths a waiting job's Tier 2 stop is about: the plan's files at the plan approval, the paths the gate refused the last worker at needs_human. */
+/** The paths a waiting job's Tier 2 stop is about: the plan's files at the plan approval, the paths the gate refused the last worker, or its round changed (#273), at needs_human. */
 function stopPaths(job: Job): string[] {
 	if (job.status === "awaiting_plan_approval") return planPaths(job.steps.findLast((s) => s.role === "planner")?.output ?? "");
-	if (job.status === "needs_human") return job.steps.findLast((s) => s.role === "worker")?.tier2Blocked ?? [];
+	if (job.status === "needs_human") {
+		const w = job.steps.findLast((s) => s.role === "worker");
+		// The round's changed files only while the job waits on that stop (#273 item 6): approving a later, other stop frees nothing of them.
+		// Both: the note can carry a model's words (a park lists the refused commands), but no later step can sit after the round.
+		const changed = w && job.steps.at(-1) === w && job.note?.includes(`${TIER2_CHANGED} Tier 2 file`) ? (w.tier2Changed ?? []) : [];
+		return [...(w?.tier2Blocked ?? []), ...changed];
+	}
 	return [];
 }
 
