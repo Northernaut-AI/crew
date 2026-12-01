@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Durable planner -> worker -> reviewer jobs on Pi, with human approvals",
+  "license": "Apache-2.0",
   "bin": {
     "crew": "src/cli.ts"
   },

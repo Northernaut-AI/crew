@@ -1,5 +1,29 @@
 # Contributing
 
+Thank you for your help. Bug reports, docs fixes, tests and code are all welcome.
+
+## Start here
+
+1. **Look for an issue.** Issues with the `good first issue` or `help wanted` label are good places to start. For a new feature or a change to the gate, the engine, the sandbox or the approvals, open an issue first so that we can agree on the design before you write code.
+2. **Fork and branch.** Fork the repo and make a branch from `main`. Do not push to `main`.
+3. **Set up.** Run `sh scripts/setup.sh`. It sets the git hooks, installs the dev dependencies (no install scripts run) and runs the tests.
+4. **Write the test first.** Every change in behaviour comes with a test that fails without the change.
+5. **Check locally.** Run `npm test` and `npm run typecheck` (see [Before a PR](#before-a-pr)).
+6. **Add a CHANGELOG line** under `## [Unreleased]` in `CHANGELOG.md`.
+7. **Sign off each commit** (`git commit -s`). The sign-off says that you wrote the change, or have the right to submit it, under the project's licence ([Developer Certificate of Origin](https://developercertificate.org/)).
+8. **Open a pull request** that links its issue (`Closes #N`). Say why you made the change, not only what changed.
+
+By contributing, you agree that your contribution is licensed under the [Apache License, Version 2.0](LICENSE). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Commit rules
+
+- Say why in the message. A commit that changes a Tier 2 file says `Tier 2: <files>` in its body.
+- Never use `--no-verify`.
+- No `any`, `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`, and do not loosen `tsconfig.json`.
+- No source file over 30000 bytes (ADR 0049). Split a file by responsibility.
+
+## How maintainers merge
+
 Same process as northernaut-pi: branch, tests first (`npm test`), push, PR, review by a different model, squash-merge. Tier 2 files (see How we decide) need a human approval, unless the owner turned that stop off in crew's settings (`headless`, `askFor`, ADR 0036).
 
 ## Before a PR
@@ -12,7 +36,7 @@ The real-gate test in `tests/e2e.test.ts` loads northernaut-pi's permission gate
 
 ## What CI runs when
 
-GitHub Actions does not run for this repo (#378): the organization's Actions minutes are used up, and the owner chose to keep every check local. `.github/workflows/ci.yml` stays for a manual run (Actions, CI, Run workflow) once Actions works again, but nothing depends on it: no run on a pull request, a push or a schedule. The upstream watch runs by hand only, too. Every run of the local gate below is on our own machines, macOS included.
+For now, GitHub Actions runs CI for this repo only by hand (#378): `.github/workflows/ci.yml` has no run on a pull request, a push or a schedule. The upstream watch runs by hand only, too. The maintainers run the local gate below on their own machines, macOS included, before every merge. You do not need to run the Windows or macOS rows yourself: a maintainer runs them on your PR.
 
 ## The local gate
 
@@ -21,9 +45,9 @@ A PR merges only after all of these passed on its exact head commit, up to date 
 | Run | Where | Command |
 |---|---|---|
 | Linux, end-to-end required | a clean checkout, `npm ci --ignore-scripts` | `npm run typecheck`; `npm test` with `CREW_E2E_REQUIRED=1`, `CREW_E2E_PI` (Pi as pinned in `ci.yml`), `CREW_CLAUDE` (Claude Code as pinned), `CREW_PI_REPO` (northernaut-pi at the pinned commit) |
-| Windows | the owner's PC | `npm test` |
+| Windows | a maintainer's Windows PC | `npm test` |
 | Browser check, if `src/panel` or `scripts/ui-check.mjs` changed | Linux | `npm run test:ui` with `CREW_UI_REQUIRED=1` |
-| macOS, if a macOS path changed (the `macos_paths` list in `ci.yml`) | the owner's Mac | `npm test` |
+| macOS, if a macOS path changed (the `macos_paths` list in `ci.yml`) | a maintainer's Mac | `npm test` |
 
 A failed or skipped required run means no merge. A test that fails on `main` too is no reason to merge around it: fix it in the PR, or file it and get the owner's go. To bring the PR run back when Actions works again, add `pull_request:` to `ci.yml`: its `changes` job then runs `macos` and `ui` only when their paths change.
 
