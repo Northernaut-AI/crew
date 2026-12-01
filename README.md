@@ -30,7 +30,7 @@ crew runs a **planner, a worker and a reviewer** on your repo with [Pi](https://
 
 | You get | How |
 | --- | --- |
-| 🛑 **It stops for you** | After the plan and before every push. Tier 2 files (CI, `package.json`, `.env*`, migrations) need a person by default, and you choose where else crew asks. |
+| 🛑 **It stops for you** | After the plan and before every push. Tier 2 files (CI, `package.json`, `.env*`, migrations) need a person by default, and a Tier 2 change stops the job right after the worker's round, before the review. You choose where else crew asks. |
 | 🛡️ **A gate a prompt cannot talk around** | The [northernaut-pi](https://github.com/Northernaut-AI/northernaut-pi) permission gate checks every tool call. Steps cannot read crew's own state or the panel token. |
 | 🔍 **A second opinion on every change** | A reviewer on a different model reads the diff and runs the tests again, for up to 3 rounds. |
 | 💾 **Jobs survive a crash** | Every step goes to a logbook. `crew resume` continues from the last step. |
