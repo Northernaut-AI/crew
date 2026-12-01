@@ -240,6 +240,20 @@ describe("auto-approve", () => {
 		return { ...m, job: await m.crew.start("t", "/repo", opts) };
 	};
 
+	test("a worker round that changed a Tier 2 file by a command stops right after the round; approve frees it, and the push goes on (#273 item 6)", async () => {
+		const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+		m.actions.diffChanges = async () => [{ path: "package.json", status: "modified" as const, removed: 0 }, { path: "src/a.ts", status: "modified" as const, removed: 0 }];
+		const job = await m.crew.start("t", "/repo", { autoApprove: true });
+		assert.equal(job.status, "needs_human", job.note ?? "(none)");
+		assert.match(job.note ?? "", /the worker changed Tier 2 file \(package\.json\): approve to let crew change it in this job, or reject/);
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"], "no review of a change a person may not want");
+		assert.equal(m.actions.pushes, 0);
+		const after = await m.crew.approve(job.id);
+		assert.equal(after.status, "done", after.note ?? "(none)");
+		assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker", "reviewer"], "approve goes on to the review, not another worker round");
+		assert.equal(m.actions.pushes, 1, "the push does not stop again for the file the person approved");
+	});
+
 	test("off by default: the job stops at the plan", async () => {
 		const { job, actions } = await run({ planner: [PLAN6] }, {});
 		assert.equal(job.status, "awaiting_plan_approval");
@@ -324,9 +338,11 @@ describe("auto-approve", () => {
 		const job = await m.crew.start("t", "/repo", { issue: 7, worktree: true, skipPushApproval: true, handPickedSkips: true });
 		assert.equal(job.status, "awaiting_plan_approval");
 		const after = await m.crew.approve(job.id);
-		assert.equal(after.status, "awaiting_push_approval");
-		assert.match(after.note ?? "", /^stop list: a Tier 2 path from crew's built-in list \(\.github\/workflows\/ci\.yml\): a person decides$/);
+		assert.equal(after.status, "needs_human", "right after the worker round, before the review (#273 item 6, ADR 0050)");
+		assert.match(after.note ?? "", /^the worker changed Tier 2 file \(\.github\/workflows\/ci\.yml\): approve to let crew change it in this job, or reject$/);
 		assert.equal(m.actions.pushes, 0);
+		await m.crew.approve(job.id);
+		assert.equal(m.actions.pushes, 1, "your approve freed the file: the push does not stop for it again");
 	});
 
 	test("the hand-picked mark never reaches a fix job, a list job or a job with no issue (#123)", async () => {
@@ -742,7 +758,19 @@ describe("auto-approve", () => {
 			assert.equal(m.actions.pushes, 0);
 			return { job, m };
 		};
-		for (const file of [".github/workflows/ci.yml", "risk-map.yml", "package.json", "web/package.json", ".npmrc", ".env", "certs/server.pem"]) { // Tier 2, or a secret (#188: nothing else)
+		for (const file of [".github/workflows/ci.yml", "package.json", "web/package.json"]) { // Tier 2 a yes can free, and nothing else: the stop comes right after the worker round (#273 item 6)
+			test(`a change to ${file} stops before the review, and one approve lets the push go on`, async () => {
+				const m = make({ planner: [PLAN6], worker: ["did it"], reviewer: ["Verdict: APPROVE"] });
+				m.actions.changed = ["src/a.ts", file];
+				const job = await m.crew.start("t", "/repo", { autoApprove: true });
+				assert.equal(job.status, "needs_human", job.note ?? "(none)");
+				assert.match(job.note ?? "", new RegExp(`^the worker changed Tier 2 file \\(${file.replaceAll(".", "\\.")}\\)`));
+				assert.deepEqual(m.engine.calls.map((c) => c.role), ["planner", "worker"]);
+				assert.equal((await m.crew.approve(job.id)).status, "done", "a person can still approve it");
+				assert.equal(m.actions.pushes, 1);
+			});
+		}
+		for (const file of ["risk-map.yml", ".npmrc", ".env", "certs/server.pem"]) { // a file only a person may change, a rules file or a secret: the push asks once (#188)
 			test(`a change to ${file}`, async () => {
 				const { job, m } = await stopsAt({ autoApprove: true }, (m) => (m.actions.changed = ["src/a.ts", file]));
 				assert.match(job.note ?? "", new RegExp(`^stop list: .*\\(${file.replaceAll(".", "\\.")}\\).*: a person decides$`));

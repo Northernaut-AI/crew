@@ -7,6 +7,7 @@ import { parkOn, workerStop } from "./flow-asks.ts";
 import { skipModeGoOn, skipModeNote } from "./skip-mode.ts";
 import { skippedReview } from "./flow-skip-review.ts";
 import { strayCopyNote } from "./stray-copy.ts";
+import { stepEndTier2Note } from "./tier2-step-end.ts";
 import { withoutFindings } from "./issues.ts";
 import { parseVerdict, reviewerPrompt, reviewVerdict, workerPrompt } from "./prompts.ts";
 import { nestedGitDirs, testRunnerFor, type DockerCli } from "./sandbox.ts";
@@ -46,7 +47,7 @@ export async function workingRound(d: RoundDeps, job: Job, cfg: CrewConfig, engi
 	if (stray) return d.stop(job, "needs_human", stray, "branch");
 	const message = job.ci ? `fix: make the reproduction test pass (crew round ${job.round})` : (mergeRoundMessage(job) ?? (job.round === 1 ? prTitle(job) : `fix: worker round ${job.round} (crew)`)); // one commit: its message becomes the squash title (#90)
 	if (await commitStep(d.actions, job, message)) head = await d.actions.head(job.repo);
-	const undone = (await checkJudged(d.ctx(engine), job, step)) ?? tier2BlockNote(step, job, home); // a judge's grant broke the tests: tree restored (#208)
+	const undone = (await checkJudged(d.ctx(engine), job, step)) ?? tier2BlockNote(step, job, home) ?? (await stepEndTier2Note(d.actions, job, step, head.sha, home, lastOutput(job, "planner") ?? "")); // a judge's grant broke the tests: tree restored (#208); a Tier 2 file a command changed (#273)
 	if (undone) return d.stop(job, "needs_human", undone);
 	const advanced = !!step.headBefore && head.sha !== step.headBefore && (await d.actions.isAncestor(job.repo, step.headBefore, head.sha));
 	const held = workerStop(job, step, await workerRoundStop(d.actions, job, step, head.sha, advanced), head.sha, advanced);
