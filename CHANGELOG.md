@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- README: a Roadmap section with the reviewer's browser (#196, ADR 0051).
 - README rebuilt for new users: a banner, a demo GIF and screenshots of the panel (light and dark), a How it works diagram, a short quick start and a feature table. The long reference sections moved to `docs/reference.md`; nothing was removed.
 - Open-source release files: the Apache License 2.0 (`LICENSE`, `NOTICE`, `"license"` in `package.json`), a vulnerability reporting policy and supported versions in `SECURITY.md`, a contributor guide with DCO sign-off in `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and issue and pull request templates. The README starts with a public introduction, why crew exists, the requirements and a quick start; private product names and the personal shell alias are gone. Decision records in `docs/decisions/`.
 - ADR 0051: the design of the reviewer's browser (#196): Playwright MCP inside the job's no-network sandbox, the reviewer only, one dev-server port. Decision records for #190, #196 and #273.

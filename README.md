@@ -141,6 +141,12 @@ The panel listens on `127.0.0.1` and needs a token. For your phone, run `crew pa
 | File the bugs a job finds outside its task | automatic | [Issues a job finds](docs/handbook/issues.md) |
 | See time and cost per role | `crew stats` | [Budget and cost cap](docs/handbook/budget.md) |
 
+## Roadmap
+
+| Planned | What it gives you | Design |
+| --- | --- | --- |
+| A browser for the reviewer | The reviewer opens your dev server in a headless browser and checks a UI change before it approves. The browser runs inside the job's no-network sandbox, so a page cannot send your data anywhere. Reviewer only at first, on the Pi engine. | [ADR 0051](docs/adr/0051-reviewer-browser-in-the-sandbox.md) |
+
 ## Documentation
 
 - [Handbook](docs/handbook/README.md): a guided tour, every command, setting and panel screen, in plain words.
