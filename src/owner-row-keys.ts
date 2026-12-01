@@ -22,8 +22,9 @@ export interface OutsideRow {
 /**
  * Built-in rows that delete a folder or untracked files: crew keeps them on. `danger:git-clean` is one (#313): `git clean -f` without `-d` or `-x` removes an
  * untracked Tier 2 file, and the gate's folder-writer check (northernaut-pi #103) does not read that form, so only this row refuses it.
+ * `danger:git-rm` (northernaut-pi #112) deletes tracked folders from disk, as `rm -r` does.
  */
-export const FOLDER_DELETERS: readonly string[] = ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"];
+export const FOLDER_DELETERS: readonly string[] = ["danger:rm-rf", "danger:git-rm", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"];
 export const DELETER_LOCK = "it deletes folders or untracked files: crew keeps it on, it cannot be turned off";
 export const deleterProblem = (id: string): string | undefined => (FOLDER_DELETERS.includes(id) ? `${JSON.stringify(id)}: ${DELETER_LOCK}` : undefined);
 

@@ -27,7 +27,7 @@ describe("the Rules view and its save, from the installed gate (ADR 0008 phase 2
 		assert.equal(byId(v, "danger:git-reset-hard")?.canTurnOff, true);
 		assert.equal(byId(v, "danger:git-reset-hard")?.locked, undefined);
 		for (const id of ["danger:sudo", "outbound:publish", "credential", "tier2:pi"]) assert.ok(byId(v, id)?.locked && !byId(v, id)?.canTurnOff, id);
-		for (const id of ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"]) assert.match(byId(v, id)?.locked ?? "", /deletes folders or untracked files: crew keeps it on/, id); // git clean too (#313)
+		for (const id of ["danger:rm-rf", "danger:git-rm", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"]) assert.match(byId(v, id)?.locked ?? "", /deletes folders or untracked files: crew keeps it on/, id); // git clean too (#313)
 		assert.equal(byId(v, "danger:git-branch-d")?.reason, gate.GATE_ROWS.find((r) => r.id === "danger:git-branch-d")?.reason);
 		assert.equal(byId(view({ turnedOff: ["danger:git-branch-d"] }), "danger:git-branch-d")?.off, true);
 	});

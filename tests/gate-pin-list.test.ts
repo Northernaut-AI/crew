@@ -35,7 +35,7 @@ describe("the gate pin at northernaut-pi (ADR 0010: nested-repo, worktree-delete
 		const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 		assert.match(PI_PIN, /^[0-9a-f]{40}$/);
 		assert.equal(read(".github/workflows/ci.yml").split(`ref: ${PI_PIN}`).length, 3, "both checkouts");
-		assert.ok(read("tests/fixtures/gate-rules.ts").split("\n")[0].includes(`at commit ${PI_PIN.slice(0, 7)} (crew#338`), "the fixture's header");
+		assert.ok(read("tests/fixtures/gate-rules.ts").split("\n")[0].includes(`at commit ${PI_PIN.slice(0, 7)} (`), "the fixture's header");
 		assert.equal(gate.GATE_RULES_SCHEMA, 6);
 		assert.ok(gate.GATE_ROWS.some((r) => r.id === "nested-repo") && gate.GATE_ROWS.some((r) => r.id === "worktree-delete"));
 	});

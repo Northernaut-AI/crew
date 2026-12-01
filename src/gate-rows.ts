@@ -12,7 +12,8 @@ export interface GateRow {
 
 /** The gate's `DANGEROUS`, in its order: refused before any allowed list or grant, so no setting of crew lets one through. */
 export const GATE_DANGEROUS: readonly GateRow[] = [
-	{ pattern: String.raw`/\brm\s+-[a-z]*[rf]/i`, reason: "rm -r or rm -f deletes files and folders" },
+	{ pattern: String.raw`/(?<![\w.-]|(?:^|[\s;&|(])git\s+)rm(\.exe)?\s+(.*\s)?(-[a-z]*[rf]|--[rf])/i`, reason: "rm -r or rm -f deletes files and folders" },
+	{ pattern: String.raw`/\bgit(?:[ \t]+|-)rm(?![ \t]+(?:(?:-[rfqn]+|--(?:quiet|ignore-unmatch|dry-run|sparse|force|recursive)|(?!-)[^ \t\n#<>;&|()$\`'"\\{}*?[\]~]+)[ \t]+)*--cached(?:[ \t]+(?:--cached|-[rfqn]+|--(?:quiet|ignore-unmatch|dry-run|sparse|force|recursive)|(?!-)[^ \t\n#<>;&|()$\`'"\\{}*?[\]~]+))*(?:[ \t]+--(?:[ \t]+[^ \t\n#<>;&|()$\`'"\\{}*?[\]~]+)*)?[ \t]*(?:\n|$))[ \t]+(.*[ \t])?(-[a-z]*[rf]|--[rf])/i`, reason: "git rm -r or -f deletes files and folders (not a plain git rm --cached)" },
 	{ pattern: String.raw`/\bfind\b.*\s-(delete|exec(dir)?\s)/i`, reason: "find -delete or -exec deletes or runs a program on every match" },
 	{ pattern: String.raw`/\b(shred|wipefs|mkfs)\b|\bdd\s+if=/i`, reason: "wipes or formats a disk or a file" },
 	{ pattern: String.raw`/\bxargs\b.*\brm\b/i`, reason: "xargs rm deletes what it is given" },

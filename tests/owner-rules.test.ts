@@ -411,7 +411,7 @@ describe("the Rules view and its save", () => {
 		const gate = v.rows.filter((r) => r.source === "gate");
 		assert.ok(gate.length > 20 && gate.every((r) => r.locked), "locked");
 		assert.ok(v.rows.filter((r) => r.source !== "yours").every((r) => ruleRow(r).includes("muted")), "every built-in and gate row says why, a Tier 2 row from the panel's own reasons");
-		assert.ok(gate.some((r) => r.pattern.includes("rm\\s")), "the dangerous patterns are shown as written");
+		assert.ok(gate.some((r) => r.pattern.includes("rm(\\.exe)?\\s+")), "the dangerous patterns are shown as written");
 		const yours = v.rows.filter((r) => r.source === "yours");
 		assert.deepEqual(yours.map((r) => [r.action, r.pattern, r.scope, r.locked]), [["allow", "ls", "all folders", undefined], ["allow", "pwd", "this folder", undefined], ["ask", "tier2", "all folders", undefined]]);
 		assert.deepEqual([v.allowedCommands, v.approvals, v.askOnly], [["pwd"], "list", ["tier2"]]);
