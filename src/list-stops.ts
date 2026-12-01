@@ -149,9 +149,12 @@ export function listStopNote(files: FileChange[], tier2: Tier2Glob[], rows = LIS
 export function needsPerson(job: Job, files: FileChange[], home: string, plan = "", ignored: string[] = [], hooks: string[] = []): string | undefined {
 	const s = readSettings(home);
 	if (job.listRun) return listStopNote(files, jobTier2Sources(job, home)); // the listRun row is for the run's pauses only (`listPauseGoesOn`)
-	// a list mode job (ADR 0029) stops only for the rows `askOnly` names; a row the owner turned off never stops (ADR 0036)
-	const rows = localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks).filter((r) => asked(job, r.id) && (!(r.id in STOP_ROW) || asks(s, STOP_ROW[r.id])));
-	return listStopNote(files, jobTier2Sources(job, home), rows, "stop list");
+	return listStopNote(files, jobTier2Sources(job, home), localStopRows(job, home, plan, ignored, hooks, s), "stop list");
+}
+
+/** A local job's stop list rows that can stop it: a list mode job (ADR 0029) only the rows `askOnly` names; a row the owner turned off never (ADR 0036). */
+export function localStopRows(job: Job, home: string, plan = "", ignored: string[] = [], hooks: string[] = [], s = readSettings(home)): ListStopRow[] {
+	return localStops(planChanges(plan).filter((c) => c.status === "deleted").map((c) => c.path), ignored, hooks).filter((r) => asked(job, r.id) && (!(r.id in STOP_ROW) || asks(s, STOP_ROW[r.id])));
 }
 
 /** A list run pause that crew may skip with no person (the listRun row off, ADR 0036): never the spending cap or repeated errors, which would skip every issue. */
