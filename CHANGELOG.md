@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- ADR 0051: the design of the reviewer's browser (#196): Playwright MCP inside the job's no-network sandbox, the reviewer only, one dev-server port. Decision records for #190, #196 and #273.
 - A worker round that changed a Tier 2 file by a command now stops right after the round, before the review, when no person approves the push (#273 item 6, ADR 0050). Your approve frees the file for the job, so the push does not stop for it again.
 - The Board has a search box and label filters. The search reads the number, title, body and labels of an issue, and the title of a PR or job. The **Labels** button opens a sheet with a search box and the labels in groups (`area`, `priority`, and so on) with issue counts. An issue must carry every label you tick. The chosen labels show under the search box; tap one to remove it. The bar says how many issues show. **Clear all** resets both.
 - The picker decides the plan and review skips (ADR 0046): with `pickSkips` on (a Settings default, `crew run --pick-skips`, `crew board --pick-skips`, and **Let the AI decide** in New job, Start job, Run a list and Settings), the model picker's first answer also says whether the job skips the planner and whether it skips the reviewer. It reads only the task and only adds a skip. It never skips the reviewer when the push approval is skipped or in headless mode, and a job on someone else's issue is asked about no phase. The picker runs even with no model list.
