@@ -196,7 +196,8 @@ test("every workflow that runs the real-gate tests checks out northernaut-pi at 
 		const yaml = read(file);
 		const step = gateStep(yaml)?.[2];
 		assert.ok(step, `${file} checks out northernaut-pi`);
-		assert.match(step, /^\s+token: \$\{\{ secrets\.NORTHERNAUT_PI_TOKEN \}\}\s*$/m, `${file}: the read-only token`);
+		// The read-only token while northernaut-pi is private; the job's own token once it is public and the secret is deleted.
+		assert.match(step, /^\s+token: \$\{\{ secrets\.NORTHERNAUT_PI_TOKEN \|\| github\.token \}\}\s*$/m, `${file}: the read-only token, else the job's own`);
 		assert.match(step, /^\s+persist-credentials: false\s*$/m, `${file}: no credentials left in the checkout`);
 		assert.match(step, /^\s+path: northernaut-pi\s*$/m, file);
 		if (file !== ".github/workflows/ci.yml") {

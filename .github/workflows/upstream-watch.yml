@@ -88,7 +88,7 @@ jobs:
         with:
           repository: Northernaut-AI/northernaut-pi
           ref: ${{ steps.pin.outputs.ref }}
-          token: ${{ secrets.NORTHERNAUT_PI_TOKEN }}
+          token: ${{ secrets.NORTHERNAUT_PI_TOKEN || github.token }}
           path: northernaut-pi
           persist-credentials: false
       - name: crew's tests on the new versions

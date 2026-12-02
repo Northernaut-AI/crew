@@ -70,7 +70,7 @@ jobs:
         with:
           repository: Northernaut-AI/northernaut-pi
           ref: d3b2668b621eb4b674aebafb58fe7afaaccf730d
-          token: ${{ secrets.NORTHERNAUT_PI_TOKEN }}
+          token: ${{ secrets.NORTHERNAUT_PI_TOKEN || github.token }}
           path: northernaut-pi
           persist-credentials: false
       - run: npm test
@@ -111,7 +111,7 @@ jobs:
         with:
           repository: Northernaut-AI/northernaut-pi
           ref: d3b2668b621eb4b674aebafb58fe7afaaccf730d
-          token: ${{ secrets.NORTHERNAUT_PI_TOKEN }}
+          token: ${{ secrets.NORTHERNAUT_PI_TOKEN || github.token }}
           path: northernaut-pi
           persist-credentials: false
       - run: npm test
