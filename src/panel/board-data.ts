@@ -1,6 +1,7 @@
 import { HOLD_LABEL } from "../auto-merge.ts";
 import { type CiState, ciState, conflicted, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo } from "../pr.ts";
 import { anyMerged, heldBranch, mergedPrArgs } from "../branch-hold.ts";
+import { strangerNote } from "../board-start.ts";
 import type { Exec } from "./health.ts";
 
 /** What crew's panel reads of a repo's open issues and PRs, moved from src/panel/data.ts for its file limit. */
@@ -17,6 +18,8 @@ export interface BoardCardIssue {
 	blockers: number[];
 	/** (#330) The branch whose PR must merge first (crew's marker in the body, src/branch-hold.ts), while no PR from it is merged. */
 	heldFor?: string;
+	/** (#446) Set when the author has no write access and no maintainer label is on it: crew does not start it. */
+	waitsForMaintainer?: true;
 	/** When GitHub last changed it: a list run started from this page refuses an issue changed since (#96). */
 	updatedAt: string;
 }
@@ -55,7 +58,7 @@ export interface BoardData {
 
 /** One query, so the page does not make a call per issue. */
 const ISSUES_QUERY = `query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { totalCount nodes {
-	number title body url createdAt updatedAt author { login } labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
+	number title body url createdAt updatedAt author { login } authorAssociation labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
 } } } }`;
 
 interface IssueNode {
@@ -68,6 +71,8 @@ interface IssueNode {
 	updatedAt: string;
 	/** Null for a deleted account. */
 	author?: { login: string } | null;
+	/** GitHub's OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE...: absent counts as no write access (#446). */
+	authorAssociation?: string;
 	labels: { nodes: { name: string }[] };
 	assignees: { nodes: { login: string }[] };
 	blockedBy: { nodes: { number: number; state: string }[] };
@@ -107,6 +112,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		issues: issues.data.repository.issues.nodes.map((i) => ({
 			number: i.number, title: i.title, body: i.body ?? "", url: i.url, updatedAt: i.updatedAt, ...(i.author?.login ? { author: i.author.login } : {}), labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
 			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number), ...heldFor(i),
+			...(strangerNote({ number: i.number, authorAssociation: i.authorAssociation, labels: i.labels.nodes.map((l) => l.name) }) ? { waitsForMaintainer: true as const } : {}),
 		})),
 		prs: prs.map((p) => ({
 			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,

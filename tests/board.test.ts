@@ -14,7 +14,7 @@ import { tempDir } from "./helpers/temp.ts";
 
 const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({
 	number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`,
-	labels: ["parallel-safe", "risk:tier1"], milestone: 1, blockers: [], ...o,
+	labels: ["parallel-safe", "risk:tier1"], milestone: 1, blockers: [], authorAssociation: "OWNER", ...o,
 });
 const serial = (number: number, o: Partial<BoardIssue> = {}) => issue(number, { labels: ["risk:tier2"], ...o });
 const job = (issueNo: number, status: Job["status"]): Job => ({
@@ -520,7 +520,7 @@ describe("start one issue", () => {
 test("GhBoard.issue: an open issue of this repo, else nothing: closed, a PR, gone, or moved to another repo (#78)", { skip: process.platform === "win32" }, async () => {
 	const bin = tempDir("crew-gh-");
 	const here = "https://api.github.com/repos/o/r";
-	const one = (o: object) => JSON.stringify({ number: 5, state: "open", title: "t", body: "b", html_url: "https://github.com/o/r/issues/5", labels: [{ name: "bug" }], repository_url: here, ...o });
+	const one = (o: object) => JSON.stringify({ number: 5, state: "open", title: "t", body: "b", html_url: "https://github.com/o/r/issues/5", labels: [{ name: "bug" }], repository_url: here, author_association: "CONTRIBUTOR", ...o });
 	writeFileSync(join(bin, "gh"), `#!/bin/sh
 case "$2" in
   --paginate) echo '[[{"number": 2, "state": "open"}]]' ;;
@@ -540,6 +540,7 @@ esac
 		const found = await gh.issue(bin, 5);
 		assert.equal(found?.number, 5);
 		assert.deepEqual(found?.labels, ["bug"]);
+		assert.equal(found?.authorAssociation, "CONTRIBUTOR", "GitHub's author_association is read (#446)");
 		assert.deepEqual(found?.blockers, [{ number: 2, open: true }]);
 		for (const n of [6, 7, 8, 9, 10]) assert.equal(await gh.issue(bin, n), undefined, String(n));
 	} finally {

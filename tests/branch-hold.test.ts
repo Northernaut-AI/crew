@@ -10,7 +10,7 @@ import type { Exec } from "../src/panel/health.ts";
 import { Store } from "../src/store.ts";
 import { tempDir } from "./helpers/temp.ts";
 
-const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], ...o });
+const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], authorAssociation: "OWNER", ...o });
 
 describe("a finding held by its finder job's branch (#330)", () => {
 	test("the marker: written only for a safe branch name, read back the same, and nothing else reads as a hold", () => {

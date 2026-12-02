@@ -8,7 +8,7 @@ import type { Crew } from "./flow.ts";
 import { withJobLock } from "./job-lock.ts";
 import { leftToPeople, takeBack } from "./proposals-left.ts";
 import { givesBack, type Store } from "./store.ts";
-import { anySkip, type BoardJobOptions, claimStartOptions, handPicked, issueRepoOf } from "./board-start.ts";
+import { anySkip, type BoardJobOptions, claimStartOptions, handPicked, issueRepoOf, MAINTAINER_LABEL, strangerNote } from "./board-start.ts";
 import { anyMerged, heldBranch, mergedPrArgs } from "./branch-hold.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -31,6 +31,8 @@ export interface BoardIssue {
 	heldFor?: string;
 	/** The login of the person who opened it (ADR 0034). Absent: not read. */
 	author?: string;
+	/** GitHub's `author_association` of that person: only one with write access starts a job, or a maintainer's label (#446). Absent: not read. */
+	authorAssociation?: string;
 	/** Logins assigned on GitHub (#275). Absent: not read. */
 	assignees?: string[];
 }
@@ -74,7 +76,7 @@ export function readyIssues(issues: BoardIssue[], jobs: Job[], left: Set<number>
 	// A done job's PR is open until merged, so its issue stays taken; a cancelled job, or an accepted proposal, gives it back.
 	const taken = new Set([...jobs.filter((j) => j.issue !== undefined && !givesBack(j)).map((j) => j.issue), ...proposalIssues(jobs), ...left]);
 	return issues
-		.filter((i) => !taken.has(i.number) && i.blockers.every((b) => !b.open) && !i.heldFor)
+		.filter((i) => !taken.has(i.number) && i.blockers.every((b) => !b.open) && !i.heldFor && !strangerNote(i))
 		.sort((a, b) => urgent(a) - urgent(b) || (a.milestone ?? Infinity) - (b.milestone ?? Infinity) || a.number - b.number);
 }
 
@@ -141,6 +143,7 @@ async function withBlockers(i: any, repo: string, merged = new Map<string, Promi
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
 		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
 		...(typeof i.user?.login === "string" ? { author: i.user.login } : {}),
+		...(typeof i.author_association === "string" ? { authorAssociation: i.author_association } : {}),
 		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
 		...(heldFor ? { heldFor } : {}),
 	};
@@ -295,6 +298,8 @@ async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: str
 	refuseNewJob(store); // crew's spending cap (#112): before the issue is assigned or moved
 	const now = await github.issue(repo, number);
 	if (!now) throw new Error(`#${number} is not open in this repo`);
+	const stranger = strangerNote(now); // #446: before it is assigned or moved, also in a list run
+	if (stranger) throw new Error(stranger);
 	const changed = !listRun && anySkip(jobOptions) ? changedSince(now, jobOptions.seen) : undefined; // a skipped job works from the text the person read (#123)
 	if (changed) throw new Error(changed);
 	const issue = text ? { ...now, ...text } : now;
@@ -313,7 +318,7 @@ async function claimChecked(crew: Crew, store: Store, github: GhBoard, repo: str
 
 export interface BoardResult {
 	ready: number;
-	/** Open issues neither ready nor active: blocked, or with a PR waiting to merge. */
+	/** Open issues neither ready nor active: blocked, with a PR waiting to merge, or from someone without write access and no maintainer label (#446). */
 	waiting: number;
 	/** Ready `risk:tier2` issues left to people (`tier2: skip`). */
 	skipped: number;
@@ -374,6 +379,8 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const activeLabels = active.map((j) => byNumber.get(j.issue!) ?? { labels: [] as string[] });
 	const left = new Set([...proposalIssues(jobs), ...leftToPeople(dirname(store.dir), repo)]);
 	const all = readyIssues(issues, jobs, left);
+	const strangers = issues.filter((i) => strangerNote(i)).map((i) => `#${i.number}`);
+	if (strangers.length) warnings.push(`${strangers.join(", ")}: from someone without write access to the repo, so crew waits for a maintainer's ${MAINTAINER_LABEL} label (#446)`);
 	const ready = all.filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
 	const picks = pickIssues(ready, activeLabels, max);
 	const proposals = [...left].filter((n) => byNumber.has(n) && !active.some((j) => j.issue === n)).length; // left to people (#137): neither ready nor waiting

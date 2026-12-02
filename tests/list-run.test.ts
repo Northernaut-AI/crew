@@ -19,7 +19,7 @@ import type { Job } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const hex = (n: number) => n.toString(16).padStart(40, "0");
-const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], ...o });
+const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], authorAssociation: "OWNER", ...o });
 const lines = (xs: object[]) => xs.map((x) => JSON.stringify(x)).join("\n");
 const ROLLUP = {
 	passing: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }],
