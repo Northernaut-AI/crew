@@ -93,7 +93,7 @@ const check = (conclusion) => [{ __typename: "CheckRun", name: "test", status: "
 const OPEN_PRS = [ghPr(12, GREEN, check("SUCCESS")), ghPr(13, RED, check("FAILURE"), { mergeStateStatus: "UNSTABLE" })];
 const FAKE_GH = { issues: { data: { viewer: { login: "me" }, repository: { issues: { totalCount: 0, nodes: [] } } } }, prs: OPEN_PRS, repo: { squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true, viewerPermission: "WRITE" } };
 // #381: one open issue, in the fake's answer only while the Board's job sheets are checked.
-const ISSUE = { number: 21, title: "Retry the upload at most three times", body: "The upload retries forever.", url: "https://github.com/example/demo/issues/21", updatedAt: ago(90), labels: { nodes: [] }, assignees: { nodes: [] }, blockedBy: { nodes: [] } };
+const ISSUE = { number: 21, authorAssociation: "OWNER", title: "Retry the upload at most three times", body: "The upload retries forever.", url: "https://github.com/example/demo/issues/21", updatedAt: ago(90), labels: { nodes: [] }, assignees: { nodes: [] }, blockedBy: { nodes: [] } };
 const ONE_ISSUE = { data: { viewer: { login: "me" }, repository: { issues: { totalCount: 1, nodes: [ISSUE] } } } };
 const fakeGh = (cmd, args) => {
 	if (cmd === "git" && args[1] === repoGh && args.includes("remote.origin.url")) return { code: 0, out: "https://github.com/example/demo.git\n" };
