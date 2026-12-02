@@ -1,7 +1,7 @@
 import { HOLD_LABEL } from "../auto-merge.ts";
 import { type CiState, ciState, conflicted, mergeBlockers, mergeMethods, type MergeMethod, originRepo, PR_FIELDS, type PrView, REPO_FIELDS, type RepoInfo } from "../pr.ts";
 import { anyMerged, heldBranch, mergedPrArgs } from "../branch-hold.ts";
-import { strangerNote } from "../board-start.ts";
+import { LABEL_FIELDS, type LabelNode, labelAfterEdits, strangerNote } from "../board-start.ts";
 import type { Exec } from "./health.ts";
 
 /** What crew's panel reads of a repo's open issues and PRs, moved from src/panel/data.ts for its file limit. */
@@ -58,10 +58,10 @@ export interface BoardData {
 
 /** One query, so the page does not make a call per issue. */
 const ISSUES_QUERY = `query($owner: String!, $name: String!) { viewer { login } repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { totalCount nodes {
-	number title body url createdAt updatedAt author { login } authorAssociation labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
+	number title body url createdAt updatedAt author { login } authorAssociation ${LABEL_FIELDS} labels(first: 20) { nodes { name } } assignees(first: 10) { nodes { login } } blockedBy(first: 50) { nodes { number state } }
 } } } }`;
 
-interface IssueNode {
+interface IssueNode extends LabelNode {
 	number: number;
 	title: string;
 	body?: string;
@@ -112,7 +112,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		issues: issues.data.repository.issues.nodes.map((i) => ({
 			number: i.number, title: i.title, body: i.body ?? "", url: i.url, updatedAt: i.updatedAt, ...(i.author?.login ? { author: i.author.login } : {}), labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
 			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number), ...heldFor(i),
-			...(strangerNote({ number: i.number, authorAssociation: i.authorAssociation, labels: i.labels.nodes.map((l) => l.name) }) ? { waitsForMaintainer: true as const } : {}),
+			...(strangerNote({ number: i.number, authorAssociation: i.authorAssociation, labels: i.labels.nodes.map((l) => l.name), labelAfterEdits: labelAfterEdits(i) }) ? { waitsForMaintainer: true as const } : {}),
 		})),
 		prs: prs.map((p) => ({
 			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,

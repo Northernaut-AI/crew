@@ -27,5 +27,5 @@ crew and northernaut-pi become public repos.
 - Existing jobs are not changed.
 - A user of a fork sets `CREW_GATE_REPO=<owner>/<repo>` before starting crew.
 - MEMBER is any member of the org, and COLLABORATOR includes read-only collaborators: in a large org, treat both as trusted authors or add a stricter check later.
-- Known limit, from the review: the author can edit an issue after a maintainer labels it, and the planner reads the edited text. The plan approval is still asked. Follow-up: #449.
+- #449 (follow-up from the review): the author can edit an issue after a maintainer labels it. The label now counts only when it is newer than the last body edit and the last title change; else the issue waits until a maintainer adds it again. A job started through the label works from the text crew read, never the live issue and its comments.
 - `crew run --ci --issue` reads any issue without this check: a person starts it on purpose for one issue.

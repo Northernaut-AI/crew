@@ -8,7 +8,7 @@ import type { Crew } from "./flow.ts";
 import { withJobLock } from "./job-lock.ts";
 import { leftToPeople, takeBack } from "./proposals-left.ts";
 import { givesBack, type Store } from "./store.ts";
-import { anySkip, type BoardJobOptions, claimStartOptions, handPicked, issueRepoOf, MAINTAINER_LABEL, strangerNote } from "./board-start.ts";
+import { anySkip, type BoardJobOptions, claimStartOptions, handPicked, issueRepoOf, LABEL_FIELDS, type LabelNode, labelAfterEdits, byStranger, MAINTAINER_LABEL, strangerNote } from "./board-start.ts";
 import { anyMerged, heldBranch, mergedPrArgs } from "./branch-hold.ts";
 import type { Actions, Job } from "./types.ts";
 
@@ -33,6 +33,8 @@ export interface BoardIssue {
 	author?: string;
 	/** GitHub's `author_association` of that person: only one with write access starts a job, or a maintainer's label (#446). Absent: not read. */
 	authorAssociation?: string;
+	/** (#449) For a stranger's issue with the maintainer's label: whether the label is newer than every edit (`labelAfterEdits`). Absent: not read. */
+	labelAfterEdits?: boolean;
 	/** Logins assigned on GitHub (#275). Absent: not read. */
 	assignees?: string[];
 }
@@ -139,14 +141,25 @@ async function withBlockers(i: any, repo: string, merged = new Map<string, Promi
 	const branch = heldBranch(i.body ?? "");
 	if (branch !== undefined && !merged.has(branch)) merged.set(branch, gh(mergedPrArgs(branch), repo).catch(() => undefined));
 	const heldFor = branch !== undefined && !anyMerged(await merged.get(branch), i.created_at) ? branch : undefined;
+	const labels: string[] = i.labels.map((l: any) => l.name);
+	// #449: only a stranger's labelled issue needs the label time; an error leaves it unread, so the issue waits.
+	const fresh = byStranger({ authorAssociation: i.author_association }) && labels.includes(MAINTAINER_LABEL) ? await labelRead(i.number, repo).catch(() => undefined) : undefined;
 	return {
 		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
-		labels: i.labels.map((l: any) => l.name), milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
+		labels, milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
 		...(typeof i.user?.login === "string" ? { author: i.user.login } : {}),
 		...(typeof i.author_association === "string" ? { authorAssociation: i.author_association } : {}),
+		...(fresh === undefined ? {} : { labelAfterEdits: fresh }),
 		blockers: deps.map((d) => ({ number: d.number, open: d.state === "open" })),
 		...(heldFor ? { heldFor } : {}),
 	};
+}
+
+/** (#449) Whether the issue's maintainer label is newer than its last edit, read with one GraphQL query. */
+async function labelRead(number: number, repo: string): Promise<boolean> {
+	const query = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { ${LABEL_FIELDS} } } }`;
+	const out = JSON.parse(await gh(["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${query}`], repo)) as { data?: { repository?: { issue?: LabelNode } } };
+	return labelAfterEdits(out.data?.repository?.issue);
 }
 
 /** (#330) Why a held issue may not start yet, or undefined. */
@@ -258,7 +271,8 @@ async function claimIssue(crew: Crew, store: Store, github: GhBoard, repo: strin
 		// You wrote the issue: the job is yours, as a New job is (ADR 0034). A failed login read counts as someone else's.
 		const issueByOwner = !!issue.author && issue.author === (await github.login(repo).catch(() => ""));
 		// With a skip, no person reads the plan: the task is the text the person read, with no link to the live issue (#96, #123).
-		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions)), repo, claimStartOptions(issue, jobOptions, assignedByCrew, issueByOwner, skips)) };
+		// #449: through the maintainer's label, the task is the text crew read, never the live issue and its comments.
+		return { job: crew.start(issueTask(issue, sharedDb, !!listRun || anySkip(jobOptions) || byStranger(issue)), repo, claimStartOptions(issue, jobOptions, assignedByCrew, issueByOwner, skips)) };
 	});
 }
 

@@ -961,7 +961,7 @@ describe("list run: issues from people without write access (#446)", () => {
 	test("a list with one is refused before any issue is assigned; with the maintainer label it starts", async () => {
 		const h = harness({ issues: [issue(1), issue(2, { authorAssociation: "NONE" })] });
 		await assert.rejects(createList(h.deps, "/repo", [1, 2]), /#2 is from someone without write access/);
-		const ok = harness({ issues: [issue(1), issue(2, { authorAssociation: "NONE", labels: ["crew:ready"] })] });
+		const ok = harness({ issues: [issue(1), issue(2, { authorAssociation: "NONE", labels: ["crew:ready"], labelAfterEdits: true })] });
 		assert.equal((await createList(ok.deps, "/repo", [1, 2])).issues.length, 2);
 	});
 });
