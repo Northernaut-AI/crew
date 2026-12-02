@@ -27,3 +27,17 @@ export function issueRepoOf(url: string, n: number): string | undefined {
 export function claimStartOptions(issue: BoardIssue, jobOptions: BoardJobOptions, assignedByCrew: boolean, issueByOwner: boolean, skips: StartOptions): StartOptions {
 	return { ...(jobOptions.noIssues ? { noIssues: true } : {}), ...(jobOptions.tier2 === "proposal" ? { tier2: "proposal" as const } : {}), ...(jobOptions.pickMode ? { pickMode: jobOptions.pickMode } : {}), ...(jobOptions.pickSkips ? { pickSkips: true } : {}), issue: issue.number, ...(issueRepoOf(issue.url, issue.number) ? { issueRepo: issueRepoOf(issue.url, issue.number) } : {}), worktree: true, assignedByCrew, ...(issueByOwner ? { issueByOwner } : {}), ...skips };
 }
+
+/** GitHub's `author_association` values of people with write access to the repo (#446). */
+const WRITE_ACCESS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+/** The label a maintainer puts on an issue from anyone else so crew may start it: on GitHub only people with triage or write access set labels (#446). */
+export const MAINTAINER_LABEL = "crew:ready";
+
+/**
+ * Why crew may not start a job from `issue`, or undefined (#446): on a public repo anyone can open an issue, and a job reads its text and
+ * spends your models' money. An association crew did not read counts as no write access (fails closed).
+ */
+export const strangerNote = (issue: Pick<BoardIssue, "number" | "authorAssociation" | "labels">): string | undefined =>
+	WRITE_ACCESS.has(issue.authorAssociation ?? "") || issue.labels.includes(MAINTAINER_LABEL)
+		? undefined
+		: `#${issue.number} is from someone without write access to the repo: a maintainer adds the ${MAINTAINER_LABEL} label before crew starts it`;

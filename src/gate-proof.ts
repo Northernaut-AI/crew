@@ -69,11 +69,33 @@ export function gitRepoOf(source: string): GitRepo | "other" | undefined {
 	return short ? { host: SHORT_HOST[short[1] ?? "github"], path: `${short[2]}/${short[3]}` } : undefined;
 }
 
-/** The gate's own repo: host and owner in any case, as GitHub reads them. */
-const isGate = (r: GitRepo) => r.host === "github.com" && r.path.split("/")[0].toLowerCase() === "northernaut-ai" && r.path.split("/")[1] === "northernaut-pi";
-const mentionsGate = (source: string) => {
+/**
+ * The trusted gate repo on GitHub (#447): `CREW_GATE_REPO` as `owner/repo`, for a fork or a moved repo, else the official one. It comes from
+ * crew's own environment, as `CREW_PI` and `CREW_PI_REPO` do, never from a job. Undefined for a value that is not `owner/repo`: then no
+ * package is the gate, so the proof fails closed.
+ */
+export function trustedGateRepo(env: NodeJS.ProcessEnv = process.env): { owner: string; name: string } | undefined {
+	const set = env.CREW_GATE_REPO;
+	if (set === undefined || set === "") return { owner: "Northernaut-AI", name: "northernaut-pi" };
+	const m = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(set);
+	return m && m[2] !== "." && m[2] !== ".." ? { owner: m[1], name: m[2] } : undefined;
+}
+/** The gate's own repo: host and owner in any case, as GitHub reads them; the repo name exactly. */
+const isGate = (r: GitRepo, env: NodeJS.ProcessEnv) => {
+	const t = trustedGateRepo(env);
+	const [owner, name] = r.path.split("/");
+	return t !== undefined && r.host === "github.com" && owner.toLowerCase() === t.owner.toLowerCase() && name === t.name;
+};
+/** Whether a Pi package source is a git source of the trusted gate repo (#447 review: the engine's check before every step reads it too). */
+export function trustedGateSource(source: string, env: NodeJS.ProcessEnv = process.env): boolean {
+	const r = gitRepoOf(source);
+	return !!r && r !== "other" && isGate(r, env);
+}
+const mentionsGate = (source: string, env: NodeJS.ProcessEnv) => {
+	const names = ["northernaut-pi", trustedGateRepo(env)?.name ?? ""].filter(Boolean).map((n) => n.toLowerCase());
 	try {
-		return /northernaut-pi/i.test(decodeURIComponent(source));
+		const s = decodeURIComponent(source).toLowerCase();
+		return names.some((n) => s.includes(n));
 	} catch {
 		return true; // a source crew cannot decode could be it
 	}
@@ -247,9 +269,9 @@ function topLevelKeeps(s: Settings | undefined, base: string, gates: Set<string>
 }
 
 /** The gate's own package entries in a settings list (`gitRepoOf`, `isGate`), with their repos. */
-const gateEntries = (list: (Entry & { source: string })[]) => list.flatMap((entry) => {
+const gateEntries = (list: (Entry & { source: string })[], env: NodeJS.ProcessEnv) => list.flatMap((entry) => {
 	const r = gitRepoOf(entry.source);
-	return r && r !== "other" && isGate(r) ? [{ entry, repo: r }] : [];
+	return r && r !== "other" && isGate(r, env) ? [{ entry, repo: r }] : [];
 });
 
 const hasRules = (dir: string) => existsSync(join(dir, "extensions", "lib", "gate-rules.ts"));
@@ -274,7 +296,7 @@ function personalGateRoots(env: NodeJS.ProcessEnv): string[] {
 	const mine = personal && personal !== "broken" ? (packageEntries(personal) ?? []) : [];
 	return mine.flatMap((entry) => {
 		const r = gitRepoOf(entry.source);
-		if (r && r !== "other") return isGate(r) ? [rootOf(piDir, r)] : [];
+		if (r && r !== "other") return isGate(r, env) ? [rootOf(piDir, r)] : [];
 		return r === "other" && !entry.source.trim().startsWith("npm:") ? [piPath(entry.source, piDir)] : [];
 	});
 }
@@ -311,15 +333,15 @@ export function gateProven(env: NodeJS.ProcessEnv = process.env, repo?: string, 
 	if (!personal || personal === "broken" || project === "broken") return false;
 	const mine = packageEntries(personal);
 	const theirs = packageEntries(project);
-	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source))) return false;
-	const gates = gateEntries(mine);
+	if (!mine || !theirs || [...mine, ...theirs].some((e) => gitRepoOf(e.source) === undefined && mentionsGate(e.source, env))) return false;
+	const gates = gateEntries(mine, env);
 	const roots = gates.map(({ repo: r }) => rootOf(piDir, r));
 	const files = roots.flatMap((root) => wanted.map((f) => join(root, f)));
 	// The gate's own entries in Pi's settings, with its files where Pi loads them (fix round 4), each keeping it: by its filter, or (autoload: false) by naming it on.
 	if (!gates.length || !files.every((f) => existsSync(f))) return false;
 	if (!gates.every(({ entry }, i) => (entry.autoload === false ? deltaState(entry.extensions, roots[i], wanted) === true : filterKeepsGate(entry.extensions, roots[i], wanted)))) return false;
 	// The repo's: only an `autoload: false` change of a personal entry (the same name), and one that does not turn the gate off.
-	const changes = gateEntries(theirs).every(({ entry, repo: r }) => {
+	const changes = gateEntries(theirs, env).every(({ entry, repo: r }) => {
 		const base = gates.find((m) => m.repo.host === r.host && m.repo.path === r.path);
 		const state = base && entry.autoload === false ? deltaState(entry.extensions, rootOf(piDir, r), wanted) : "unknown";
 		return state !== false && state !== "unknown";

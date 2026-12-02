@@ -19,7 +19,7 @@ import type { Job } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
 
 const hex = (n: number) => n.toString(16).padStart(40, "0");
-const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], ...o });
+const issue = (number: number, o: Partial<BoardIssue> = {}): BoardIssue => ({ number, title: `issue ${number}`, body: "", url: `https://github.com/o/r/issues/${number}`, labels: [], blockers: [], authorAssociation: "OWNER", ...o });
 const lines = (xs: object[]) => xs.map((x) => JSON.stringify(x)).join("\n");
 const ROLLUP = {
 	passing: [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }],
@@ -954,5 +954,14 @@ describe("list run: claims (#275)", () => {
 		const cancelled = await cancelList(h.deps, run.id);
 		assert.deepEqual(h.unassigns, [2], "#1 merged: not removed");
 		assert.equal(cancelled.issues[0].outcome, "merged");
+	});
+});
+
+describe("list run: issues from people without write access (#446)", () => {
+	test("a list with one is refused before any issue is assigned; with the maintainer label it starts", async () => {
+		const h = harness({ issues: [issue(1), issue(2, { authorAssociation: "NONE" })] });
+		await assert.rejects(createList(h.deps, "/repo", [1, 2]), /#2 is from someone without write access/);
+		const ok = harness({ issues: [issue(1), issue(2, { authorAssociation: "NONE", labels: ["crew:ready"] })] });
+		assert.equal((await createList(ok.deps, "/repo", [1, 2])).issues.length, 2);
 	});
 });

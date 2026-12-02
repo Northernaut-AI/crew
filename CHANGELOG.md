@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- `CREW_GATE_REPO` names the GitHub repo crew trusts as the permission gate (`owner/repo`), so a fork of northernaut-pi passes the gate proof (#447, ADR 0052).
 - README: a Roadmap section with the reviewer's browser (#196, ADR 0051).
 - README rebuilt for new users: a banner, a demo GIF and screenshots of the panel (light and dark), a How it works diagram, a short quick start and a feature table. The long reference sections moved to `docs/reference.md`; nothing was removed.
 - Open-source release files: the Apache License 2.0 (`LICENSE`, `NOTICE`, `"license"` in `package.json`), a vulnerability reporting policy and supported versions in `SECURITY.md`, a contributor guide with DCO sign-off in `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and issue and pull request templates. The README starts with a public introduction, why crew exists, the requirements and a quick start; private product names and the personal shell alias are gone. Decision records in `docs/decisions/`.
@@ -44,6 +45,8 @@
 - A worker that makes no commit three rounds in a row at the same head now stops for a person, also in headless mode or with the `retries` row off (ADR 0043). Before, crew ran the worker again and again, until the cost cap (job j202611201131fgfe ran 45 empty rounds).
 - Model picker (ADR 0037, #412): the planner's past results no longer say "approved by their first review" and the review rounds. That number was the worker's first review. The planner's line now gives the job count and the mean cost per job. The worker and reviewer lines are unchanged.
 ### Changed
+- The gate pin moves to northernaut-pi 0ce9a70 (northernaut-pi #120, its ADR 0012): the rm rows read the words bash passes, so `rm a; ls -r` and a quoted `--cached` no longer ask. `tests/fixtures/gate-rules.ts`, `PI_PIN` and both `ci.yml` checkouts follow.
+- `crew board` starts a job only from an issue whose author has write access to the repo, or one with the `crew:ready` label; Start job and a list run refuse any other, and the Board card says it waits for a maintainer (#446, ADR 0052).
 - The gate pin moves to northernaut-pi d3b2668 (northernaut-pi #112, #114, #115, its ADR 0011): `git rm -r --cached` is no longer refused as a delete, a new built-in row `danger:git-rm` refuses `git rm -r`/`-f` (crew keeps it on, as `danger:rm-rf`), `rm --recursive`/`--force` and a flag after the operands are dangerous, and in PowerShell a `,` or `@` outside quotes is not read-only. `tests/fixtures/gate-rules.ts`, `PI_PIN`, both `ci.yml` checkouts and the Settings copy of the dangerous patterns follow.
 - The northernaut-pi checkout in `ci.yml`, `release.yml` and `upstream-watch.yml` falls back to the job's own token when the `NORTHERNAUT_PI_TOKEN` secret is gone, so the secret can be deleted once northernaut-pi is public.
 - Source file cap (#406, ADR 0049): `tests/repo-hygiene.test.ts` now caps each file in `src/` at 30000 bytes (UTF-8, LF line ends, so a CRLF checkout counts the same), not at 400 lines. The line cap made jobs pack code into long lines instead of splitting files. The files at the old limit are split by responsibility (#385, #386, #394, #399), with no change in behavior. A change that splits the largest file lowers the cap. Service worker cache `crew-panel-v64`, for the new panel modules.

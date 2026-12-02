@@ -1,4 +1,4 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit d3b2668 (npi#112, #114, #115, ADR 0011: the rm row matches the command word only, new row danger:git-rm, a , or @ outside quotes is not read-only in PowerShell; crew#338: sed -n <N[,M]>p and a backslash before a regex operator in double quotes are read-only, list:sed gone; crew#335 and crew#389, ADR 0010:
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 0ce9a70 (npi#120, ADR 0012: the rm rows read the words bash passes; npi#112, #114, #115, ADR 0011: the rm row matches the command word only, new row danger:git-rm, a , or @ outside quotes is not read-only in PowerShell; crew#338: sed -n <N[,M]>p and a backslash before a regex operator in double quotes are read-only, list:sed gone; crew#335 and crew#389, ADR 0010:
 // nestedRepoCommand and worktreeDelete, rules nested-repo and worktree-delete, GATE_RULES_SCHEMA 6; on top of #108 CREW_TIER2_OFF, #107 class X, #106 the allow list, #100 rule ids, GATE_ROWS, CREW_GATE_LOG, #102 CREW_COMMAND_RULES v1),
 // CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
 // Verbatim apart from these four header lines.
@@ -74,15 +74,27 @@ const READ_ONLY =
 	/^\s*(ls|dir|pwd|cat|type|head|tail|od|hexdump|xxd|sort|jq|echo|printf|which|where|grep|rg|wc|git\s+(status|log|diff|show|branch|remote|rev-parse|ls-files)|node\s+--version|npm\s+(ls|--version)|bun\s+--version|pi\s+(--version|list))(\s|$)/;
 
 /** The command as typed, and as bash reads its words (quotes and `\` removed: `s''udo`, `su""do`, `su\do`), one part per line, so a split name still matches (#101); the same for each script it runs (`bash -c "s''udo ls"`). */
-const dangerForms = (command: string) => {
+const dangerForms = (command: string, redirects = true) => {
 	const texts: string[] = [];
 	withNested(shellSegments(command, false), 0, texts);
-	return [command, ...[command, ...texts].map((t) => shellSegments(t).map((w) => w.join(" ")).join("\n;\n"))];
+	return [command, ...[command, ...texts].map((t) => shellSegments(t, redirects).map((w) => w.join(" ")).join("\n;\n"))];
 };
+
+/**
+ * Rows that read several words: tested only on the words bash passes to the program (one part per line, no redirect target), never on
+ * the command as typed, where `.*` crosses `;`, `&&` and `|` (`rm a; ls -r`), quotes hide what bash removes (`git rm -r '--cached' a`),
+ * and a redirect target looks like an option (`git rm -rf d > --cached`) (#120, ADR 0012).
+ */
+const WORD_ROWS = new Set([RM_PATTERN, GIT_RM_PATTERN]);
 
 export function isDangerous(command: string): boolean {
 	const forms = dangerForms(command);
-	return DANGEROUS.some((p) => forms.some((f) => p.test(f)));
+	const words = dangerForms(command, false).slice(1);
+	// shellSegments ends a part at every `(`, `)` and at a separator inside backticks, and does not read `${…}`, `$'…'` or `{a,b}`, so
+	// `-rf` can land in a part of its own (`rm <(true) -rf d`, ``rm `true;` -rf d``): with any of `(`, `)`, backtick, `$`, `{` or `}` the rows
+	// read the command as typed too, as before (#120 review).
+	const wordForms = /[()`${}]/.test(command) ? [...forms, ...words] : words;
+	return DANGEROUS.some((p) => (WORD_ROWS.has(p) ? wordForms : forms).some((f) => p.test(f)));
 }
 
 /** `git branch` and `git remote` are read-only only in their listing forms. */

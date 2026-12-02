@@ -142,7 +142,7 @@ describe("crew's spending cap for all jobs (#112)", () => {
 		const m = tinyCrew({}, { settings: { spendCapUsd: 0.5 } });
 		m.store.save({ id: "j202611060000spnt", task: "x", repo: "/repo", branch: "crew/x", status: "done", round: 1, steps: [step(0.5, new Date().toISOString())], costTotal: 0.5, costCap: 5, createdAt: new Date().toISOString(), updatedAt: "" });
 		const touched: string[] = [];
-		const one: BoardIssue = { number: 1, title: "t", body: "", url: "https://github.com/o/r/issues/1", labels: ["parallel-safe"], milestone: 1, blockers: [] };
+		const one: BoardIssue = { number: 1, title: "t", body: "", url: "https://github.com/o/r/issues/1", labels: ["parallel-safe"], milestone: 1, blockers: [], authorAssociation: "OWNER" };
 		const github = {
 			issues: async () => [one], issue: async () => one,
 			assign: async () => (touched.push("assign"), true), setStatus: async () => void touched.push("status"),
