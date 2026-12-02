@@ -142,10 +142,12 @@ async function withBlockers(i: any, repo: string, merged = new Map<string, Promi
 	if (branch !== undefined && !merged.has(branch)) merged.set(branch, gh(mergedPrArgs(branch), repo).catch(() => undefined));
 	const heldFor = branch !== undefined && !anyMerged(await merged.get(branch), i.created_at) ? branch : undefined;
 	const labels: string[] = i.labels.map((l: any) => l.name);
-	// #449: only a stranger's labelled issue needs the label time; an error leaves it unread, so the issue waits.
-	const fresh = byStranger({ authorAssociation: i.author_association }) && labels.includes(MAINTAINER_LABEL) ? await labelRead(i.number, repo).catch(() => undefined) : undefined;
+	// #449: only a stranger's labelled issue needs the label time; an error counts as not fresh, so the issue waits. Its title and body come
+	// from the same read as the label time, so the text the job gets is the text the check passed.
+	const read = byStranger({ authorAssociation: i.author_association }) && labels.includes(MAINTAINER_LABEL) ? await labelRead(i.number, i.user?.login, repo).catch((): { fresh: boolean; title?: string; body?: string } => ({ fresh: false })) : undefined;
+	const fresh = read?.fresh;
 	return {
-		number: i.number, title: i.title, body: i.body ?? "", url: i.html_url,
+		number: i.number, title: read?.title ?? i.title, body: read?.body ?? i.body ?? "", url: i.html_url,
 		labels, milestone: i.milestone?.number, updatedAt: i.updated_at, assignees: (i.assignees ?? []).map((a: any) => a.login),
 		...(typeof i.user?.login === "string" ? { author: i.user.login } : {}),
 		...(typeof i.author_association === "string" ? { authorAssociation: i.author_association } : {}),
@@ -156,10 +158,12 @@ async function withBlockers(i: any, repo: string, merged = new Map<string, Promi
 }
 
 /** (#449) Whether the issue's maintainer label is newer than its last edit, read with one GraphQL query. */
-async function labelRead(number: number, repo: string): Promise<boolean> {
-	const query = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { ${LABEL_FIELDS} } } }`;
-	const out = JSON.parse(await gh(["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${query}`], repo)) as { data?: { repository?: { issue?: LabelNode } } };
-	return labelAfterEdits(out.data?.repository?.issue);
+async function labelRead(number: number, author: string | undefined, repo: string): Promise<{ fresh: boolean; title?: string; body?: string }> {
+	const query = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { title body ${LABEL_FIELDS} } } }`;
+	const out = JSON.parse(await gh(["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${query}`], repo)) as { data?: { repository?: { issue?: LabelNode & { title?: string; body?: string } } } };
+	const issue = out.data?.repository?.issue;
+	const fresh = labelAfterEdits(issue, author) && typeof issue?.title === "string" && typeof issue.body === "string";
+	return fresh ? { fresh, title: issue!.title, body: issue!.body } : { fresh: false };
 }
 
 /** (#330) Why a held issue may not start yet, or undefined. */

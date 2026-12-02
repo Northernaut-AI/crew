@@ -37,20 +37,23 @@ export const MAINTAINER_LABEL = "crew:ready";
 export const byStranger = (issue: Pick<BoardIssue, "authorAssociation">): boolean => !WRITE_ACCESS.has(issue.authorAssociation ?? "");
 
 /** The GraphQL fields `labelAfterEdits` reads: the last body edit, and the label and title events (the newest 50: anything older is older than the label too). */
-export const LABEL_FIELDS = "lastEditedAt timelineItems(itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT], last: 50) { nodes { __typename ... on LabeledEvent { createdAt label { name } } ... on RenamedTitleEvent { createdAt } } }";
+export const LABEL_FIELDS = "lastEditedAt timelineItems(itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT], last: 50) { nodes { __typename ... on LabeledEvent { createdAt actor { login } label { name } } ... on RenamedTitleEvent { createdAt } } }";
 export interface LabelNode {
 	lastEditedAt?: string | null;
-	timelineItems?: { nodes: { __typename?: string; createdAt?: string; label?: { name?: string } }[] };
+	timelineItems?: { nodes: { __typename?: string; createdAt?: string; actor?: { login?: string } | null; label?: { name?: string } }[] };
 }
 
 /**
  * (#449) Whether the last `crew:ready` label is newer than the last edit of the body and the last change of the title: the author can
  * always edit their own issue, so a label counts only for the text the maintainer read. The same second, or events crew did not read, is no.
+ * A label the author set (an issue form's `labels:`, or a workflow acting for them) is no maintainer's: only one by another login counts.
  */
-export function labelAfterEdits(node: LabelNode | undefined): boolean {
+export function labelAfterEdits(node: LabelNode | undefined, author: string | undefined): boolean {
+	if (!author) return false;
 	const items = node?.timelineItems?.nodes ?? [];
 	const time = (s: string | null | undefined) => (s ? Date.parse(s) : Number.NaN);
-	const labels = items.filter((e) => e.__typename === "LabeledEvent" && e.label?.name === MAINTAINER_LABEL).map((e) => time(e.createdAt));
+	const byOther = (e: { actor?: { login?: string } | null }) => !!e.actor?.login && e.actor.login.toLowerCase() !== author.toLowerCase();
+	const labels = items.filter((e) => e.__typename === "LabeledEvent" && e.label?.name === MAINTAINER_LABEL && byOther(e)).map((e) => time(e.createdAt));
 	if (!labels.length || labels.some(Number.isNaN)) return false;
 	const label = Math.max(...labels);
 	// null: never edited; absent (not read) or a bad time counts as an edit crew cannot place.

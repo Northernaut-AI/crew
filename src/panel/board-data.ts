@@ -112,7 +112,7 @@ export async function readBoard(repo: string, exec: Exec, cwd: string): Promise<
 		issues: issues.data.repository.issues.nodes.map((i) => ({
 			number: i.number, title: i.title, body: i.body ?? "", url: i.url, updatedAt: i.updatedAt, ...(i.author?.login ? { author: i.author.login } : {}), labels: i.labels.nodes.map((l) => l.name), assignees: i.assignees.nodes.map((a) => a.login),
 			blockers: i.blockedBy.nodes.filter((b) => b.state === "OPEN").map((b) => b.number), ...heldFor(i),
-			...(strangerNote({ number: i.number, authorAssociation: i.authorAssociation, labels: i.labels.nodes.map((l) => l.name), labelAfterEdits: labelAfterEdits(i) }) ? { waitsForMaintainer: true as const } : {}),
+			...(strangerNote({ number: i.number, authorAssociation: i.authorAssociation, labels: i.labels.nodes.map((l) => l.name), labelAfterEdits: labelAfterEdits(i, i.author?.login) }) ? { waitsForMaintainer: true as const } : {}),
 		})),
 		prs: prs.map((p) => ({
 			number: p.number, title: p.title, author: p.author?.login ?? "", url: p.url, draft: p.isDraft, fork: p.isCrossRepository, head: p.headRefName, base: p.baseRefName, sha: p.headRefOid,

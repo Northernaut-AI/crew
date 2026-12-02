@@ -82,7 +82,7 @@ describe("#447 review: the fork runs end to end", () => {
 
 describe("#446: the panel's Board", () => {
 	test("marks an issue that waits for a maintainer, and the card hides Start job for it", async () => {
-		const node = (n: number, authorAssociation: string | undefined, labels: string[] = []) => ({ number: n, title: "t", body: "", url: `https://github.com/o/r/issues/${n}`, updatedAt: "2026-12-01T00:00:00Z", author: { login: "x" }, ...(authorAssociation ? { authorAssociation } : {}), lastEditedAt: null, timelineItems: { nodes: labels.map((name) => ({ __typename: "LabeledEvent", createdAt: "2026-12-01T10:00:00Z", label: { name } })) }, labels: { nodes: labels.map((name) => ({ name })) }, assignees: { nodes: [] }, blockedBy: { nodes: [] } });
+		const node = (n: number, authorAssociation: string | undefined, labels: string[] = []) => ({ number: n, title: "t", body: "", url: `https://github.com/o/r/issues/${n}`, updatedAt: "2026-12-01T00:00:00Z", author: { login: "x" }, ...(authorAssociation ? { authorAssociation } : {}), lastEditedAt: null, timelineItems: { nodes: labels.map((name) => ({ __typename: "LabeledEvent", createdAt: "2026-12-01T10:00:00Z", actor: { login: "maint" }, label: { name } })) }, labels: { nodes: labels.map((name) => ({ name })) }, assignees: { nodes: [] }, blockedBy: { nodes: [] } });
 		const exec: Exec = async (cmd, args) => {
 			if (cmd === "git") return { code: 0, out: "https://github.com/o/r.git\n" };
 			if (args[1] === "graphql") return { code: 0, out: JSON.stringify({ data: { viewer: { login: "me" }, repository: { issues: { totalCount: 4, nodes: [node(1, "OWNER"), node(2, "NONE"), node(3, "NONE", ["crew:ready"]), node(4, undefined)] } } } }) };
@@ -96,20 +96,22 @@ describe("#446: the panel's Board", () => {
 	});
 });
 
-const labeled = (at: string, name = MAINTAINER_LABEL) => ({ __typename: "LabeledEvent", createdAt: at, label: { name } });
+const labeled = (at: string, name = MAINTAINER_LABEL, actor = "maint") => ({ __typename: "LabeledEvent", createdAt: at, actor: { login: actor }, label: { name } });
 const renamed = (at: string) => ({ __typename: "RenamedTitleEvent", createdAt: at });
 
 describe("#449: the maintainer's label counts only when nothing in the issue changed after it", () => {
 	test("labelAfterEdits: the last crew:ready label is newer than the last body edit and the last title change", () => {
-		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }), true, "never edited");
-		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T09:00:00Z", timelineItems: { nodes: [renamed("2026-12-01T09:30:00Z"), labeled("2026-12-01T10:00:00Z")] } }), true);
-		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T11:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }), false, "body edited after");
-		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z"), renamed("2026-12-01T10:00:01Z")] } }), false, "title changed after");
-		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T10:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }), false, "the same second fails closed");
-		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T11:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z"), labeled("2026-12-01T12:00:00Z")] } }), true, "labelled again after the edit");
-		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z", "bug")] } }), false, "another label");
-		assert.equal(labelAfterEdits({ lastEditedAt: null }), false, "no events read");
-		assert.equal(labelAfterEdits(undefined), false);
+		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }, "x"), true, "never edited");
+		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T09:00:00Z", timelineItems: { nodes: [renamed("2026-12-01T09:30:00Z"), labeled("2026-12-01T10:00:00Z")] } }, "x"), true);
+		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T11:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }, "x"), false, "body edited after");
+		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z"), renamed("2026-12-01T10:00:01Z")] } }, "x"), false, "title changed after");
+		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T10:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }, "x"), false, "the same second fails closed");
+		assert.equal(labelAfterEdits({ lastEditedAt: "2026-12-01T11:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z"), labeled("2026-12-01T12:00:00Z")] } }, "x"), true, "labelled again after the edit");
+		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z", "bug")] } }, "x"), false, "another label");
+		assert.equal(labelAfterEdits({ lastEditedAt: null }, "x"), false, "no events read");
+		assert.equal(labelAfterEdits(undefined, "x"), false);
+		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z", MAINTAINER_LABEL, "X")] } }, "x"), false, "the author's own label (an issue form or a workflow for them)");
+		assert.equal(labelAfterEdits({ lastEditedAt: null, timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } }, undefined), false, "an author crew did not read");
 	});
 	test("a stranger's labelled issue waits when the label is older than an edit, or crew could not tell", () => {
 		for (const fresh of [false, undefined]) assert.match(strangerNote(issue(1, { authorAssociation: "NONE", labels: [MAINTAINER_LABEL], ...(fresh === undefined ? {} : { labelAfterEdits: fresh }) })) ?? "", /changed after the crew:ready label/);
@@ -131,13 +133,14 @@ describe("#449: the maintainer's label counts only when nothing in the issue cha
 	test("GhBoard reads the label time and the edits for a stranger's labelled issue only", { skip: process.platform === "win32" }, async () => {
 		const bin = tempDir("crew-gh-449-");
 		const here = "https://api.github.com/repos/o/r";
-		const one = (n: number, association: string, labels: string[]) => JSON.stringify({ number: n, state: "open", title: "t", body: "b", html_url: `https://github.com/o/r/issues/${n}`, labels: labels.map((name) => ({ name })), repository_url: here, author_association: association });
-		const timeline = JSON.stringify({ data: { repository: { issue: { lastEditedAt: "2026-12-01T09:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } } } } });
+		const one = (n: number, association: string, labels: string[]) => JSON.stringify({ number: n, state: "open", title: "t", body: "b", html_url: `https://github.com/o/r/issues/${n}`, labels: labels.map((name) => ({ name })), repository_url: here, author_association: association, user: { login: "x" } });
+		const timeline = JSON.stringify({ data: { repository: { issue: { title: "t2", body: "read with the label", lastEditedAt: "2026-12-01T09:00:00Z", timelineItems: { nodes: [labeled("2026-12-01T10:00:00Z")] } } } } });
 		writeFileSync(join(bin, "gh"), `#!/bin/sh
 echo "$*" >> "${join(bin, "calls")}"
 case "$2" in
   --paginate) echo '[[]]' ;;
-  graphql) echo '${timeline}' ;;
+  graphql) case "$*" in *number=7*) echo 'gh: Something went wrong' >&2; exit 1 ;; *) echo '${timeline}' ;; esac ;;
+  'repos/{owner}/{repo}/issues/7') echo '${one(7, "NONE", [MAINTAINER_LABEL])}' ;;
   'repos/{owner}/{repo}') echo '${here}' ;;
   'repos/{owner}/{repo}/issues/5') echo '${one(5, "NONE", [MAINTAINER_LABEL])}' ;;
   'repos/{owner}/{repo}/issues/6') echo '${one(6, "OWNER", [MAINTAINER_LABEL])}' ;;
@@ -148,11 +151,14 @@ esac
 		process.env.PATH = `${bin}${delimiter}${path}`;
 		try {
 			const gh = new GhBoard();
-			assert.equal((await gh.issue(bin, 5))?.labelAfterEdits, true);
+			const five = await gh.issue(bin, 5);
+			assert.equal(five?.labelAfterEdits, true);
+			assert.deepEqual([five?.title, five?.body], ["t2", "read with the label"], "the text comes from the read that checked the label");
+			assert.equal((await gh.issue(bin, 7))?.labelAfterEdits, false, "a GraphQL error: the issue waits");
 			assert.equal((await gh.issue(bin, 6))?.labelAfterEdits, undefined, "your own issue needs no read");
 			const graphql = readFileSync(join(bin, "calls"), "utf8").split("\n").filter((l) => l.startsWith("api graphql"));
-			assert.equal(graphql.length, 1);
-			assert.match(graphql[0], /number=5/);
+			assert.equal(graphql.length, 2);
+			assert.match(graphql[0], /-F owner=\{owner\} -F name=\{repo\} -F number=5/);
 		} finally {
 			process.env.PATH = path;
 		}
