@@ -5,7 +5,8 @@ import { describe, test } from "node:test";
 import { type BoardIssue, type GhBoard, readyIssues, startIssue } from "../src/board.ts";
 import { MAINTAINER_LABEL, strangerNote } from "../src/board-start.ts";
 import type { Crew } from "../src/flow.ts";
-import { gateProven } from "../src/gate-proof.ts";
+import { missingGate } from "../src/engine.ts";
+import { gateProven, trustedGateRepo } from "../src/gate-proof.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/types.ts";
 import { tempDir } from "./helpers/temp.ts";
@@ -67,4 +68,12 @@ describe("#447: CREW_GATE_REPO names the trusted gate repo, for a fork", () => {
 		assert.equal(gateProven(env(piWithGate("alice", "My-Gate"), "alice/my-gate")), false, "the repo name exactly, as the official check reads it");
 		for (const bad of ["alice", "alice/my-gate/x", "https://github.com/alice/my-gate", " ", "../x/y"]) assert.equal(gateProven(env(piWithGate("alice", "my-gate"), bad)), false, bad);
 	});
+});
+
+describe("#447 review: the fork runs end to end", () => {
+	test("the check before every step finds a fork with another name, once it is named", () => {
+		assert.equal(missingGate("pi", env(piWithGate("alice", "my-gate"), "alice/my-gate")), undefined);
+		assert.match(missingGate("pi", env(piWithGate("alice", "my-gate"))) ?? "", /no northernaut-pi package/);
+	});
+	test("a .git at the end of the setting is the same repo", () => assert.deepEqual(trustedGateRepo({ CREW_GATE_REPO: "alice/my-gate.git" }), { owner: "alice", name: "my-gate" }));
 });

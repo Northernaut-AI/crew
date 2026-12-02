@@ -13,6 +13,7 @@
  * starting new ones, and `withClaim` refuses a second job anyway. The board pass lock is taken only around each start.
  */
 import { type BoardIssue, type BoardJobOptions, changedSince, type GhBoard, giveBack, heldNote, holdsSlot, issueJob, runsAlone, startListIssue, type Seen } from "./board.ts";
+import { strangerNote } from "./board-start.ts";
 import { extensionArgs } from "./engine.ts";
 import type { Crew } from "./flow.ts";
 import { isRunning } from "./flow-steps.ts";
@@ -76,6 +77,8 @@ export async function createList(d: ListDeps, repo: string, numbers: number[], s
 		if (outside.length) reasons.push(`#${n} is blocked by ${outside.join(", ")}, which ${outside.length === 1 ? "is" : "are"} not earlier in the list`);
 		const held = heldNote(issue);
 		if (held) reasons.push(held);
+		const stranger = strangerNote(issue); // #446: refused before claimAll assigns it
+		if (stranger) reasons.push(stranger);
 		read.push(issue);
 		entries.push({ number: n, title: issue.title, body: issue.body, fixes: 0 }); // the text the person read
 	}
@@ -276,7 +279,7 @@ async function startNext(d: ListDeps, run: ListRun, entry: ListEntry): Promise<"
 		const message = e instanceof Error ? e.message : String(e);
 		if (/another crew board pass is running/.test(message)) return waited(d, run, entry, "a board pass is running in this folder: crew starts this issue after it");
 		if (/spending cap for all jobs is reached/.test(message)) return pause(run, `#${n}: ${message}. Resume once the spend is under the cap (raise it, or wait for the next window)`);
-		if (/already has a job|is not open|is blocked by|could not be assigned to you/.test(message)) return skip(run, entry, `${message}: skipped`);
+		if (/already has a job|is not open|is blocked by|could not be assigned to you|without write access to the repo/.test(message)) return skip(run, entry, `${message}: skipped`);
 		throw e;
 	}
 	// #138: a cancel that came while the job was being created. The job runs in this process, where a reject cannot stop it

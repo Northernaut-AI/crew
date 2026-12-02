@@ -77,7 +77,7 @@ export function gitRepoOf(source: string): GitRepo | "other" | undefined {
 export function trustedGateRepo(env: NodeJS.ProcessEnv = process.env): { owner: string; name: string } | undefined {
 	const set = env.CREW_GATE_REPO;
 	if (set === undefined || set === "") return { owner: "Northernaut-AI", name: "northernaut-pi" };
-	const m = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9_.-]+)$/.exec(set);
+	const m = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(set);
 	return m && m[2] !== "." && m[2] !== ".." ? { owner: m[1], name: m[2] } : undefined;
 }
 /** The gate's own repo: host and owner in any case, as GitHub reads them; the repo name exactly. */
@@ -86,6 +86,11 @@ const isGate = (r: GitRepo, env: NodeJS.ProcessEnv) => {
 	const [owner, name] = r.path.split("/");
 	return t !== undefined && r.host === "github.com" && owner.toLowerCase() === t.owner.toLowerCase() && name === t.name;
 };
+/** Whether a Pi package source is a git source of the trusted gate repo (#447 review: the engine's check before every step reads it too). */
+export function trustedGateSource(source: string, env: NodeJS.ProcessEnv = process.env): boolean {
+	const r = gitRepoOf(source);
+	return !!r && r !== "other" && isGate(r, env);
+}
 const mentionsGate = (source: string, env: NodeJS.ProcessEnv) => {
 	const names = ["northernaut-pi", trustedGateRepo(env)?.name ?? ""].filter(Boolean).map((n) => n.toLowerCase());
 	try {

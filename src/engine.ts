@@ -10,7 +10,7 @@ import { ARC_TOOLS, SAFE_ARG, SAFE_PATH, validModelName } from "./config.ts";
 import { removeOnExit } from "./exit-cleanup.ts";
 import { isLoginAccess } from "./engines/secrets.ts";
 import { npmScriptShell } from "./repo-scripts.ts";
-import { sandboxBashProven, sandboxExtensionArgs } from "./gate-proof.ts";
+import { sandboxBashProven, sandboxExtensionArgs, trustedGateSource } from "./gate-proof.ts";
 import { ADVISORY_VARS, commandRulesSent, restrictingSent, warnNoGateMarker, warnOnce } from "./pi-markers.ts";
 import { STEP_VARS } from "./step-guard.ts";
 import { markerError, PiJsonCollector } from "./pi-json.ts";
@@ -73,7 +73,7 @@ export const defaultPiCommand = (platform: NodeJS.Platform = process.platform): 
 export const defaultPiDir = (env: NodeJS.ProcessEnv = process.env) => env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
 /** The northernaut-pi package sources, which bring the permission gate, in Pi's settings. Pi lists a package as a string or as `{ source }`. */
-export function gatePackageSources(piDir: string): string[] {
+export function gatePackageSources(piDir: string, env: NodeJS.ProcessEnv = process.env): string[] {
 	let packages: unknown;
 	try {
 		packages = JSON.parse(readFileSync(join(piDir, "settings.json"), "utf8"))?.packages;
@@ -81,11 +81,12 @@ export function gatePackageSources(piDir: string): string[] {
 		return [];
 	}
 	const sources = Array.isArray(packages) ? packages.map((p) => String(typeof p === "string" ? p : (p as { source?: unknown })?.source)) : [];
-	return sources.filter((s) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(s));
+	// The name, as before; or a git source of the trusted gate repo, which a fork may name otherwise (CREW_GATE_REPO, #447).
+	return sources.filter((s) => /(?:^|[/\\:])northernaut-pi(?:\.git)?(?:@[^/\\]*)?[/\\]?$/.test(s) || trustedGateSource(s, env));
 }
 
 /** Is the northernaut-pi package in Pi's settings? */
-export const gatePackageInstalled = (piDir: string): boolean => gatePackageSources(piDir).length > 0;
+export const gatePackageInstalled = (piDir: string, env: NodeJS.ProcessEnv = process.env): boolean => gatePackageSources(piDir, env).length > 0;
 
 /**
  * Why a step must not start with no permission gate (#48), or undefined. Plain `pi` loads the gate only through the package in
@@ -95,7 +96,7 @@ export const gatePackageInstalled = (piDir: string): boolean => gatePackageSourc
 export function missingGate(command: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (extensionArgs(env).length || !/^pi(\.cmd|\.exe)?$/i.test(command.split(/[\\/]/).pop() ?? "")) return undefined;
 	const dir = defaultPiDir(env);
-	if (gatePackageInstalled(dir)) return undefined;
+	if (gatePackageInstalled(dir, env)) return undefined;
 	return `Pi's settings (${join(dir, "settings.json")}) have no northernaut-pi package, so this step would run with no permission gate. Install it (pi install git:github.com/Northernaut-AI/northernaut-pi), or set CREW_PI to a command that loads it.`;
 }
 

@@ -274,7 +274,7 @@ export async function checkHealth(o: HealthOptions): Promise<Check[]> {
 	};
 	await tool("pi", "Pi", ...piVersionArgs(env.CREW_PI ?? piCommand("pi")), "Install Pi and check that `pi --version` works in a terminal. If you set CREW_PI, check that command.");
 	const dev = o.piRepo ?? piRepoDir();
-	if (gatePackageInstalled(piDir)) out.push(await gateCheck(exec, piDir, dev, env));
+	if (gatePackageInstalled(piDir, env)) out.push(await gateCheck(exec, piDir, dev, env));
 	else if (env.CREW_PI) out.push({ id: "gate", name: "Permission gate", status: "warn", detail: "no package in Pi's settings; CREW_PI is set", hint: "Crew cannot see if your CREW_PI command loads the gate. Check it in a terminal." });
 	else out.push({ id: "gate", name: "Permission gate", status: "fail", detail: "no northernaut-pi package in Pi's settings", hint: "Install the northernaut-pi package in Pi. Without it, the crew profile has no permission gate." });
 	const old = await layersRulesProblem(o.layersRepo ?? gateRulesSource({ ...env, PI_CODING_AGENT_DIR: piDir }, dev).dir); // review N2: too old or missing rules turn the layers and Jev off, never silently

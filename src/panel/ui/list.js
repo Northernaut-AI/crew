@@ -9,7 +9,7 @@ function pickRows() {
 	const order = state.listPick ?? [];
 	return (state.boardOpen ?? []).map((i) => {
 		const at = order.indexOf(i.number);
-		return `<div class="pick-row"><input type="checkbox" id="lp-${i.number}" data-list-pick="${i.number}" ${at >= 0 ? "checked" : ""}><label class="grow" for="lp-${i.number}">${at >= 0 ? `<b>${at + 1}.</b> ` : ""}#${i.number} ${esc(i.title)}${i.blockers.length ? ` <span class="meta">blocked by ${esc(i.blockers.map((b) => `#${b}`).join(", "))}</span>` : ""}${i.heldFor ? ` <span class="meta">waits for branch ${esc(i.heldFor)}</span>` : ""}</label></div>`;
+		return `<div class="pick-row"><input type="checkbox" id="lp-${i.number}" data-list-pick="${i.number}" ${at >= 0 ? "checked" : ""}><label class="grow" for="lp-${i.number}">${at >= 0 ? `<b>${at + 1}.</b> ` : ""}#${i.number} ${esc(i.title)}${i.waitsForMaintainer ? ` <span class="meta">waits for a maintainer's crew:ready label</span>` : ""}${i.blockers.length ? ` <span class="meta">blocked by ${esc(i.blockers.map((b) => `#${b}`).join(", "))}</span>` : ""}${i.heldFor ? ` <span class="meta">waits for branch ${esc(i.heldFor)}</span>` : ""}</label></div>`;
 	}).join("") || `<p class="muted">No open issue without a job.</p>`;
 }
 

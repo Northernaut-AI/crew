@@ -380,7 +380,7 @@ async function boardPass(crew: Crew, store: Store, actions: Actions, github: GhB
 	const left = new Set([...proposalIssues(jobs), ...leftToPeople(dirname(store.dir), repo)]);
 	const all = readyIssues(issues, jobs, left);
 	const strangers = issues.filter((i) => strangerNote(i)).map((i) => `#${i.number}`);
-	if (strangers.length) warnings.push(`${strangers.join(", ")}: from someone without write access to the repo, so crew waits for a maintainer's ${MAINTAINER_LABEL} label (#446)`);
+	if (strangers.length) warnings.push(`${strangers.length} open issue(s) (${strangers.slice(0, 5).join(", ")}${strangers.length > 5 ? ", ..." : ""}) from people without write access to the repo wait for a maintainer's ${MAINTAINER_LABEL} label (#446)`);
 	const ready = all.filter((i) => jobOptions.tier2 !== "skip" || !runsAlone(i));
 	const picks = pickIssues(ready, activeLabels, max);
 	const proposals = [...left].filter((n) => byNumber.has(n) && !active.some((j) => j.issue === n)).length; // left to people (#137): neither ready nor waiting
