@@ -26,8 +26,8 @@ The watch has three jobs (#198), so the code of the newest upstream release neve
 3. **Test.** crew's whole suite runs on the new versions, including the end-to-end tests on real Pi with
    the faux model (`CREW_E2E_REQUIRED=1`). Those tests are what turns a change in Pi's JSON events or
    extension API red. The real-gate tests use northernaut-pi at the commit `.github/workflows/ci.yml` pins
-   (`node scripts/upstream-watch.mjs pin`), checked out with the read-only `NORTHERNAUT_PI_TOKEN` secret and
-   `persist-credentials: false` (`CREW_PI_REPO`). The Claude Code flag contract test runs on the new Claude Code
+   (`node scripts/upstream-watch.mjs pin`), checked out with the read-only `NORTHERNAUT_PI_TOKEN` secret while northernaut-pi is private, and
+   with the job's own token once it is public and the secret is gone, with `persist-credentials: false` (`CREW_PI_REPO`). The Claude Code flag contract test runs on the new Claude Code
    (or the pinned one when only Pi moved): it is installed into a scratch prefix with `--ignore-scripts`, and
    `CREW_CLAUDE` names the native binary of its platform package, so no install script runs and it runs
    `claude --help` only, with no login and no secret.

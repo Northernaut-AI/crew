@@ -90,7 +90,7 @@ describe("CREW_COMMAND_RULES from the settings", () => {
 	test("an off id of a locked or unknown row, or a folder deleter, is never sent; the file refuses a deleter", async () => {
 		const built = await build({ commandRows: [{ id: "b", do: "block", cmd: "terraform" }], turnedOff: ["danger:sudo", "danger:nope", "danger:git-branch-d"] });
 		assert.deepEqual(built?.value.off, ["danger:git-branch-d"]);
-		for (const id of ["danger:rm-rf", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"]) { // git clean removes untracked files, a Tier 2 one too (#313)
+		for (const id of ["danger:rm-rf", "danger:git-rm", "danger:find-delete", "danger:xargs-rm", "danger:rmdir-s", "danger:remove-item", "danger:git-clean"]) { // git clean removes untracked files, a Tier 2 one too (#313)
 			assert.throws(() => checkSettings({ turnedOff: [id] }), /deletes folders or untracked files: crew keeps it on, it cannot be turned off/, id);
 			assert.throws(() => checkSettings({ repos: { "/r": { turnedOff: [id] } } }), /deletes folders or untracked files: crew keeps it on, it cannot be turned off/, id);
 		}
