@@ -46,6 +46,7 @@
 - A worker that makes no commit three rounds in a row at the same head now stops for a person, also in headless mode or with the `retries` row off (ADR 0043). Before, crew ran the worker again and again, until the cost cap (job j202611201131fgfe ran 45 empty rounds).
 - Model picker (ADR 0037, #412): the planner's past results no longer say "approved by their first review" and the review rounds. That number was the worker's first review. The planner's line now gives the job count and the mean cost per job. The worker and reviewer lines are unchanged.
 ### Changed
+- The gate pin moves to northernaut-pi 95d4432 (its #123, ADR 0013): on Windows, an outside block or ask row with no drive covers every drive. `tests/fixtures/gate-rules.ts`, `PI_PIN` and both `ci.yml` checkouts follow.
 - Panel: a growing button in a row never shrinks below its words; the Board's "Dry run" was cut off under the CI runner's fonts.
 - CI runs on every pull request again, now that the repo is public and GitHub-hosted minutes are free; a first-time contributor's run waits for a maintainer's approval (Tier 2: `.github/workflows/ci.yml`).
 - The board chapter of the handbook says when an issue from someone without write access is ready (the `crew:ready` label, #446, #449).
