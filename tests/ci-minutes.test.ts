@@ -11,9 +11,9 @@ const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url),
 const job = (name: string): string => ci.slice(ci.search(/^jobs:\s*$/m)).split(/\r?\n(?=  [\w-]+:\s*$)/m).slice(1).find((j) => j.trim().startsWith(`${name}:`)) ?? "";
 
 describe("ci.yml triggers and cost rules", () => {
-	test("runs by hand only (the local gate posts `test`): never on push, a pull request or a schedule", () => {
+	test("runs on a pull request and by hand: never on push or a schedule", () => {
 		const on = ci.slice(ci.search(/^on:/m), ci.search(/^permissions:/m)).replace(/^\s*#.*$/gm, "");
-		assert.deepEqual([...on.matchAll(/^  (\w+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
+		assert.deepEqual([...on.matchAll(/^  (\w+):/gm)].map((m) => m[1]), ["pull_request", "workflow_dispatch"]);
 		assert.doesNotMatch(ci, /^\s*push:/m);
 	});
 

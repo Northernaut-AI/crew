@@ -45,6 +45,8 @@
 - A worker that makes no commit three rounds in a row at the same head now stops for a person, also in headless mode or with the `retries` row off (ADR 0043). Before, crew ran the worker again and again, until the cost cap (job j202611201131fgfe ran 45 empty rounds).
 - Model picker (ADR 0037, #412): the planner's past results no longer say "approved by their first review" and the review rounds. That number was the worker's first review. The planner's line now gives the job count and the mean cost per job. The worker and reviewer lines are unchanged.
 ### Changed
+- Panel: a growing button in a row never shrinks below its words; the Board's "Dry run" was cut off under the CI runner's fonts.
+- CI runs on every pull request again, now that the repo is public and GitHub-hosted minutes are free; a first-time contributor's run waits for a maintainer's approval (Tier 2: `.github/workflows/ci.yml`).
 - The board chapter of the handbook says when an issue from someone without write access is ready (the `crew:ready` label, #446, #449).
 - `tests/panel-guards.test.ts` writes its run records with recent times: the panel drops records older than 30 days, so the fixed November dates failed two tests on main from 2026-12-02.
 - A maintainer's `crew:ready` label on an issue from someone without write access counts only when it is newer than the last edit of the issue's body and title; a job started through it works from the text crew read, not the live issue and its comments (#449, ADR 0052).
