@@ -29,3 +29,13 @@ test("release notes: refuses a heading with no date", () => {
 	assert.throws(() => releaseNotes("## [1.0.0] - soon\n- x\n", "1.0.0"), /is not dated/);
 	assert.equal(releaseNotes("## [1.0.0] - 2026-11-02\n- x\n", "1.0.0"), "- x");
 });
+
+test("notes over GitHub's release body limit are cut at a line and point to the CHANGELOG", () => {
+	const long = `## [1.0.0] - 2026-12-13\n### Fixed\n${Array.from({ length: 3000 }, (_, i) => `- fix ${i} ${"x".repeat(60)}`).join("\n")}\n\n## [0.9.0] - 2026-01-01\n- old\n`;
+	const notes = releaseNotes(long, "1.0.0");
+	assert.ok(notes.length <= 125_000, `${notes.length} chars`);
+	assert.match(notes, /- fix 0 x+\n/);
+	assert.match(notes, /\n\nThe list goes on: see the 1\.0\.0 section of CHANGELOG\.md\.$/);
+	assert.doesNotMatch(notes.split("\n\nThe list")[0], /\n- fix \d+ x{0,59}$/, "no line is cut in half");
+	assert.equal(releaseNotes(long.replace(/^- fix [12]\d* .*\n/gm, ""), "1.0.0").includes("The list goes on"), false, "short notes stay whole");
+});
