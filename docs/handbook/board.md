@@ -46,10 +46,13 @@ The command prints a line like this, and then each job:
 
 ## When an issue is ready
 
-An issue is ready when both are true:
+An issue is ready when all are true:
 
 - Every issue that blocks it is closed.
 - No job has it. A cancelled job does not count. A `done` job does count, because its PR is open until it merges.
+- Its author has write access to the repo (GitHub's owner, member or collaborator), or a maintainer added the `crew:ready` label after the issue's last edit (#446, #449, ADR 0052).
+
+On a public repo anyone can open an issue, and a job reads its text and spends your models' money. So crew does not start an issue from anyone else until a maintainer reads it and adds `crew:ready`. Only people with triage or write access can add labels. If the author edits the title or the body after the label, the issue waits until a maintainer adds the label again. A label that the author set themselves (an issue form or a workflow) does not count. A job started through the label works from the text crew read, not from the live issue and its comments. The board result counts the issues that wait, and the panel's Board card says "Waits for a maintainer". **Start job** and a list run refuse such an issue.
 
 Crew reads the GitHub "blocked by" links, across all pages.
 
@@ -65,6 +68,7 @@ Crew reads the GitHub "blocked by" links, across all pages.
 | --- | --- |
 | `priority:high` | Goes to the front of the queue. |
 | `risk:tier2` | Always runs alone. |
+| `crew:ready` | Lets crew start an issue from someone without write access (see above). It counts only when it is newer than the issue's last edit. |
 
 The `parallel-safe` label has no effect. Every issue without `risk:tier2` can run beside others, up to `--max`.
 
