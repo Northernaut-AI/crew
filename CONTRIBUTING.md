@@ -36,7 +36,7 @@ The real-gate test in `tests/e2e.test.ts` loads northernaut-pi's permission gate
 
 ## What CI runs when
 
-For now, GitHub Actions runs CI for this repo only by hand (#378): `.github/workflows/ci.yml` has no run on a pull request, a push or a schedule. The upstream watch runs by hand only, too. The maintainers run the local gate below on their own machines, macOS included, before every merge. You do not need to run the Windows or macOS rows yourself: a maintainer runs them on your PR.
+GitHub Actions runs `.github/workflows/ci.yml` on every pull request: the `test` job always, and `macos` and `ui` only when their paths change. A pull request from a first-time contributor waits for a maintainer to approve the run. The upstream watch runs by hand only. The maintainers also run the local gate below on their own machines, Windows included, before every merge. You do not need to run the Windows or macOS rows yourself: a maintainer runs them on your PR.
 
 ## The local gate
 

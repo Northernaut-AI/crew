@@ -1,8 +1,8 @@
 name: CI
-# Manual only, and GitHub Actions does not run for this repo now (#378): every check is the local gate (Linux, Windows, the browser check and
-# macOS on our own machines), recorded in a PR comment; the commit status `test` is optional (CONTRIBUTING, "The local gate", #379).
-# Adding `pull_request:` back brings the PR run with its `changes` path gating (macos and ui only when their paths change).
+# On every pull request, and by hand (the repo is public, so GitHub-hosted minutes are free). The `changes` job gates the costly jobs: macos and
+# ui run only when their paths change. Maintainers still run the local gate (Windows) before a merge (CONTRIBUTING, "The local gate").
 on:
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
