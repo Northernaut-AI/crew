@@ -46,6 +46,7 @@
 - Model picker (ADR 0037, #412): the planner's past results no longer say "approved by their first review" and the review rounds. That number was the worker's first review. The planner's line now gives the job count and the mean cost per job. The worker and reviewer lines are unchanged.
 ### Changed
 - The board chapter of the handbook says when an issue from someone without write access is ready (the `crew:ready` label, #446, #449).
+- `tests/panel-guards.test.ts` writes its run records with recent times: the panel drops records older than 30 days, so the fixed November dates failed two tests on main from 2026-12-02.
 - A maintainer's `crew:ready` label on an issue from someone without write access counts only when it is newer than the last edit of the issue's body and title; a job started through it works from the text crew read, not the live issue and its comments (#449, ADR 0052).
 - The gate pin moves to northernaut-pi 0ce9a70 (northernaut-pi #120, its ADR 0012): the rm rows read the words bash passes, so `rm a; ls -r` and a quoted `--cached` no longer ask. `tests/fixtures/gate-rules.ts`, `PI_PIN` and both `ci.yml` checkouts follow.
 - `crew board` starts a job only from an issue whose author has write access to the repo, or one with the `crew:ready` label; Start job and a list run refuse any other, and the Board card says it waits for a maintainer (#446, ADR 0052).
