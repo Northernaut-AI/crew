@@ -1,4 +1,4 @@
-// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 0ce9a70 (npi#120, ADR 0012: the rm rows read the words bash passes; npi#112, #114, #115, ADR 0011: the rm row matches the command word only, new row danger:git-rm, a , or @ outside quotes is not read-only in PowerShell; crew#338: sed -n <N[,M]>p and a backslash before a regex operator in double quotes are read-only, list:sed gone; crew#335 and crew#389, ADR 0010:
+// Verbatim snapshot of northernaut-pi extensions/lib/gate-rules.ts at commit 95d4432 (npi#123, ADR 0013: on Windows a block or ask row with no drive covers every drive; npi#120, ADR 0012: the rm rows read the words bash passes; npi#112, #114, #115, ADR 0011: the rm row matches the command word only, new row danger:git-rm, a , or @ outside quotes is not read-only in PowerShell; crew#338: sed -n <N[,M]>p and a backslash before a regex operator in double quotes are read-only, list:sed gone; crew#335 and crew#389, ADR 0010:
 // nestedRepoCommand and worktreeDelete, rules nested-repo and worktree-delete, GATE_RULES_SCHEMA 6; on top of #108 CREW_TIER2_OFF, #107 class X, #106 the allow list, #100 rule ids, GATE_ROWS, CREW_GATE_LOG, #102 CREW_COMMAND_RULES v1),
 // CI's pin, for crew's pure gate tests (tests/durable-gate.test.ts). DurableEngine loads the real file at run time.
 // Verbatim apart from these four header lines.
@@ -5767,7 +5767,12 @@ function liveOutsideRows(rows: OutsideRow[], env: Readonly<Record<string, string
 		const real = flatPath(star && /[\\/]$/.test(stem) && !dir.endsWith(sep) ? dir + sep : dir);
 		// Only an allow row is dropped (the parser already refuses one that reaches there, so this is a link now): a block or ask row on any path stays, and wins.
 		if (row.do === "allow" && rowReachesProtected(real, star, prot)) return [];
-		return [{ row, covers: (p: string) => (star ? flatPath(p).startsWith(real) : underPath(flatPath(p), real)) }];
+		// On Windows `resolve("/x")` gives the drive of Pi's folder, so a block or ask row on `/` missed a path on another drive. Such a row
+		// (one with no drive) covers that path on every drive; an allow row keeps its one drive, so no row reaches wider than before (#123).
+		const anyDrive = process.platform === "win32" && row.do !== "allow" && /^[\\/](?![\\/])/.test(stem); // not a UNC path (`//srv/sh`)
+		const drop = (x: string) => (anyDrive ? x.replace(/^[A-Za-z]:/, "") : x);
+		const top = drop(real);
+		return [{ row, covers: (p: string) => (star ? drop(flatPath(p)).startsWith(top) : underPath(drop(flatPath(p)), top)) }];
 	});
 }
 
