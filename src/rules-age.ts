@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import type { GhExec } from "./pr.ts";
 
 /** The northernaut-pi commit crew is pinned to: CI and the release check out this one (tests/rules-age.test.ts keeps it equal to ci.yml). */
-export const PI_PIN = "95d4432e19b4510646344d6ad1a6813ed625b410";
+export const PI_PIN = "fba6f2fa73515488ff6218cab8904eb83805eb05";
 
 const head = async (exec: GhExec, dir: string): Promise<string | undefined> => {
 	const r = await exec("git", ["-C", dir, "rev-parse", "HEAD"]);
