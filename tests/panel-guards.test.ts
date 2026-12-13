@@ -31,10 +31,13 @@ afterEach(async () => {
 	for (let i = 0; i < 50 && running(); i++) await new Promise((r) => setTimeout(r, 100));
 });
 
-const job = (id: string, o: object = {}) => writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({ id, task: "t", repo, branch: "crew/x", status: "awaiting_push_approval", createdAt: "2026-11-02T10:00:01.000Z", steps: [], costTotal: 0, costCap: 5, round: 1, ...o }));
+// Recent times: the runner drops run records older than its KEEP_DAYS (30), so fixed dates broke this file a month after they were written.
+const T0 = Date.now() - 60_000;
+const at = (ms: number) => new Date(T0 + ms).toISOString();
+const job = (id: string, o: object = {}) => writeFileSync(join(home, "jobs", `${id}.json`), JSON.stringify({ id, task: "t", repo, branch: "crew/x", status: "awaiting_push_approval", createdAt: at(1000), steps: [], costTotal: 0, costCap: 5, round: 1, ...o }));
 const record = (id: string, o: object) => {
 	mkdirSync(join(home, "panel", "runs"), { recursive: true });
-	writeFileSync(join(home, "panel", "runs", `${id}.json`), JSON.stringify({ id, startedAt: "2026-11-02T10:00:00.000Z", endedAt: "2026-11-02T10:01:00.000Z", exitCode: 0, ...o }));
+	writeFileSync(join(home, "panel", "runs", `${id}.json`), JSON.stringify({ id, startedAt: at(0), endedAt: at(60_000), exitCode: 0, ...o }));
 };
 
 describe("crew-plain stays off unless the owner turns it on", () => {
