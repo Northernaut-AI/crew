@@ -87,8 +87,8 @@ export async function routeAdvice(choices: Choices, opts: { script?: string; wor
 	const known = (role: Role) => (choices[role] ?? []).some((e) => modelFamily(e).provider);
 	await Promise.all((["planner", "worker"] as const).filter(known).map((r) => ask(r, TASKS[r]!, choices[r]!)));
 	if (known("reviewer")) {
-		const workerPick = choices.worker && answers.worker?.candidates.map((c) => entryFor(c, choices.worker!)).find(Boolean);
-		const author = modelFamily((choices.worker ? workerPick : opts.workerModel) ?? "").provider;
+		const workerPick = choices.worker && answers.worker?.candidates.filter((c) => !exhausted.has(c.provider)).map((c) => entryFor(c, choices.worker!)).find(Boolean);
+		const author = modelFamily(workerPick ?? opts.workerModel ?? "").provider; // no worker suggestion: the worker's current model
 		if (author) await ask("reviewer", TASKS.reviewer!, choices.reviewer!, author);
 	}
 	const out: Choices = { ...choices };

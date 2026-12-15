@@ -126,6 +126,20 @@ describe("routeAdvice: the review's author", () => {
 		assert.equal(review[review.indexOf("--author-provider") + 1], "codex", "the suggested worker, not the configured default");
 	});
 
+	test("with no worker suggestion in the pick, the author is the worker's current model", async () => {
+		const { run, calls } = fakeRun({ review: answer([candidate("claude", "claude-opus-5-5")]) });
+		await routeAdvice(LISTS, { script: "s", workerModel: "openai/gpt-6.2-sol", run });
+		const review = calls.find((a) => a.includes("review"))!;
+		assert.equal(review[review.indexOf("--author-provider") + 1], "codex");
+	});
+
+	test("an exhausted worker candidate is not the review's author", async () => {
+		const { run, calls } = fakeRun({ coding: answer([candidate("claude", "claude-sonnet-5-5", "exhausted"), candidate("codex", "gpt-6.2-sol")], null), review: answer([]) });
+		await routeAdvice(LISTS, { script: "s", run });
+		const review = calls.find((a) => a.includes("review"))!;
+		assert.equal(review[review.indexOf("--author-provider") + 1], "codex");
+	});
+
 	test("a reviewer with no known author is not asked: model-orchestrator refuses a review without one", async () => {
 		for (const workerModel of [undefined, "zai/glm-5.3:high"]) {
 			const { run, calls } = fakeRun({});
