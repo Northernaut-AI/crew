@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { DEFAULTS } from "../src/config.ts";
-import { modelFamily, routeAdvice, type RouteRun } from "../src/route-advisor.ts";
+import { defaultRun, modelFamily, routeAdvice, type RouteRun } from "../src/route-advisor.ts";
 import { pickerPrompt } from "../src/prompts.ts";
 import type { Job } from "../src/types.ts";
 import { PLAN6, tinyCrew } from "./fake-crew.ts";
@@ -76,16 +76,18 @@ describe("routeAdvice", () => {
 		const { run } = fakeRun({ coding: answer([candidate("claude", "claude-sonnet-5-5", "exhausted"), candidate("codex", "gpt-6.2-sol", "available")]), review: answer([candidate("codex", "gpt-6.3-astra")]) });
 		const out = await routeAdvice(LISTS, { script: "s", workerModel: LISTS.worker[0], run });
 		assert.deepEqual(out.choices.worker, ["openai-codex/gpt-6.2-sol", "zai/glm-5.3:high"]);
-		assert.deepEqual(out.choices.reviewer, LISTS.reviewer);
-		assert.deepEqual(out.lines.slice(0, 2), [
+		assert.deepEqual(out.choices.reviewer, ["openai/gpt-6.3-astra:high"], "quota is per provider: the reviewer's claude entry leaves too");
+		assert.deepEqual(out.lines, [
 			"worker: model-orchestrator reports claude quota exhausted; left out anthropic/claude-sonnet-5-5:high.",
 			"worker: model-orchestrator suggests openai-codex/gpt-6.2-sol (task coding).",
+			"reviewer: model-orchestrator reports claude quota exhausted; left out anthropic/claude-opus-5-5.",
+			"reviewer: model-orchestrator suggests openai/gpt-6.3-astra:high (task review).",
 		]);
 	});
 
 	test("never drops the last entry: when every entry's provider is exhausted the list stays", async () => {
 		const { run } = fakeRun({ review: answer([candidate("codex", "gpt-6.3-astra", "exhausted"), candidate("claude", "claude-opus-5-5", "exhausted")], null) });
-		const out = await routeAdvice({ reviewer: LISTS.reviewer }, { script: "s", run });
+		const out = await routeAdvice({ reviewer: LISTS.reviewer }, { script: "s", workerModel: "openai/gpt-6.2-sol", run });
 		assert.deepEqual(out.choices.reviewer, LISTS.reviewer);
 		assert.deepEqual(out.lines, ["reviewer: model-orchestrator reports every entry's provider quota exhausted; the list stays as it is."]);
 	});
@@ -113,6 +115,42 @@ describe("routeAdvice", () => {
 		const got = await routeAdvice({ worker: LISTS.worker }, { script: "s", run: async () => { throw new Error(long); } });
 		assert.ok(!/[\u0000-\u001f]/.test(got.lines[0]));
 		assert.ok(got.lines[0].length <= 300);
+	});
+});
+
+describe("routeAdvice: the review's author", () => {
+	test("in a pick that also picks the worker, the author is the worker suggestion's provider", async () => {
+		const { run, calls } = fakeRun({ coding: answer([candidate("codex", "gpt-6.2-sol")]), review: answer([candidate("claude", "claude-opus-5-5")]) });
+		await routeAdvice(LISTS, { script: "s", workerModel: "anthropic/claude-sonnet-5-5:high", run });
+		const review = calls.find((a) => a.includes("review"))!;
+		assert.equal(review[review.indexOf("--author-provider") + 1], "codex", "the suggested worker, not the configured default");
+	});
+
+	test("a reviewer with no known author is not asked: model-orchestrator refuses a review without one", async () => {
+		for (const workerModel of [undefined, "zai/glm-5.3:high"]) {
+			const { run, calls } = fakeRun({});
+			const out = await routeAdvice({ reviewer: LISTS.reviewer }, { script: "s", workerModel, run });
+			assert.equal(calls.length, 0, String(workerModel));
+			assert.deepEqual(out, { choices: { reviewer: LISTS.reviewer }, lines: [] });
+		}
+	});
+
+	test("the suggestion takes the entry at the candidate's effort when it is listed", async () => {
+		const c = { ...candidate("claude", "claude-sonnet-5-5"), effort: "high" };
+		const { run } = fakeRun({ coding: answer([c]) });
+		const out = await routeAdvice({ worker: ["anthropic/claude-sonnet-5-5:low", "anthropic/claude-sonnet-5-5:high"] }, { script: "s", run });
+		assert.deepEqual(out.lines, ["worker: model-orchestrator suggests anthropic/claude-sonnet-5-5:high (task coding)."]);
+	});
+
+	test("a provider prefix named like an Object property is no provider", () => {
+		assert.equal(modelFamily("constructor/x").provider, undefined);
+		assert.equal(modelFamily("toString/x").provider, undefined);
+	});
+
+	test("a line stays one line of at most 300 characters even when redaction lengthens it", async () => {
+		const got = await routeAdvice({ worker: LISTS.worker }, { script: "s", run: async () => { throw new Error("x@y.co ".repeat(60)); } });
+		assert.ok(!/[\u0000-\u001f]/.test(got.lines[0]));
+		assert.ok(got.lines[0].length <= 300, String(got.lines[0].length));
 	});
 });
 
@@ -157,6 +195,16 @@ describe("a job with CREW_MODEL_ORCHESTRATOR set (real python, fake script)", ()
 		assert.doesNotMatch(prompt, /- anthropic\/claude-sonnet-5-5:high/, "the exhausted entry is not offered");
 		assert.deepEqual(job.picks?.lists?.worker, [W[1]]);
 		assert.deepEqual(job.picks?.models, { worker: W[1], reviewer: R[0] });
+	});
+
+	test("defaultRun reads the JSON of a route that exits 1, and rejects one that prints none", { skip: !hasPython && `no ${python}` }, async () => {
+		const dir = tempDir("crew-route-");
+		const script = join(dir, "orchestrator_job.py");
+		writeFileSync(script, "import json, sys\nprint(json.dumps({'selected': None, 'fallback_chain': [{'provider': 'claude', 'model': 'm', 'quota': {'status': 'exhausted'}}]}))\nsys.exit(1)\n");
+		assert.match(await defaultRun([script, "route"]), /"exhausted"/);
+		const quiet = join(dir, "quiet.py");
+		writeFileSync(quiet, "import sys\nsys.stderr.write('Independent review requires --author-provider.')\nsys.exit(2)\n");
+		await assert.rejects(defaultRun([quiet, "route"]), /Independent review requires/);
 	});
 
 	test("a script that is not there: the pick goes on with crew's lists and says why", { skip: !hasPython && `no ${python}` }, async (t) => {
