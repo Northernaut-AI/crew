@@ -6,6 +6,7 @@ import { type costRanks, laterPick, parsePicks, readPickFacts, routableChoices }
 import { envLines, ladderLines } from "./pick-back.ts";
 import { applyPhases, phasesToAsk } from "./pick-phases.ts";
 import { ranWork } from "./sandbox.ts";
+import { routeAdvice } from "./route-advisor.ts";
 import { readSettings } from "./settings.ts";
 import { MUST_ITEM, type PickFacts, pickerPrompt, reviewVerdict } from "./prompts.ts";
 import { planSize } from "./tier2-lift.ts";
@@ -93,14 +94,18 @@ export async function pickModels(job: Job, cfg: CrewConfig, role: Role, runStep:
 	const first = routableChoices(cfg, job);
 	const ask = !job.picks && !ranWork(job) ? phasesToAsk(job) : []; // ADR 0046: the plan and review skips, at the first pick only
 	const later = Object.keys(first).length || role !== "worker" ? undefined : laterPick(job, cameBack(job));
-	const choices = later?.choices ?? first;
+	const listed = later?.choices ?? first;
+	if (!Object.keys(listed).length && !ask.length) return false;
+	// ADR 0053: optional route advice; with CREW_MODEL_ORCHESTRATOR unset it returns the lists as they are and no lines
+	const workerModel = job.steps.findLast((s) => s.role === "worker")?.model ?? job.picks?.models?.worker ?? job.models?.worker ?? cfg.models.worker;
+	const advice = await routeAdvice(listed, { script: process.env.CREW_MODEL_ORCHESTRATOR, workerModel });
+	const choices = advice.choices;
 	const asked = Object.keys(choices) as Role[];
-	if (!asked.length && !ask.length) return false;
 	const { ranks, ...facts } = readPickFacts(pastJobs, job, choices);
 	const tried = later?.after === "review" ? job.steps.findLast((s) => s.role === "worker" && s.status === "done")?.model : undefined; // #414: the entry a named move is checked against
 	let answer: Omit<Picks, "asked">;
 	try {
-		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after, home, ranks) : {}), ...facts, ...(ask.length ? { phases: ask } : {}) }), later?.after);
+		const step = await runStep(pickerPrompt(job, choices, cfg.allowSameModelReview, { ...(later ? factsFor(job, later.after, home, ranks) : {}), ...facts, ...(ask.length ? { phases: ask } : {}), ...(advice.lines.length ? { advice: advice.lines } : {}) }), later?.after);
 		answer = step.status === "done" ? parsePicks(step.output ?? "", choices, tried, ask) : { models: {}, why: {}, problem: `the picker step ended ${step.status}` };
 	} catch (e) {
 		answer = { models: {}, why: {}, problem: `the picker step failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}` };

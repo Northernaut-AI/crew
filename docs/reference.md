@@ -346,6 +346,12 @@ Optional `.crew.json` in the project root, same keys as `src/config.ts` (`models
 and role tools can only narrow crew's allowlist. In CI, `CREW_MODELS` and `--cost-cap` override it (see "Operator settings"). The project's `AGENTS.md`, `risk-map.yml` and
 `product-pack.yml` are read by the agents at run time.
 
+## Route advice from model-orchestrator (optional)
+
+[model-orchestrator](https://github.com/kogolar/model-orchestrator) reads live subscription quota from the Claude, Codex and Antigravity CLIs and orders models per task. Set `CREW_MODEL_ORCHESTRATOR` to the full path of its `skills/model-orchestrator/scripts/orchestrator_job.py` to give its advice to the model picker (ADR 0053). It needs `python3` (`python` on Windows) and works only when `modelChoices` gives a role at least two entries.
+
+Before each pick, crew runs its `route` for each role (planner `architecture_refactor`, worker `coding`, reviewer `review`, away from the worker's provider). An entry whose provider reports exhausted quota leaves that pick's list, but never the last entry; the job keeps the shorter list for its later picks. The first route candidate that is one of your entries goes to the picker as a suggestion. The picker still decides by the pick mode, and the step still runs in crew's engine, behind the permission gate. A missing script, a 30-second timeout or an unreadable answer leaves the pick as it is, and the picker's prompt says why. crew matches models by their bare id, so `anthropic/claude-sonnet-5-5:high` matches its `claude-sonnet-5-5`.
+
 ## Engine
 
 `src/types.ts` defines `Engine` (`runStep`). `CREW_ENGINE` picks it: unset or `pi` runs
