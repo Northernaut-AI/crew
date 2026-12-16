@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Optional route advice for the model picker from kogolar/model-orchestrator (#457, ADR 0053): with `CREW_MODEL_ORCHESTRATOR` set to its `orchestrator_job.py`, an entry whose provider reports exhausted quota leaves the pick's list (never the last one), and its suggestion goes to the picker as data. Off when unset.
+
 ## [0.6.0] - 2026-12-13
 ### Added
 - `CREW_GATE_REPO` names the GitHub repo crew trusts as the permission gate (`owner/repo`), so a fork of northernaut-pi passes the gate proof (#447, ADR 0052).
